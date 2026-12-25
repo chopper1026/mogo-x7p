@@ -6,7 +6,7 @@ from pathlib import Path
 
 root=Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='x7p-refresh-') as out:
-    for suite in ('tab_trace','touch_trace','flash_x7p_test','x7p_public_ota','x7p_lab','mogo/run','mogo/calendar_model','mogo/connection_services','mogo/native','transfer/run','dfu_host/run','power_lock/run',
+    for suite in ('tab_trace','touch_trace','flash_x7p_test','x7p_public_ota','x7p_clean','x7p_lab','mogo/run','mogo/calendar_model','mogo/connection_services','mogo/native','transfer/run','dfu_host/run','power_lock/run',
                   'battery_full_latch/run','epd_refresh/run'):
         cmd=[sys.executable,root/'tests'/(suite+'.py')]
         if suite=='epd_refresh/run':

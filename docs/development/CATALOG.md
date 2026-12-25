@@ -43,6 +43,7 @@
 
 ## 计划与探索
 
+- [docs/development/plans/20261225-x7p-cross-flash.md](plans/20261225-x7p-cross-flash.md)
 - [docs/development/plans/x7p.md](plans/x7p.md)
 
 ## 图片与附件
@@ -160,6 +161,7 @@
 - [docs/development/validation/20261224-x7p-gestures.md](validation/20261224-x7p-gestures.md)
 - [docs/development/validation/20261224-x7p-reader-ui.md](validation/20261224-x7p-reader-ui.md)
 - [docs/development/validation/20261225-x7p-beta.md](validation/20261225-x7p-beta.md)
+- [docs/development/validation/20261225-x7p-cross-flash.md](validation/20261225-x7p-cross-flash.md)
 - [docs/development/validation/20261225-x7p-gesture-a2.md](validation/20261225-x7p-gesture-a2.md)
 - [docs/development/validation/20261225-x7p-official-themes.md](validation/20261225-x7p-official-themes.md)
 - [docs/development/validation/20261225-x7p-power.md](validation/20261225-x7p-power.md)
@@ -253,6 +255,7 @@
 - [docs/development/changes/20261224-x7p-gestures.md](changes/20261224-x7p-gestures.md)
 - [docs/development/changes/20261224-x7p-reader-ui.md](changes/20261224-x7p-reader-ui.md)
 - [docs/development/changes/20261225-x7p-beta.md](changes/20261225-x7p-beta.md)
+- [docs/development/changes/20261225-x7p-cross-flash.md](changes/20261225-x7p-cross-flash.md)
 - [docs/development/changes/20261225-x7p-gesture-a2.md](changes/20261225-x7p-gesture-a2.md)
 - [docs/development/changes/20261225-x7p-official-themes.md](changes/20261225-x7p-official-themes.md)
 - [docs/development/changes/20261225-x7p-power.md](changes/20261225-x7p-power.md)

@@ -31,6 +31,7 @@
 #include "ui_settings_internal.h"
 #include "reminder_internal.h"
 #include "mogo_native.h"
+#include "services/x7p_clean_boot.h"
 
 /* Fixed offset after the vector table. Pairs are size and CRC32 in DFU order. */
 __attribute__((used, section(".x7p_layout"))) const struct {
@@ -78,6 +79,9 @@ int main(void)
 
     epd_device_id_init();
     system_reset_init();
+    const bool clean = !system_reset_blocks_apps() && x7p_clean_pending();
+    if (clean && network_reset_hold() != RT_EOK)
+        LOG_W("Cannot pause wireless during clean install");
     app_recovery_init();
     oobe_init();
     epd_crash_capture_post_boot();
@@ -93,6 +97,8 @@ int main(void)
     if (!system_reset_blocks_apps()) ui_settings_init();
     ret = wlan_service_start(!system_reset_blocks_apps() && ui_settings_enabled(UI_SETTING_WIFI));
     if (ret != RT_EOK && ret != -RT_ENOSYS) LOG_W("WLAN service init failed: %d", ret);
+    if (clean && !x7p_clean_finish())
+        LOG_E("Clean install wireless reset incomplete");
     ret = network_time_init();
     if (ret != RT_EOK) LOG_W("time init failed: %d", ret);
     epd_cloud_init();

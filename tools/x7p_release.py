@@ -15,6 +15,7 @@ import check_x7p as check
 import package_dfu as dfu
 from flash_x7p import load_bundle
 from version_info import parse_semver
+from x7p_clean import clean_volume
 
 ROOT = check.ROOT
 ORDER = ('bootloader', 'main:2', 'acpu', 'wave_table', 'main:1', 'dfu', 'ftab')
@@ -87,15 +88,21 @@ def build(key_file, target):
                     raise ValueError(name)
                 z.writestr(row['file'], data)
                 files.append(dict(path=row['file'], address=row['address']))
+            # The signed USB digest covers this extra file and its policy. The
+            # seven-file default writer and the OTA payload never address it.
+            volume, metadata['clean_install'] = clean_volume(info['version_code'])
+            z.writestr('fs_root.bin', volume)
             metadata.update(source=source, purpose='X7pro USB installation', public_key=public)
             z.writestr('inventory.json', encode(metadata))
             z.writestr('sftool.json', encode(dict(chip='SF32LB57', memory='NOR',
                          write_flash=dict(verify=True, files=files))))
             z.writestr('README.txt', ('仅限墨云芯 x7pro。请先备份整片 Flash 和 TF 卡，确认无待恢复升级。\n'
-                       '解压后在本目录执行，替换 PORT 为实际串口。请勿整片擦除。\n'
-                       'sftool -p PORT config sftool.json\n'
+                       '使用 Mogo 官网浏览器烧录。fs_root.bin 仅限清装，严禁加入普通安装或 OTA。\n'
                        'Source and licenses: https://github.com/chopper1026/mogo-x7p/tree/'+source+'\n'))
         with zipfile.ZipFile(usb) as z:
+            if (z.read('fs_root.bin') != volume or
+                    len(files) != 7 or any(i['path'] == 'fs_root.bin' for i in files)):
+                raise ValueError('Clean volume isolation failed')
             paths = {}
             targets = dict(main='main:1', resources='main:2', acpu='acpu', waveform='wave_table')
             for name in ('main', *dfu.COMPANIONS):
@@ -107,6 +114,8 @@ def build(key_file, target):
                 raise ValueError('DFU key mismatch')
         manifest = dfu.package_dfu(ota, dfu.BOARD_PROJECT/'ptab.json', paths, sign_key=key_file)
         with zipfile.ZipFile(ota) as z:
+            if 'fs_root.bin' in z.namelist() or len(manifest['images']) != 4:
+                raise ValueError('Unexpected OTA payload')
             key.public_key().verify(z.read('manifest.sig'), z.read('manifest.json'))
             for image in manifest['images']:
                 if z.read(image['file']) != paths[image['target']].read_bytes():
