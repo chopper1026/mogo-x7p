@@ -267,13 +267,22 @@ void settings_select(pref_action_t action) {
     }
     detail=action;
     mode=LIST;
-    if (action==PREF_LANGUAGE || action==PREF_GUIDE)
+    if (action==PREF_LANGUAGE || action==PREF_GUIDE) {
+        english=!strcmp(epd_locale_get(),"en_us");
         setup=(pref_setup_t){.english=english,.preset=-1};
+    }
     if (action==PREF_TIME) time_screen_open();
     if (action==PREF_SIGNATURE) begin_edit(true);
     if (action==PREF_PAPER) home_paper_bg_open();
     native_open(N_PREF_DETAIL);
     if (action==PREF_FONT) open_fonts(false);
+}
+void settings_start_oobe(void) {
+    english=!strcmp(epd_locale_get(),"en_us");
+    detail=PREF_GUIDE;
+    mode=LIST;
+    setup=(pref_setup_t){.english=english,.first_boot=true,.preset=-1};
+    native_open(N_PREF_DETAIL);
 }
 void settings_detail_close(void) {
     if (detail==PREF_BT) bluetooth_close();
@@ -459,6 +468,7 @@ bool settings_detail_back(void) {
         setup.step--;
         return true;
     }
+    if (detail==PREF_GUIDE && setup.first_boot) return false;
     detail_back();
     return true;
 }
@@ -473,8 +483,9 @@ static void adjust_font(int hit) {
 }
 static void setup_tap(point_t first,point_t p) {
     if (p.y<132 && p.x<200) {
-        if (setup.step==SETUP_LANG) detail_back();
-        else setup.step--;
+        if (setup.step==SETUP_LANG) {
+            if (!setup.first_boot) detail_back();
+        } else setup.step--;
         return;
     }
     if (p.x<40 || p.x>=644) return;
@@ -486,9 +497,17 @@ static void setup_tap(point_t first,point_t p) {
             if (p.x>=312) { native_open(N_WIFI); return; }
             if (p.x>=292) return;
         }
-        if (setup.step==SETUP_HOME && setup.preset>=0 && !home_apply_preset(setup.preset)) {
-            failure();
-            return;
+        if (setup.step==SETUP_HOME) {
+            if (setup.preset>=0 && !home_apply_preset(setup.preset)) {
+                failure();
+                return;
+            }
+            if (setup.first_boot) {
+                if (!native_oobe_complete()) { failure(); return; }
+                setup.first_boot=false;
+                native_open(N_HOME_VIEW);
+                return;
+            }
         }
         if (detail==PREF_LANGUAGE || setup.step==SETUP_HOME) detail_back();
         else setup.step++;

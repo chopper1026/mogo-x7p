@@ -9,7 +9,7 @@
 | ID | 用户能力 | 实现状态 | 入口或缺口 | 当前证据 |
 | --- | --- | --- | --- | --- |
 | F-READ-SYNC | 文件 → 阅读同步 / Reading sync | 部分实现 | X7P 同网或手动热点配对，按书籍内容合并较远书位 | [双进程回环](validation/20261222-x7p-reading-sync.md)已测，双实板待验 |
-| F-SETUP | 三语界面与首次设置 / UI locales and first-run setup | 部分实现 | 设置支持中英预览保存和四步引导重放。引导可进入[字体选择和推荐下载](validation/20261222-x7p-fonts.md)，繁中和首启流程待补 | [引导预览与回归](validation/20261222-x7p-settings-clean.md) |
+| F-SETUP | 三语界面与首次设置 / UI locales and first-run setup | 部分实现 | 首启、恢复出厂与设置页均使用已移植的四步引导（语言 → Wi-Fi → 字体 → 首页组件），支持[字体选择和推荐下载](validation/20261222-x7p-fonts.md)，繁中待补 | [引导预览与回归](validation/20261222-x7p-settings-clean.md) · 2026-12-25 实机首启验收 |
 | F-MEMORY | 内存清理与实时状态 / Memory cleanup and live status | 原厂能力待对齐 | 内存与资源服务，待核对交互与覆盖范围 | 仅平台构建 |
 | F-LOCK-CHARGE | 浅睡充电提示 / Standby charging | 部分实现 | 活动锁屏使用原厂电量快照，插拔、满电、节流和底图恢复已接。实际睡眠行为与功耗待验 | [时钟验证](validation/20261222-x7p-clock.md) |
 | F-LOCK-CLOCK | 简约时钟锁屏 / Minimal clock lock | 部分实现 | 横竖屏预览、原版字模、日期和活动锁屏分钟更新。深睡定时刷新未接 | [时钟验证](validation/20261222-x7p-clock.md) |

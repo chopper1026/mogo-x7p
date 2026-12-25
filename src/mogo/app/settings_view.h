@@ -31,6 +31,7 @@ enum { PREF_TIME_TOP=396, PREF_FONT_TOP=197, PREF_SIZE_H=100, PREF_WAIT_TOP=250,
 typedef struct {
     enum { SETUP_LANG, SETUP_WIFI, SETUP_FONT, SETUP_HOME } step;
     bool english;
+    bool first_boot;
     int preset;
     const char *font_name;
 } pref_setup_t;

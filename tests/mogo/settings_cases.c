@@ -34,8 +34,9 @@
 #include <string.h>
 
 static native_page_t page;
-static unsigned errors,paper,scale=2,timeout,sleep_index;
+static unsigned errors,paper,scale=2,timeout,sleep_index,oobe_done;
 static bool fail,bluetooth=true,en,connected=true,components_supported;
+bool native_oobe_complete(void) { if (fail) return false; oobe_done++; return true; }
 static int preset=-1;
 static system_time_settings_t clock_settings={480,true,true};
 static struct tm now={.tm_year=126,.tm_mon=11,.tm_mday=22,.tm_hour=8,.tm_min=27};
@@ -879,6 +880,20 @@ void test_settings(mogo_canvas_t *c) {
     fail=true; touch(400,1070);
     assert(page==N_PREF_DETAIL && preset<0 && errors==5);
     fail=false; touch(400,1070); assert(page==N_SETTINGS && preset==3);
+    /* First-boot OOBE uses the same 4-step guide, blocks backing out on step 1, and enters Home on finish. */
+    oobe_done=0; preset=-1; en=false; connected=false;
+    settings_start_oobe(); assert(page==N_PREF_DETAIL);
+    settings_detail_draw(c,false);
+    assert(!settings_detail_back() && page==N_PREF_DETAIL);
+    touch(48,80); assert(page==N_PREF_DETAIL);
+    touch(480,1070); /* -> SETUP_WIFI */
+    touch(480,1070); assert(page==N_WIFI);
+    native_open(N_PREF_DETAIL);
+    touch(140,1070); /* skip Wi-Fi -> SETUP_FONT */
+    touch(480,1070); /* -> SETUP_HOME */
+    fail=true; touch(400,1070); assert(page==N_PREF_DETAIL && oobe_done==0);
+    fail=false; touch(400,1070); assert(page==N_HOME_VIEW && oobe_done==1);
+    connected=true;
     settings_init(); assert(settings_shot_key()==3 && home_full_refresh());
     home_identity(NULL,NULL,false);
     test_font_download();

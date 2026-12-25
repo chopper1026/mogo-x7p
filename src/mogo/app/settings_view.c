@@ -347,7 +347,7 @@ void pref_setup(mogo_canvas_t *c,const pref_setup_t *s,bool replay,bool connecte
         T("连接网络，或稍后在设置中连接。","Connect now or later in Settings."),
         T("只更改系统字号，不更改阅读字号。","Reader text size stays the same."),
         T("选择首页模板，或直接完成以保留当前布局。","Choose a layout or keep the current one.")};
-    page_back_icon_at(c,34,51);
+    if (!(s->first_boot && step==SETUP_LANG)) page_back_icon_at(c,34,51);
     if (replay) {
         char count[20];
         snprintf(count,sizeof count,"%02d / 04",step+1);

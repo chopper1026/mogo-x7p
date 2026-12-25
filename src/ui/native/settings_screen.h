@@ -9,6 +9,8 @@ unsigned settings_shot_key(void);
 bool settings_body_changed(unsigned tab);
 void settings_body(mogo_canvas_t *,unsigned tab,bool english,const char *shelf);
 void settings_select(pref_action_t);
+void settings_start_oobe(void);
+bool native_oobe_complete(void);
 void settings_detail_draw(mogo_canvas_t *,bool english);
 void settings_detail_scope(touch_scope_t *);
 void settings_detail_touch(point_t first,point_t last);

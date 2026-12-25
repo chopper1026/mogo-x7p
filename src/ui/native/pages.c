@@ -949,7 +949,7 @@ void native_open(native_page_t next)
                       next==N_HOTSPOT ? PORTAL_WEB_AP : PORTAL_WEB_OFF);
     if (page==N_PASSWORD && next!=page) wifi_password_close();
     if (next==N_LOCK && page!=N_LOCK && page!=N_POWER)
-        before_lock=page==N_PASSWORD?N_WIFI:page==N_PREF_DETAIL?N_SETTINGS:page;
+        before_lock=page==N_PASSWORD?N_WIFI:page==N_PREF_DETAIL?(oobe_blocks_apps()?N_PREF_DETAIL:N_SETTINGS):page;
     if ((page==N_LOCK)!=(next==N_LOCK)) native_power_lock_changed(next==N_LOCK);
     if (next==N_USAGE && page!=N_LOCK) {
         usage=(ui_power_selection_t){false,23};
@@ -970,7 +970,7 @@ void native_open(native_page_t next)
     if (next==N_POWER && (page==N_USAGE || page==N_LOG_VIEW || page==N_UPGRADE) && maintenance_parent==N_SETTINGS)
         before_power=before_lock=N_SETTINGS;
     if (next==N_POWER && page!=N_USAGE && page!=N_LOG_VIEW && page!=N_UPGRADE) {
-        before_power=page==N_PASSWORD?N_WIFI:page==N_PREF_DETAIL?N_SETTINGS:page;
+        before_power=page==N_PASSWORD?N_WIFI:page==N_PREF_DETAIL?(oobe_blocks_apps()?N_PREF_DETAIL:N_SETTINGS):page;
         if (before_power!=N_LOCK) before_lock=before_power;
     }
     if (next!=N_HOME_VIEW) home_pause();
@@ -1022,6 +1022,7 @@ void native_open(native_page_t next)
     native_redraw();
     native_input_barrier();
 }
+bool native_oobe_complete(void) { return oobe_mark_complete()==RT_EOK; }
 void native_start(mogo_canvas_t *c)
 {
     canvas=c;
@@ -1031,8 +1032,9 @@ void native_start(mogo_canvas_t *c)
         !reader_refresh_valid(reader_full_pages))
         reader_full_pages=READER_REFRESH_DEFAULT;
     settings_init();
-    native_open(system_reset_blocks_apps()?N_RESET:oobe_blocks_apps()?N_INTRO:
-                app_recovery_active()?N_SETTINGS:N_HOME_VIEW);
+    if (system_reset_blocks_apps()) native_open(N_RESET);
+    else if (oobe_blocks_apps()) settings_start_oobe();
+    else native_open(app_recovery_active()?N_SETTINGS:N_HOME_VIEW);
 }
 
 bool epd_lock_active(void) { return page==N_LOCK; }
@@ -2135,10 +2137,13 @@ static void remote_input(void) {
 void native_pages_process(void)
 {
     remote_input();
-    if (page==N_RESET && !system_reset_blocks_apps()) native_open(oobe_blocks_apps()?N_INTRO:N_HOME_VIEW);
+    if (page==N_RESET && !system_reset_blocks_apps()) {
+        if (oobe_blocks_apps()) settings_start_oobe();
+        else native_open(N_HOME_VIEW);
+    }
     if (*notice && native_elapsed(notice_at)>=2000) { *notice=0; native_redraw(); }
     unsigned timeout=ui_settings_lock_timeout_ms();
-    if (!tracking && page!=N_LOCK && page!=N_RESET && page!=N_INTRO && timeout &&
+    if (!tracking && page!=N_LOCK && page!=N_RESET && page!=N_INTRO && !oobe_blocks_apps() && timeout &&
         native_elapsed(activity)>=timeout) epd_lock_enter();
     if (toast && native_elapsed(toast_at)>=1200) dismiss();
     if ((menu || drag.active) && (system_reset_blocks_apps() || storage_release_requested())) {
