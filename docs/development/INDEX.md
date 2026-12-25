@@ -5,7 +5,7 @@
 | 目标硬件、模块边界、工具链和构建入口 | [项目架构](ARCHITECTURE.md) |
 | 当前能力、实现状态和验收证据 | [功能全景](FEATURES.md) |
 | 提交标题、分类顺序和验证要求 | [提交规范](COMMIT_CONVENTION.md) |
-| X7pro 公开测试通道 | [构建与核验](validation/20261225-x7p-beta.md) · [变更](changes/20261225-x7p-beta.md) |
+| X7pro 在线烧录与公开测试通道 | [构建与核验](validation/20261225-x7p-beta.md) · [变更](changes/20261225-x7p-beta.md) |
 | X7pro 移植与交付 | [阶段计划](plans/x7p.md) · [本地验证](validation/20261221-x7p.md) · [变更](changes/20261221-x7p-port.md) |
 | X7pro TF 卡与诊断日志 | [文件与清理指南](../TF_CARD.md) · [空卡和构建验证](validation/20261225-x7p-tf-clean.md) · [变更](changes/20261225-x7p-tf-clean.md) |
 | X7pro 阅读与锁屏耗电 | [判读与短测](validation/20261225-x7p-power.md) · [变更](changes/20261225-x7p-power.md) |
