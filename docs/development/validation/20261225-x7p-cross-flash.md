@@ -24,3 +24,12 @@
 ## beta.2 候选
 
 公开通道交叉编译和七镜像地址检查通过。主机回归入口为 `python3 tests/run.py`。[卷测试](../../../tests/x7p_clean.py)检查临时空目录构建、分区和版本记录的 CRC，并编译运行[首启模拟](../../../tests/x7p_clean_boot.c)。覆盖未挂载、缺记录、版本不符、网络服务忙、超时、失败、删除失败及成功后不重复执行。带候选目录运行卷测试可另查外层签名、七镜像普通清单和四镜像签名 OTA。主机模拟不能证明无线芯片持久化、真实电源中断恢复或升级可用。
+
+## 实机第 1/2 阶段验证（2026-12-25）
+
+在已连接的 X7pro 测试机（SF32LB57，`HPSYS_CFG->IDR=0xc2051c01`，16 MiB Puya P25Q128H `id:0x182085`，4 KiB 扇区）上运行官网真实协议与迁移模块，完成以下验证：
+
+1. **只读探针与原机备份**：读取 `HPSYS_CFG->IDR` 与 128-bit EFUSE bank 0 UID 成功；`burn_read` 128×128 KiB 整片 16 MiB 回读反射 CRC32 全部一致（50 KiB/s，324.5 s），7 个分区与 `beta.1` 发布包逐字节一致，`littlefs.wasm` 对实机 4480 KiB 卷返回 `1`。确认 SDK 保留区全 FF、BLE 区为运行期 FlashDB KVDB（`FDB0`）、实机历史已完成 OTA 会在 USB 刷入新版后保留 `VERSION_SLOT < version`（已在官网 `checkState()` 修复为仅拦 `slot[1] > version`）。
+2. **启动表失效与恢复**：写入 `0x12000000` 4 KiB 恢复标记使旧 `ftab` 失效并软重启后，独立 ROM 下载模式成功重连、回读标记一致，从原机 16 MiB 不可变备份恢复 `ftab` 后 SDK 保留区与 BLE 区逐字节未变。
+3. **清装断连续传与首启无线清理**：使用 `0.1.1-beta.2` 清装包（含 4480 KiB `fs_root.bin` 与 `/system/x7p-clean-v1.bin`），在写入 `ER_IROM1.bin` 256 KiB 处模拟断连，重连后跳过已完成 6 个分区，仅续写 `ER_IROM1.bin`、`fs_root.bin`、8 KiB DFU 空闲记录与最后的 `ftab.bin`，写后保留区逐字节回读与全片 `burn_verify` 通过并软重启。冷启动后再次只读回读：`littlefs.wasm` 由 `2` 变为 `1`（`/system/x7p-clean-v1.bin` 已被 `x7p_clean_boot.h` 消费删除，机内卷已挂载并写入运行块）、BLE FlashDB 已由固件无线重置更新、DFU 尾扇区保持空闲、SDK 保留区全程未变。
+4. **未覆盖项**：尚未测试真实物理拔电（非串口断连）、第三方未知固件实机清装、蓝牙重新配对交互、TF 卡前后摘要及 beta.2 正式签名发布后的线上 OTA。原机 16 MiB 备份保留于本机临时目录，未入库。
