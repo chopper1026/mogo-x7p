@@ -1,0 +1,36 @@
+{
+  "locales": [
+    "zh_cn",
+    "en_us"
+  ],
+  "strings": {
+    "platform_content_long": {
+      "zh_cn": "路径超过应用消息容量",
+      "en_us": "The path exceeds the app message capacity."
+    },
+    "platform_content_recovery": {
+      "zh_cn": "恢复模式下无法打开应用",
+      "en_us": "Apps cannot be opened in recovery mode."
+    },
+    "platform_content_memory": {
+      "zh_cn": "内存不足，无法打开文件",
+      "en_us": "Not enough memory to open the file."
+    },
+    "platform_content_handler": {
+      "zh_cn": "处理应用已不可用",
+      "en_us": "The app for this file is unavailable."
+    },
+    "platform_content_storage": {
+      "zh_cn": "文件或存储已不可用",
+      "en_us": "The file or storage is unavailable."
+    },
+    "platform_content_path": {
+      "zh_cn": "文件路径无效",
+      "en_us": "Invalid file path."
+    },
+    "platform_content_failed": {
+      "zh_cn": "文件打开失败，请重试",
+      "en_us": "Could not open the file. Please try again."
+    }
+  }
+}

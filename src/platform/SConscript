@@ -1,0 +1,19 @@
+from building import *
+
+cwd = GetCurrentDir()
+src = Glob('*.c', exclude=['epd_svg.c', 'epd_calendar_ui.c', 'epd_date_picker.c',
+    'epd_draw_thread.c', 'epd_epic_label_clip.c', 'epd_hw_bench.c', 'epd_input_test.c',
+    'epd_lvgl_font_stub.c', 'epd_notes_ui.c', 'epd_ui_schedule.c', 'epd_audio_mp3ctrl.c'])
+group = DefineGroup('platform_memory', src, depend=[],
+                    CPPPATH=[cwd],
+                    LINKFLAGS=['-Wl,--wrap=rt_thread_init,--wrap=rt_thread_startup,--wrap=rt_thread_detach'
+                               ',--wrap=rt_thread_create,--wrap=rt_thread_delete,--wrap=rt_thread_exit'
+                               ',--wrap=rt_thread_control'
+                               ',--wrap=rt_hw_hard_fault_exception,--wrap=rt_hw_mem_manage_exception'
+                               ',--wrap=rt_assert_handler,--wrap=__assert_func'
+                               ',--wrap=malloc_dma_friendly_sram,--wrap=calloc_dma_friendly_sram'
+                               ',--wrap=free_dma_friendly_sram'] +
+                    (['-Wl,--wrap=rt_system_power_manager'] if GetDepend('RT_USING_PM') else []) +
+                    (['-Wl,--wrap=rt_sem_create,--wrap=rt_sem_delete,--wrap=rt_sem_take,--wrap=HAL_RCC_ReleaseACPU']
+                     if GetDepend('EPD_COMPUTE_ACPU') else []))
+Return('group')

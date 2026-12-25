@@ -1,0 +1,16 @@
+from building import *
+import os
+cwd = GetCurrentDir()
+folders = ['reader_engine', 'book', 'services', 'display', 'app']
+src = [f for d in folders for f in Glob(d + '/*.c', exclude=['inbox.c'])]
+objs = DefineGroup('mogo', src, depend=[''], CPPPATH=[cwd] + [os.path.join(cwd, d) for d in folders])
+# Static readers only. Keep codec paths and prefixed zlib local to this group.
+vendor = os.path.abspath(os.path.join(cwd, '../../modules/common/image/third_party'))
+VariantDir('cover_codecs', vendor, duplicate=0)
+sources = ['libpng/'+n+'.c' for n in 'png pngerror pngget pngmem pngread pngrio pngrtran pngrutil pngset pngtrans'.split()]
+sources += ['zlib/'+n+'.c' for n in 'adler32 crc32 inflate inftrees inffast zutil'.split()]
+sources += ['tjpgd/tjpgd.c']
+objs += DefineGroup('mogo_covers', ['cover/thumbnail.c'] + ['cover_codecs/'+n for n in sources],
+                    depend=[], LOCAL_CPPPATH=[os.path.join(cwd, '../thirdparty/webp/libwebp/src')] + [vendor+'/'+d for d in ('libpng','zlib','tjpgd')],
+                    LOCAL_CPPDEFINES=['Z_PREFIX','PNG_ARM_NEON_OPT=0'], LOCAL_CCFLAGS=' -O2')
+Return('objs')

@@ -1,0 +1,3 @@
+from building import *
+objs = DefineGroup('mogo_port', Glob('*.c', exclude=['inbox_receive.c']), depend=[''], CPPPATH=[GetCurrentDir()])
+Return('objs')

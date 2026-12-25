@@ -1,0 +1,32 @@
+mogo-x7p
+
+This source tree combines material under multiple licenses. Keep the copyright
+notices and license identifiers in each file.
+
+The original SiFli-EPD-Platform sources are under the Apache License 2.0
+(licenses/Apache-2.0.txt), subject to the individual notices in third-party
+components. Apache-2.0 material from mogo-e4p retains its original notices.
+
+The reader includes GPL-3.0-only material from mogo-e4p. See
+licenses/GPL-3.0.txt. The distribution of a combined work incorporating
+this code must respect the terms of the GPL, including corresponding source.
+The PalmDOC decoder retains its LGPL-3.0-or-later notice. See
+licenses/LGPL-3.0.txt. Encoding and entity tables are accompanied by
+licenses/WHATWG-Encoding-BSD-3-Clause.txt.
+
+The portable libwebp decoder retains its BSD-style license and patent grant.
+See src/thirdparty/webp/libwebp/COPYING, PATENTS and AUTHORS.
+
+The SDK, vendor libraries, fonts, artwork, wireless firmware and other
+third-party materials retain their respective terms. Review their redistribution
+and source availability requirements before distributing a combined image.
+
+The icon masks in assets/mogo/ui_icons.h retain their Apache-2.0 notice
+and contain Lucide and AnimateIcons material. The derived navigation and
+control graphics carry the same applicable notices. See licenses/Lucide-ISC.txt,
+licenses/AnimateIcons-MIT.txt and licenses/AnimateIcons-UPSTREAM.md.
+The lock screen is the existing mogo artwork from the E4P project.
+
+Mogo SC Medium is a renamed subset of Noto Sans SC Medium. Copyright
+2014-2021 Adobe, with Reserved Font Name 'Source'. See font/OFL-Noto.txt.
+The bundled Emoji font has its own notice in font/emoji/OFL.txt.

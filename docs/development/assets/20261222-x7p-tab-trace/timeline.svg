@@ -1,0 +1,252 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="850" viewBox="0 0 1180 850"><rect width="100%" height="100%" fill="#fbfcfd"/><g font-family="PingFang SC,Microsoft YaHei,sans-serif" fill="#203548">
+<text x="22" y="34" font-size="22">X7pro   /   从首次按下采样到切页返回</text>
+<text x="820" y="34" font-size="14">单位 ms　　右侧数值为开始扫描 / 完成</text>
+<rect x="24" y="56" width="14" height="14" rx="2" fill="#9da9b8"/>
+<text x="46" y="69" font-size="14">按住</text>
+<rect x="115" y="56" width="14" height="14" rx="2" fill="#c34133"/>
+<text x="137" y="69" font-size="14">排队</text>
+<rect x="212" y="56" width="14" height="14" rx="2" fill="#e1b756"/>
+<text x="234" y="69" font-size="14">取数及调度</text>
+<rect x="358" y="56" width="14" height="14" rx="2" fill="#186c65"/>
+<text x="380" y="69" font-size="14">画页面</text>
+<rect x="479" y="56" width="14" height="14" rx="2" fill="#639fcc"/>
+<text x="501" y="69" font-size="14">打包及像素处理</text>
+<rect x="664" y="56" width="14" height="14" rx="2" fill="#7b64b0"/>
+<text x="686" y="69" font-size="14">水波纹计算</text>
+<rect x="839" y="56" width="14" height="14" rx="2" fill="#d77d3c"/>
+<text x="861" y="69" font-size="14">启动</text>
+<rect x="965" y="56" width="14" height="14" rx="2" fill="#253951"/>
+<text x="987" y="69" font-size="14">扫描及收尾</text>
+<text x="204.0" y="101" font-size="12">0</text>
+<path stroke="#d6dce2" d="M204.0 106v712"/>
+<text x="354.0" y="101" font-size="12">500</text>
+<path stroke="#d6dce2" d="M354.0 106v712"/>
+<text x="504.0" y="101" font-size="12">1000</text>
+<path stroke="#d6dce2" d="M504.0 106v712"/>
+<text x="654.0" y="101" font-size="12">1500</text>
+<path stroke="#d6dce2" d="M654.0 106v712"/>
+<text x="804.0" y="101" font-size="12">2000</text>
+<path stroke="#d6dce2" d="M804.0 106v712"/>
+<text x="954.0" y="101" font-size="12">2500</text>
+<path stroke="#d6dce2" d="M954.0 106v712"/>
+<text x="22" y="131" font-size="14">01　首页 → 设置</text>
+<text x="144" y="131" font-size="13">水波纹</text>
+<rect x="204.00" y="116" width="18.90" height="19" fill="#9da9b8"><title>按住 63 ms</title></rect>
+<rect x="222.90" y="116" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="222.90" y="116" width="0.00" height="19" fill="#e1b756"><title>取数及调度 0 ms</title></rect>
+<rect x="222.90" y="116" width="299.40" height="19" fill="#186c65"><title>画页面 998 ms</title></rect>
+<rect x="522.30" y="116" width="90.90" height="19" fill="#639fcc"><title>打包及像素处理 303 ms</title></rect>
+<rect x="613.20" y="116" width="35.70" height="19" fill="#7b64b0"><title>水波纹计算 119 ms</title></rect>
+<rect x="648.90" y="116" width="19.80" height="19" fill="#d77d3c"><title>启动 66 ms</title></rect>
+<rect x="668.70" y="116" width="129.60" height="19" fill="#253951"><title>扫描及收尾 432 ms</title></rect>
+<text x="1034" y="131" font-size="14">1549 / 1981</text>
+<text x="22" y="165" font-size="14">02　设置 → 书架</text>
+<text x="144" y="165" font-size="13">水波纹</text>
+<rect x="204.00" y="150" width="27.00" height="19" fill="#9da9b8"><title>按住 90 ms</title></rect>
+<rect x="231.00" y="150" width="0.30" height="19" fill="#c34133"><title>排队 1 ms</title></rect>
+<rect x="231.30" y="150" width="16.20" height="19" fill="#e1b756"><title>取数及调度 54 ms</title></rect>
+<rect x="247.50" y="150" width="260.10" height="19" fill="#186c65"><title>画页面 867 ms</title></rect>
+<rect x="507.60" y="150" width="94.50" height="19" fill="#639fcc"><title>打包及像素处理 315 ms</title></rect>
+<rect x="602.10" y="150" width="36.60" height="19" fill="#7b64b0"><title>水波纹计算 122 ms</title></rect>
+<rect x="638.70" y="150" width="19.20" height="19" fill="#d77d3c"><title>启动 64 ms</title></rect>
+<rect x="657.90" y="150" width="129.60" height="19" fill="#253951"><title>扫描及收尾 432 ms</title></rect>
+<text x="1034" y="165" font-size="14">1513 / 1945</text>
+<text x="22" y="199" font-size="14">03　书架 → 文件</text>
+<text x="144" y="199" font-size="13">水波纹</text>
+<rect x="204.00" y="184" width="32.40" height="19" fill="#9da9b8"><title>按住 108 ms</title></rect>
+<rect x="236.40" y="184" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="236.40" y="184" width="0.00" height="19" fill="#e1b756"><title>取数及调度 0 ms</title></rect>
+<rect x="236.40" y="184" width="134.10" height="19" fill="#186c65"><title>画页面 447 ms</title></rect>
+<rect x="370.50" y="184" width="93.60" height="19" fill="#639fcc"><title>打包及像素处理 312 ms</title></rect>
+<rect x="464.10" y="184" width="36.00" height="19" fill="#7b64b0"><title>水波纹计算 120 ms</title></rect>
+<rect x="500.10" y="184" width="19.20" height="19" fill="#d77d3c"><title>启动 64 ms</title></rect>
+<rect x="519.30" y="184" width="129.60" height="19" fill="#253951"><title>扫描及收尾 432 ms</title></rect>
+<text x="1034" y="199" font-size="14">1051 / 1483</text>
+<text x="22" y="233" font-size="14">04　文件 → 设置</text>
+<text x="144" y="233" font-size="13">水波纹</text>
+<rect x="204.00" y="218" width="24.00" height="19" fill="#9da9b8"><title>按住 80 ms</title></rect>
+<rect x="228.00" y="218" width="0.30" height="19" fill="#c34133"><title>排队 1 ms</title></rect>
+<rect x="228.30" y="218" width="0.00" height="19" fill="#e1b756"><title>取数及调度 0 ms</title></rect>
+<rect x="228.30" y="218" width="300.90" height="19" fill="#186c65"><title>画页面 1003 ms</title></rect>
+<rect x="529.20" y="218" width="83.40" height="19" fill="#639fcc"><title>打包及像素处理 278 ms</title></rect>
+<rect x="612.60" y="218" width="34.20" height="19" fill="#7b64b0"><title>水波纹计算 114 ms</title></rect>
+<rect x="646.80" y="218" width="19.20" height="19" fill="#d77d3c"><title>启动 64 ms</title></rect>
+<rect x="666.00" y="218" width="129.30" height="19" fill="#253951"><title>扫描及收尾 431 ms</title></rect>
+<text x="1034" y="233" font-size="14">1540 / 1971</text>
+<text x="22" y="267" font-size="14">05　设置 → 首页</text>
+<text x="144" y="267" font-size="13">水波纹</text>
+<rect x="204.00" y="252" width="24.30" height="19" fill="#9da9b8"><title>按住 81 ms</title></rect>
+<rect x="228.30" y="252" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="228.30" y="252" width="0.30" height="19" fill="#e1b756"><title>取数及调度 1 ms</title></rect>
+<rect x="228.60" y="252" width="328.80" height="19" fill="#186c65"><title>画页面 1096 ms</title></rect>
+<rect x="557.40" y="252" width="84.60" height="19" fill="#639fcc"><title>打包及像素处理 282 ms</title></rect>
+<rect x="642.00" y="252" width="35.10" height="19" fill="#7b64b0"><title>水波纹计算 117 ms</title></rect>
+<rect x="677.10" y="252" width="19.50" height="19" fill="#d77d3c"><title>启动 65 ms</title></rect>
+<rect x="696.60" y="252" width="129.90" height="19" fill="#253951"><title>扫描及收尾 433 ms</title></rect>
+<text x="1034" y="267" font-size="14">1642 / 2075</text>
+<text x="22" y="301" font-size="14">06　首页 → 书架</text>
+<text x="144" y="301" font-size="13">水波纹</text>
+<rect x="204.00" y="286" width="29.70" height="19" fill="#9da9b8"><title>按住 99 ms</title></rect>
+<rect x="233.70" y="286" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="233.70" y="286" width="16.20" height="19" fill="#e1b756"><title>取数及调度 54 ms</title></rect>
+<rect x="249.90" y="286" width="260.40" height="19" fill="#186c65"><title>画页面 868 ms</title></rect>
+<rect x="510.30" y="286" width="97.20" height="19" fill="#639fcc"><title>打包及像素处理 324 ms</title></rect>
+<rect x="607.50" y="286" width="37.20" height="19" fill="#7b64b0"><title>水波纹计算 124 ms</title></rect>
+<rect x="644.70" y="286" width="19.80" height="19" fill="#d77d3c"><title>启动 66 ms</title></rect>
+<rect x="664.50" y="286" width="129.60" height="19" fill="#253951"><title>扫描及收尾 432 ms</title></rect>
+<text x="1034" y="301" font-size="14">1535 / 1967</text>
+<text x="22" y="335" font-size="14">07　书架 → 文件</text>
+<text x="144" y="335" font-size="13">水波纹</text>
+<rect x="204.00" y="320" width="27.00" height="19" fill="#9da9b8"><title>按住 90 ms</title></rect>
+<rect x="231.00" y="320" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="231.00" y="320" width="0.00" height="19" fill="#e1b756"><title>取数及调度 0 ms</title></rect>
+<rect x="231.00" y="320" width="136.80" height="19" fill="#186c65"><title>画页面 456 ms</title></rect>
+<rect x="367.80" y="320" width="93.60" height="19" fill="#639fcc"><title>打包及像素处理 312 ms</title></rect>
+<rect x="461.40" y="320" width="35.70" height="19" fill="#7b64b0"><title>水波纹计算 119 ms</title></rect>
+<rect x="497.10" y="320" width="15.90" height="19" fill="#d77d3c"><title>启动 53 ms</title></rect>
+<rect x="513.00" y="320" width="129.60" height="19" fill="#253951"><title>扫描及收尾 432 ms</title></rect>
+<text x="1034" y="335" font-size="14">1030 / 1462</text>
+<text x="22" y="369" font-size="14">08　文件 → 设置</text>
+<text x="144" y="369" font-size="13">水波纹</text>
+<rect x="204.00" y="354" width="32.40" height="19" fill="#9da9b8"><title>按住 108 ms</title></rect>
+<rect x="236.40" y="354" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="236.40" y="354" width="0.00" height="19" fill="#e1b756"><title>取数及调度 0 ms</title></rect>
+<rect x="236.40" y="354" width="301.50" height="19" fill="#186c65"><title>画页面 1005 ms</title></rect>
+<rect x="537.90" y="354" width="83.70" height="19" fill="#639fcc"><title>打包及像素处理 279 ms</title></rect>
+<rect x="621.60" y="354" width="34.20" height="19" fill="#7b64b0"><title>水波纹计算 114 ms</title></rect>
+<rect x="655.80" y="354" width="16.50" height="19" fill="#d77d3c"><title>启动 55 ms</title></rect>
+<rect x="672.30" y="354" width="129.30" height="19" fill="#253951"><title>扫描及收尾 431 ms</title></rect>
+<text x="1034" y="369" font-size="14">1561 / 1992</text>
+<text x="22" y="403" font-size="14">09　设置 → 首页</text>
+<text x="144" y="403" font-size="13">水波纹</text>
+<rect x="204.00" y="388" width="21.60" height="19" fill="#9da9b8"><title>按住 72 ms</title></rect>
+<rect x="225.60" y="388" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="225.60" y="388" width="0.30" height="19" fill="#e1b756"><title>取数及调度 1 ms</title></rect>
+<rect x="225.90" y="388" width="327.60" height="19" fill="#186c65"><title>画页面 1092 ms</title></rect>
+<rect x="553.50" y="388" width="84.60" height="19" fill="#639fcc"><title>打包及像素处理 282 ms</title></rect>
+<rect x="638.10" y="388" width="35.40" height="19" fill="#7b64b0"><title>水波纹计算 118 ms</title></rect>
+<rect x="673.50" y="388" width="15.60" height="19" fill="#d77d3c"><title>启动 52 ms</title></rect>
+<rect x="689.10" y="388" width="129.90" height="19" fill="#253951"><title>扫描及收尾 433 ms</title></rect>
+<text x="1034" y="403" font-size="14">1617 / 2050</text>
+<text x="22" y="437" font-size="14">10　首页 → 书架</text>
+<text x="144" y="437" font-size="13">水波纹</text>
+<rect x="204.00" y="422" width="24.30" height="19" fill="#9da9b8"><title>按住 81 ms</title></rect>
+<rect x="228.30" y="422" width="0.30" height="19" fill="#c34133"><title>排队 1 ms</title></rect>
+<rect x="228.60" y="422" width="16.20" height="19" fill="#e1b756"><title>取数及调度 54 ms</title></rect>
+<rect x="244.80" y="422" width="259.50" height="19" fill="#186c65"><title>画页面 865 ms</title></rect>
+<rect x="504.30" y="422" width="98.10" height="19" fill="#639fcc"><title>打包及像素处理 327 ms</title></rect>
+<rect x="602.40" y="422" width="37.20" height="19" fill="#7b64b0"><title>水波纹计算 124 ms</title></rect>
+<rect x="639.60" y="422" width="19.20" height="19" fill="#d77d3c"><title>启动 64 ms</title></rect>
+<rect x="658.80" y="422" width="130.20" height="19" fill="#253951"><title>扫描及收尾 434 ms</title></rect>
+<text x="1034" y="437" font-size="14">1516 / 1950</text>
+<text x="22" y="471" font-size="14">11　书架 → 文件</text>
+<text x="144" y="471" font-size="13">水波纹</text>
+<rect x="204.00" y="456" width="30.00" height="19" fill="#9da9b8"><title>按住 100 ms</title></rect>
+<rect x="234.00" y="456" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="234.00" y="456" width="0.30" height="19" fill="#e1b756"><title>取数及调度 1 ms</title></rect>
+<rect x="234.30" y="456" width="138.30" height="19" fill="#186c65"><title>画页面 461 ms</title></rect>
+<rect x="372.60" y="456" width="93.90" height="19" fill="#639fcc"><title>打包及像素处理 313 ms</title></rect>
+<rect x="466.50" y="456" width="35.70" height="19" fill="#7b64b0"><title>水波纹计算 119 ms</title></rect>
+<rect x="502.20" y="456" width="19.20" height="19" fill="#d77d3c"><title>启动 64 ms</title></rect>
+<rect x="521.40" y="456" width="129.90" height="19" fill="#253951"><title>扫描及收尾 433 ms</title></rect>
+<text x="1034" y="471" font-size="14">1058 / 1491</text>
+<text x="22" y="505" font-size="14">12　文件 → 设置</text>
+<text x="144" y="505" font-size="13">水波纹</text>
+<rect x="204.00" y="490" width="5.10" height="19" fill="#9da9b8"><title>按住 17 ms</title></rect>
+<rect x="209.10" y="490" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="209.10" y="490" width="0.30" height="19" fill="#e1b756"><title>取数及调度 1 ms</title></rect>
+<rect x="209.40" y="490" width="301.50" height="19" fill="#186c65"><title>画页面 1005 ms</title></rect>
+<rect x="510.90" y="490" width="84.00" height="19" fill="#639fcc"><title>打包及像素处理 280 ms</title></rect>
+<rect x="594.90" y="490" width="33.90" height="19" fill="#7b64b0"><title>水波纹计算 113 ms</title></rect>
+<rect x="628.80" y="490" width="19.20" height="19" fill="#d77d3c"><title>启动 64 ms</title></rect>
+<rect x="648.00" y="490" width="129.30" height="19" fill="#253951"><title>扫描及收尾 431 ms</title></rect>
+<text x="1034" y="505" font-size="14">1480 / 1911</text>
+<text x="22" y="539" font-size="14">13　设置 → 首页</text>
+<text x="144" y="539" font-size="13">普通</text>
+<rect x="204.00" y="524" width="21.90" height="19" fill="#9da9b8"><title>按住 73 ms</title></rect>
+<rect x="225.90" y="524" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="225.90" y="524" width="0.00" height="19" fill="#e1b756"><title>取数及调度 0 ms</title></rect>
+<rect x="225.90" y="524" width="330.30" height="19" fill="#186c65"><title>画页面 1101 ms</title></rect>
+<rect x="556.20" y="524" width="84.60" height="19" fill="#639fcc"><title>打包及像素处理 282 ms</title></rect>
+<rect x="640.80" y="524" width="0.00" height="19" fill="#7b64b0"><title>水波纹计算 0 ms</title></rect>
+<rect x="640.80" y="524" width="19.50" height="19" fill="#d77d3c"><title>启动 65 ms</title></rect>
+<rect x="660.30" y="524" width="105.00" height="19" fill="#253951"><title>扫描及收尾 350 ms</title></rect>
+<text x="1034" y="539" font-size="14">1521 / 1871</text>
+<text x="22" y="573" font-size="14">14　首页 → 书架</text>
+<text x="144" y="573" font-size="13">普通</text>
+<rect x="204.00" y="558" width="18.00" height="19" fill="#9da9b8"><title>按住 60 ms</title></rect>
+<rect x="222.00" y="558" width="287.70" height="19" fill="#c34133"><title>排队 959 ms</title></rect>
+<rect x="509.70" y="558" width="16.50" height="19" fill="#e1b756"><title>取数及调度 55 ms</title></rect>
+<rect x="526.20" y="558" width="260.40" height="19" fill="#186c65"><title>画页面 868 ms</title></rect>
+<rect x="786.60" y="558" width="98.10" height="19" fill="#639fcc"><title>打包及像素处理 327 ms</title></rect>
+<rect x="884.70" y="558" width="0.00" height="19" fill="#7b64b0"><title>水波纹计算 0 ms</title></rect>
+<rect x="884.70" y="558" width="5.40" height="19" fill="#d77d3c"><title>启动 18 ms</title></rect>
+<rect x="890.10" y="558" width="105.60" height="19" fill="#253951"><title>扫描及收尾 352 ms</title></rect>
+<text x="1034" y="573" font-size="14">2287 / 2639</text>
+<text x="22" y="607" font-size="14">15　书架 → 文件</text>
+<text x="144" y="607" font-size="13">普通</text>
+<rect x="204.00" y="592" width="29.70" height="19" fill="#9da9b8"><title>按住 99 ms</title></rect>
+<rect x="233.70" y="592" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="233.70" y="592" width="0.30" height="19" fill="#e1b756"><title>取数及调度 1 ms</title></rect>
+<rect x="234.00" y="592" width="136.80" height="19" fill="#186c65"><title>画页面 456 ms</title></rect>
+<rect x="370.80" y="592" width="93.90" height="19" fill="#639fcc"><title>打包及像素处理 313 ms</title></rect>
+<rect x="464.70" y="592" width="0.00" height="19" fill="#7b64b0"><title>水波纹计算 0 ms</title></rect>
+<rect x="464.70" y="592" width="19.20" height="19" fill="#d77d3c"><title>启动 64 ms</title></rect>
+<rect x="483.90" y="592" width="105.30" height="19" fill="#253951"><title>扫描及收尾 351 ms</title></rect>
+<text x="1034" y="607" font-size="14">933 / 1284</text>
+<text x="22" y="641" font-size="14">16　文件 → 设置</text>
+<text x="144" y="641" font-size="13">普通</text>
+<rect x="204.00" y="626" width="24.60" height="19" fill="#9da9b8"><title>按住 82 ms</title></rect>
+<rect x="228.60" y="626" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="228.60" y="626" width="0.00" height="19" fill="#e1b756"><title>取数及调度 0 ms</title></rect>
+<rect x="228.60" y="626" width="302.70" height="19" fill="#186c65"><title>画页面 1009 ms</title></rect>
+<rect x="531.30" y="626" width="84.00" height="19" fill="#639fcc"><title>打包及像素处理 280 ms</title></rect>
+<rect x="615.30" y="626" width="0.00" height="19" fill="#7b64b0"><title>水波纹计算 0 ms</title></rect>
+<rect x="615.30" y="626" width="16.50" height="19" fill="#d77d3c"><title>启动 55 ms</title></rect>
+<rect x="631.80" y="626" width="105.00" height="19" fill="#253951"><title>扫描及收尾 350 ms</title></rect>
+<text x="1034" y="641" font-size="14">1426 / 1776</text>
+<text x="22" y="675" font-size="14">17　设置 → 首页</text>
+<text x="144" y="675" font-size="13">普通</text>
+<rect x="204.00" y="660" width="18.90" height="19" fill="#9da9b8"><title>按住 63 ms</title></rect>
+<rect x="222.90" y="660" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="222.90" y="660" width="0.30" height="19" fill="#e1b756"><title>取数及调度 1 ms</title></rect>
+<rect x="223.20" y="660" width="330.90" height="19" fill="#186c65"><title>画页面 1103 ms</title></rect>
+<rect x="554.10" y="660" width="84.90" height="19" fill="#639fcc"><title>打包及像素处理 283 ms</title></rect>
+<rect x="639.00" y="660" width="0.00" height="19" fill="#7b64b0"><title>水波纹计算 0 ms</title></rect>
+<rect x="639.00" y="660" width="19.50" height="19" fill="#d77d3c"><title>启动 65 ms</title></rect>
+<rect x="658.50" y="660" width="105.30" height="19" fill="#253951"><title>扫描及收尾 351 ms</title></rect>
+<text x="1034" y="675" font-size="14">1515 / 1866</text>
+<text x="22" y="709" font-size="14">18　首页 → 文件</text>
+<text x="144" y="709" font-size="13">普通</text>
+<rect x="204.00" y="694" width="24.30" height="19" fill="#9da9b8"><title>按住 81 ms</title></rect>
+<rect x="228.30" y="694" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="228.30" y="694" width="0.30" height="19" fill="#e1b756"><title>取数及调度 1 ms</title></rect>
+<rect x="228.60" y="694" width="136.80" height="19" fill="#186c65"><title>画页面 456 ms</title></rect>
+<rect x="365.40" y="694" width="91.80" height="19" fill="#639fcc"><title>打包及像素处理 306 ms</title></rect>
+<rect x="457.20" y="694" width="0.00" height="19" fill="#7b64b0"><title>水波纹计算 0 ms</title></rect>
+<rect x="457.20" y="694" width="19.20" height="19" fill="#d77d3c"><title>启动 64 ms</title></rect>
+<rect x="476.40" y="694" width="105.30" height="19" fill="#253951"><title>扫描及收尾 351 ms</title></rect>
+<text x="1034" y="709" font-size="14">908 / 1259</text>
+<text x="22" y="743" font-size="14">19　文件 → 书架</text>
+<text x="144" y="743" font-size="13">普通</text>
+<rect x="204.00" y="728" width="18.90" height="19" fill="#9da9b8"><title>按住 63 ms</title></rect>
+<rect x="222.90" y="728" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="222.90" y="728" width="16.50" height="19" fill="#e1b756"><title>取数及调度 55 ms</title></rect>
+<rect x="239.40" y="728" width="258.60" height="19" fill="#186c65"><title>画页面 862 ms</title></rect>
+<rect x="498.00" y="728" width="94.50" height="19" fill="#639fcc"><title>打包及像素处理 315 ms</title></rect>
+<rect x="592.50" y="728" width="0.00" height="19" fill="#7b64b0"><title>水波纹计算 0 ms</title></rect>
+<rect x="592.50" y="728" width="18.90" height="19" fill="#d77d3c"><title>启动 63 ms</title></rect>
+<rect x="611.40" y="728" width="105.30" height="19" fill="#253951"><title>扫描及收尾 351 ms</title></rect>
+<text x="1034" y="743" font-size="14">1358 / 1709</text>
+<text x="22" y="777" font-size="14">20　书架 → 设置</text>
+<text x="144" y="777" font-size="13">全刷</text>
+<rect x="204.00" y="762" width="29.70" height="19" fill="#9da9b8"><title>按住 99 ms</title></rect>
+<rect x="233.70" y="762" width="0.00" height="19" fill="#c34133"><title>排队 0 ms</title></rect>
+<rect x="233.70" y="762" width="0.30" height="19" fill="#e1b756"><title>取数及调度 1 ms</title></rect>
+<rect x="234.00" y="762" width="302.70" height="19" fill="#186c65"><title>画页面 1009 ms</title></rect>
+<rect x="536.70" y="762" width="94.50" height="19" fill="#639fcc"><title>打包及像素处理 315 ms</title></rect>
+<rect x="631.20" y="762" width="0.00" height="19" fill="#7b64b0"><title>水波纹计算 0 ms</title></rect>
+<rect x="631.20" y="762" width="18.90" height="19" fill="#d77d3c"><title>启动 63 ms</title></rect>
+<rect x="650.10" y="762" width="230.70" height="19" fill="#253951"><title>扫描及收尾 769 ms</title></rect>
+<text x="1034" y="777" font-size="14">1487 / 2256</text>
+</g></svg>

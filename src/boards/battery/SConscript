@@ -1,0 +1,15 @@
+Import('RTT_ROOT')
+Import('rtconfig')
+from building import *
+import os
+
+cwd = GetCurrentDir()
+src = Glob('*.c')
+CPPPATH = [cwd]
+
+if not GetDepend('USING_BATTERY_CALCULATOR'):
+    SrcRemove(src, ['battery_table_505060.c'])
+
+group = DefineGroup('battery', src, depend = [''], CPPPATH = CPPPATH)
+
+Return('group')

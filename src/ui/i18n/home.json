@@ -1,0 +1,40 @@
+{
+  "locales": [
+    "zh_cn",
+    "en_us"
+  ],
+  "strings": {
+    "platform_weekday_sun": {
+      "zh_cn": "周日",
+      "en_us": "Sun"
+    },
+    "platform_weekday_mon": {
+      "zh_cn": "周一",
+      "en_us": "Mon"
+    },
+    "platform_weekday_tue": {
+      "zh_cn": "周二",
+      "en_us": "Tue"
+    },
+    "platform_weekday_wed": {
+      "zh_cn": "周三",
+      "en_us": "Wed"
+    },
+    "platform_weekday_thu": {
+      "zh_cn": "周四",
+      "en_us": "Thu"
+    },
+    "platform_weekday_fri": {
+      "zh_cn": "周五",
+      "en_us": "Fri"
+    },
+    "platform_weekday_sat": {
+      "zh_cn": "周六",
+      "en_us": "Sat"
+    },
+    "platform_lock_date": {
+      "zh_cn": "%u月%u日 %s",
+      "en_us": "%u/%u %s"
+    }
+  }
+}

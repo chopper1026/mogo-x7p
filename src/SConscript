@@ -1,0 +1,28 @@
+# for module compiling
+import os
+from building import *
+import rtconfig
+
+cwd = GetCurrentDir()
+
+src = ['main.c']
+
+CPPPATH = [cwd]
+
+# The first link supplies ROM2. The build wrapper relinks main.o only if
+# the actual companion contents changed, then checks the final binary.
+from package_dfu import DEFAULT_BUILD, image_words
+binding = [('X7P_BIND_%d' % i, '0x%08Xu' % value)
+           for i, value in enumerate(image_words(DEFAULT_BUILD, bootstrap=True))]
+objs = DefineGroup('src', src, depend = [''], CPPPATH = CPPPATH,
+                   LOCAL_CPPDEFINES=binding)
+
+
+
+list = os.listdir(cwd)
+for d in list:
+    path = os.path.join(cwd, d)
+    if os.path.isfile(os.path.join(path, 'SConscript')):
+        objs = objs + SConscript(os.path.join(d, 'SConscript'))
+
+Return('objs')

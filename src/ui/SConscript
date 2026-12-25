@@ -1,0 +1,13 @@
+from building import *
+cwd = GetCurrentDir()
+sources = ['apps/app_home.c', 'platform/app_catalog.c', 'platform/epd_locale.c', 'platform/app_memory_usage.c', 'platform/app_memory.c', 'platform/app_recovery.c', 'platform/epd_system.c',
+           'ui_settings.c', 'ui_settings_store.c', 'platform/epd_power_policy.c']
+objs = DefineGroup('mogo_ui', sources + Glob('native/*.c'), depend=[],
+                   CPPPATH=[cwd, cwd+'/native', cwd+'/platform'])
+import os
+crf = os.path.abspath(os.path.join(cwd,'../../components/compute_reader_font'))
+VariantDir('font_engine', crf, duplicate=0)
+objs += DefineGroup('native_font', ['font_engine/'+f for f in
+    ('compute_reader_font.c','font_ftz.c','font_inflate.c')], depend=[],
+    CPPPATH=[crf, crf+'/include'], LOCAL_CCFLAGS=' -O2 -UMINIZ_NO_STDIO')
+Return('objs')

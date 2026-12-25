@@ -1,0 +1,80 @@
+import os
+
+import building
+from building import DefineGroup, GetCurrentDir, GetCurrentEnv
+
+Import('SIFLI_SDK')
+
+cwd = GetCurrentDir()
+env = GetCurrentEnv()
+# The bare-metal C library uses byte stores, including for the LCDC palette.
+env.Append(LINKFLAGS=['-Wl,--wrap=memcpy'])
+objects = SConscript(os.path.join(SIFLI_SDK, 'SConscript'), variant_dir='sifli_sdk', duplicate=0)
+
+# The second-stage bootloader has already initialized PSRAM. Start at the
+# DFU vector table without the normal SDK cold-start sequence.
+def dfu_source(node):
+    return node.name.lower() != 'startup_bf0_hcpu.s'
+
+objects = [source for source in objects if dfu_source(source)]
+for group in building.Projects:
+    group['src'] = [source for source in group['src'] if dfu_source(source)]
+
+fatfs = os.path.join(SIFLI_SDK, 'rtos/rtthread/components/dfs/filesystems/elmfat')
+fatfs_build = os.path.join(env['BUILD_DIR_FULL_PATH'], 'fatfs')
+
+def bare_fatfs_compat(target, source, env):
+    from pathlib import Path
+    header = Path(target[0].abspath)
+    header.parent.mkdir(parents=True, exist_ok=True)
+    header.write_text('#include <string.h>\n', encoding='ascii')
+    return 0
+
+headers = env.Command(os.path.join(fatfs_build, 'rtthread.h'), [],
+                      Action(bare_fatfs_compat, 'Bare FatFs compatibility header'))
+fatfs_sources = []
+for name in ('ff.c', 'ffunicode.c', 'ff.h', 'diskio.h', 'ffconf.h'):
+    source_dir = cwd if name == 'ffconf.h' else fatfs
+    copy = env.Command(os.path.join(fatfs_build, name), os.path.join(source_dir, name),
+                       Copy('$TARGET', '$SOURCE'))
+    if name.endswith('.c'):
+        fatfs_sources.extend(copy)
+    else:
+        headers.extend(copy)
+
+ed25519_src = os.path.abspath(os.path.join(cwd, '../../src/thirdparty/ed25519'))
+ed25519_build = os.path.join(env['BUILD_DIR_FULL_PATH'], 'ed25519')
+ed25519_c = env.Command(os.path.join(ed25519_build, 'ed25519_verify.c'),
+                        os.path.join(ed25519_src, 'ed25519_verify.c'),
+                        Copy('$TARGET', '$SOURCE'))
+ed25519_h = env.Command(os.path.join(ed25519_build, 'ed25519_verify.h'),
+                        os.path.join(ed25519_src, 'ed25519_verify.h'),
+                        Copy('$TARGET', '$SOURCE'))
+headers.extend(ed25519_h)
+
+dfu_defines = []
+ota_pubkey = (
+    str(ARGUMENTS.get('EPD_OTA_PUBKEY_HEX', '') or '').strip()
+    or str(env.get('EPD_OTA_PUBKEY_HEX', '') or '').strip()
+    or str(os.environ.get('EPD_OTA_PUBKEY_HEX', '') or '').strip()
+)
+dfu_hdr = os.path.join(env['BUILD_DIR_FULL_PATH'], 'dfu_ota_key.h')
+os.makedirs(env['BUILD_DIR_FULL_PATH'], exist_ok=True)
+_key_body = (
+    '#define DFU_OTA_PUBKEY_HEX "' + ota_pubkey + '"\n'
+    if len(ota_pubkey) == 64
+    else '/* Open-source default build: no OTA Ed25519 pubkey embedded. */\n'
+)
+if not os.path.exists(dfu_hdr) or open(dfu_hdr, 'r', encoding='ascii').read() != _key_body:
+    with open(dfu_hdr, 'w', encoding='ascii') as _kf:
+        _kf.write(_key_body)
+env.Append(CCFLAGS=['-include', dfu_hdr])
+headers.append(File(dfu_hdr))
+
+dfu_sources = Glob('*.c') + [File('startup.S')] + fatfs_sources + ed25519_c
+dfu_objs = DefineGroup('EPD_TF_DFU', dfu_sources, depend=[],
+                       CPPPATH=[cwd, fatfs_build, ed25519_build, env['BUILD_DIR_FULL_PATH']],
+                       LOCAL_CPPDEFINES=dfu_defines)
+env.Depends(dfu_objs, headers)
+objects += dfu_objs
+Return('objects')

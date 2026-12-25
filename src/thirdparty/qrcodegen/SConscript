@@ -1,0 +1,3 @@
+from building import *
+objs = DefineGroup('transfer_qr', ['qrcodegen.c'], depend=[''], LOCAL_CPPDEFINES=['NDEBUG'])
+Return('objs')

@@ -1,0 +1,16 @@
+{
+  "locales": [
+    "zh_cn",
+    "en_us"
+  ],
+  "strings": {
+    "oobe_lang_sub": {
+      "zh_cn": "选择语言",
+      "en_us": "Language"
+    },
+    "oobe_pair_code": {
+      "zh_cn": "配对码",
+      "en_us": "Code"
+    }
+  }
+}
