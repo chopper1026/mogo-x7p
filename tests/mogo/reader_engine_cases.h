@@ -86,6 +86,50 @@ static void assert_close_frame(void) {
     during_frame=NULL;
 }
 
+static void prime_png_regression(const char *path) {
+    home_t *h=active;
+    strcpy(h->settings.books->path,path);
+    now+=1500;
+    for (unsigned trial=0;trial<4;trial++) {
+        unsigned initial=frames,prior_writes=writes;
+        h->primed_recent=false;
+        unsigned limit=1100;
+        while (!h->reopen.art) {
+            assert(--limit && home_warm_reader());
+            assert(!h->reopen.images.used);
+        }
+        assert(!h->engine.edge.art && !h->engine.valid && !h->reopen.text);
+        assert(home_warm_reader() && h->reopen.art && !h->reopen.images.used);
+        assert(frames==initial && writes==prior_writes && !h->book);
+        if (!trial) {
+            home_touch(N_DOWN,(point_t){1,1});
+            home_touch(N_CANCEL,(point_t){1,1});
+            assert(!h->reopen.art);
+            home_process();  /* Redraw the canceled press before the next idle attempt. */
+            now+=1500;
+        } else if (trial==1) {
+            ++file_revision;
+            (void)home_warm_reader();
+            assert(!h->reopen.index);
+        } else if (trial==2) {
+            mogo_host_available=2u*1024*1024-1;
+            home_process();
+            mogo_host_available=SIZE_MAX;
+        } else {
+            while (h->reopen.art) {
+                assert(--limit && !h->reopen.images.used);
+                (void)home_warm_reader();
+            }
+            assert(h->reopen.images.used && h->reopen.images.item[0].data);
+            assert(frames==initial && writes==prior_writes && !h->book);
+        }
+        assert(!h->reopen.art && (trial==3 || !h->reopen.images.used));
+        discard_reopen(h);
+    }
+    h->primed_recent=false;
+    h->settings.books->path[0]=0;
+}
+
 static void reopen_regression(const char *path) {
     home_t *h=active;
     unsigned polls=0;
@@ -143,8 +187,12 @@ static void reopen_regression(const char *path) {
     home_process();
     assert(!memcmp(first,h->c.bits,bytes));
     free(first);
+    /* Still under pressure after the engine has been released. */
+    mogo_host_available=3u*1024*1024-1;
     home_navigate(true);
     home_process();
+    assert(!h->reopen.index && !h->reopen.images.used && !h->engine.valid);
+    mogo_host_available=SIZE_MAX;
 }
 
 static void scan_priority_regression(re_zip_archive_t *zip) {
@@ -157,6 +205,8 @@ static void scan_priority_regression(re_zip_archive_t *zip) {
             e.page_count=n;
             for (unsigned left=0;left<n;left++) {
                 e.page_index=reverse ? left : n-1-left;
+                bool near=n>=3 && (!e.page_index || e.page_index+1==n);
+                assert(boundary_backward(&e,reverse)==(near ? !e.page_index : (bool)reverse));
                 assert(plan_scan_edge(&e,reverse,false)==(left<=1));
                 assert(e.edge.index==(reverse ? 0u : 2u));
             }
@@ -167,19 +217,344 @@ static void scan_priority_regression(re_zip_archive_t *zip) {
     e.edge.attempt_page=e.page_index;
     assert(!plan_scan_edge(&e,true,false));
     e.chapter_index=0;
+    e.page_index=0;
+    assert(!boundary_backward(&e,false));
     assert(!plan_scan_edge(&e,true,false));
     e.chapter_index=2;
     e.page_index=e.page_count-1;
+    assert(boundary_backward(&e,true));
     assert(!plan_scan_edge(&e,false,false));
+}
+
+static void sparse_contents_regression(void) {
+    const char *path="sparse.epub";
+    mogo_page_source_t src={0};
+    mogo_position_t pos={0};
+    assert(mogo_read_source(&src,path,&pos)==MOGO_OK && src.chapters==9 && mogo_toc_count(&src)==7);
+    const unsigned chapters[]={0,1,2,3,6,7,8};
+    for (unsigned i=0;i<7;i++) {
+        assert(mogo_read_entry(&src,path,&pos,i)==MOGO_OK);
+        assert(pos.chapter==chapters[i] && mogo_toc_selected(&src,pos)==i);
+        assert(mogo_toc_level(&src,i)==(pos.chapter%3!=0));
+        if (pos.chapter%3) assert(pos.offset>0);
+    }
+    reader_engine_t *engine=calloc(1,sizeof(*engine));
+    mogo_type_t type={.font_px=57,.line_pct=130,.margin_left=28,.margin_right=28};
+    assert(engine && reader_engine_load(engine,path,&src,&pos,&type,NULL,0,false));
+    assert(re_chapter_pending(&engine->chapter) && engine->page_count==8);
+    for (unsigned page=1;page<=18;page++) {
+        assert(reader_engine_step_page(engine,path,&src,1,&type,NULL,&pos));
+        assert(engine->page_index==page && pos.chapter==8 && pos.offset<reader_engine_page_end_offset(engine));
+    }
+    assert(reader_engine_paginate(engine,&type,NULL,RE_CHAPTER_PAGE_LIMIT,NULL,NULL));
+    uint32_t count=engine->page_count;
+    assert(!re_chapter_pending(&engine->chapter) && count>18);
+    assert(count>104);
+    uint32_t generation=engine->generation;
+    mogo_position_t target={pos.chapter,engine->page_offsets[102]};
+    assert(!reader_engine_seek_cached(engine,path,&src,target,&type,NULL,1));
+    assert(reader_engine_seek_cached(engine,path,&src,target,&type,NULL,0));
+    assert(engine->generation==generation && engine->page_index==102 && engine->materialized.page);
+    const re_page_t *previous=engine->materialized.page;
+    /* A long chapter can have room for the next view before submission
+     * but less than 2 MiB while the panel holds its histogram. */
+    size_t before_scan=2572516;
+    mogo_host_available=1709248;
+    assert(!reader_engine_warm_adjacent(engine,&type,NULL,0,false,before_scan));
+    assert(!engine->ahead.page);
+    mogo_host_available=SIZE_MAX;
+    reader_engine_prepare_open(engine,&type,NULL,0);
+    assert(engine->preview);
+    mogo_host_available=1709248;
+    assert(!reader_engine_warm_adjacent(engine,&type,NULL,0,false,0));
+    assert(!reader_engine_warm_adjacent(engine,&type,NULL,0,false,2u*1024u*1024u));
+    mogo_host_available=RE_ARENA_READER_RESERVE+512u*1024u+RE_ARENA_REPLAY_PAGE_BUDGET-1;
+    assert(!reader_engine_warm_adjacent(engine,&type,NULL,0,false,before_scan));
+    assert(!engine->ahead.page);
+    mogo_host_available=1643652;
+    while (reader_engine_warm_adjacent(engine,&type,NULL,0,false,before_scan)) {}
+    assert(engine->ahead.page && engine->ahead_index==103);
+    const re_page_t *prepared=engine->ahead.page;
+    mogo_host_available=SIZE_MAX;
+    assert(reader_engine_step_page(engine,path,&src,1,&type,NULL,NULL));
+    assert(engine->materialized.page==prepared);
+    while (reader_engine_warm_adjacent(engine,&type,NULL,0,false,0)) {}
+    assert(reader_engine_step_page(engine,path,&src,-1,&type,NULL,NULL));
+    assert(engine->page_index==102 && engine->materialized.page==previous);
+    assert(reader_engine_seek_cached(engine,path,&src,pos,&type,NULL,0) && engine->page_index==18);
+    /* Progress slider landing beyond the retained prefix. Both choices
+     * must be available without any extra live preview slot. */
+    uint8_t *pair_pixels=mogo_alloc(MOGO_PIXELS/2);
+    mogo_page_map_t *pair_map=mogo_calloc(1,sizeof(*pair_map));
+    mogo_canvas_t pair_canvas;
+    assert(pair_pixels && pair_map && mogo_canvas_init(&pair_canvas,pair_pixels,MOGO_PIXELS/2));
+    for (int dir=-1;dir<=1;dir+=2) {
+        reader_engine_drop_preview(engine);
+        assert(reader_engine_seek_cached(engine,path,&src,target,&type,NULL,0));
+        assert(engine->seek_pair && !reader_engine_warm_seek_back(engine,&type,NULL,0));
+        while (reader_engine_warm_adjacent(engine,&type,NULL,0,false,0)) {}
+        struct reader_preview *next_preview=engine->preview;
+        mogo_host_available=2u*1024*1024-1;
+        assert(!reader_engine_warm_seek_back(engine,&type,NULL,0) && engine->seek_pair);
+        mogo_host_available=SIZE_MAX;
+        while (reader_engine_warm_seek_back(engine,&type,NULL,0)) {}
+        assert(!engine->seek_pair && engine->preview==next_preview && engine->page_index==102);
+        assert(engine->ahead.page && engine->ahead_index==103);
+        assert(engine->behind.page && engine->behind_index==101);
+        assert(reader_engine_step_page(engine,path,&src,dir,&type,NULL,NULL));
+        assert(reader_engine_use_preview(engine,&pair_canvas,0,NULL,0,pair_map));
+        assert(engine->page_index==(uint32_t)(102+dir) && pair_map->count);
+        assert(reader_engine_seek_cached(engine,path,&src,pos,&type,NULL,0));
+    }
+    mogo_free(pair_map);
+    mogo_free(pair_pixels);
+    assert(reader_engine_load(engine,path,&src,&target,&type,NULL,0,false));
+    assert(engine->page_index==102 && reader_engine_page_start_offset(engine)==target.offset);
+    assert(engine->page_count>103 && engine->page_count<=count);
+    assert(reader_engine_load(engine,path,&src,&pos,&type,NULL,0,false) && engine->page_index==18);
+    assert(reader_engine_load(engine,path,&src,&pos,&type,NULL,0,true) && engine->page_index==count-1);
+    assert(!reader_engine_step_page(engine,path,&src,1,&type,NULL,&pos));
+    reader_engine_reset(engine);
+    pos=(mogo_position_t){7,0};
+    assert(mogo_read_source(&src,path,&pos)==MOGO_OK);
+    reader_engine_init(engine,engine_decode_art);
+    type.vertical=true;
+    assert(reader_engine_load(engine,path,&src,&pos,&type,NULL,0,false));
+    assert(engine->vertical && re_chapter_pending(&engine->chapter) && engine->page_count==8);
+    assert(reader_engine_paginate(engine,&type,NULL,RE_CHAPTER_PAGE_LIMIT,NULL,NULL));
+    assert(engine->page_count>110);
+    for (uint32_t i=1;i<engine->page_count;++i) {
+        assert(engine->page_offsets[i]>=engine->page_offsets[i-1] && engine->page_offsets[i]<=src.len);
+    }
+    reader_engine_clear_images(engine);
+    bool decoded=false;
+    for (unsigned i=100;i<110 && !decoded;++i) {
+        assert(reader_engine_goto_page(engine,path,&src,i,&type,NULL,&pos));
+        assert(engine->materialized.page);
+        if (re_page_has_images(engine->materialized.page)) {
+            assert(engine->images.used);
+            decoded=true;
+        }
+    }
+    assert(decoded);
+    reader_engine_reset(engine);
+    free(engine);
+    mogo_source_close(&src);
+}
+
+static unsigned adjacent_decodes;
+static bool counted_decode(const uint8_t *data,size_t n,uint8_t **gray,unsigned *w,unsigned *h) {
+    ++adjacent_decodes;
+    return engine_decode_art(data,n,gray,w,h);
+}
+static bool stop_at_cursor(void *ctx) {
+    return reader_engine_art_reading(ctx);
+}
+
+/* Restore on the text immediately after a PNG, then turn back before
+ * extraction, during decoding, after publication and after cancellation. */
+static void adjacent_art_regression(const char *path) {
+    reader_engine_t *e=calloc(1,sizeof(*e));
+    mogo_type_t type={.font_px=57,.line_pct=130,.margin_left=28,.margin_right=28};
+    mogo_page_source_t src={0};
+    mogo_position_t pos={1,0};
+    assert(e && mogo_read_source(&src,path,&pos)==MOGO_OK);
+    uint8_t reference[1024];
+    size_t bytes=0;
+    for (unsigned trial=0;trial<5;trial++) {
+        reader_engine_init(e,counted_decode);
+        pos.offset=trial?src.len/2:0;
+        assert(reader_engine_load(e,path,&src,&pos,&type,NULL,0,false));
+        assert(e->page_count>3 && e->warm_zip);
+        if (!trial) {
+            bytes=e->images.used;
+            assert(bytes && bytes<=sizeof reference && e->images.item[0].data);
+            memcpy(reference,e->images.item[0].data,bytes);
+            reader_engine_reset(e);
+            continue;
+        }
+        assert(reader_engine_goto_page(e,path,&src,1,&type,NULL,NULL));
+        assert(!e->images.used && reader_engine_art_pending(e,false) && !e->art_target);
+        mogo_host_available=2u*1024*1024;
+        reader_engine_read_art(e,&src,never_stop,NULL);
+        assert(!e->adjacent_art && reader_engine_art_pending(e,true));
+        mogo_host_available=SIZE_MAX;
+        reader_engine_read_art(e,&src,stop_at_cursor,e);
+        assert(reader_engine_art_reading(e) && !e->images.used && e->warm_zip);
+        if (trial==4) {
+            reader_engine_clear_images(e);
+            assert(!e->adjacent_art && !e->warm_zip && !e->images.used);
+            reader_engine_reset(e);
+            continue;
+        }
+        if (trial>1) {
+            reader_engine_read_art(e,&src,never_stop,NULL);
+            assert(e->adjacent_art && !reader_engine_art_reading(e));
+            reader_engine_step_art(&e->adjacent_art,&e->images);
+            assert(e->adjacent_art && !e->images.used);
+            if (trial==3) {
+                unsigned steps=0;
+                while (e->adjacent_art) {
+                    reader_engine_step_art(&e->adjacent_art,&e->images);
+                    assert(++steps<512);
+                }
+                assert(steps>=126);
+                assert(e->images.used==bytes && !reader_engine_art_pending(e,true));
+            }
+        }
+        /* No fallback decode may be required for any handoff. */
+        adjacent_decodes=0;
+        assert(reader_engine_step_page(e,path,&src,-1,&type,NULL,NULL));
+        assert(!adjacent_decodes && !e->page_index && !e->adjacent_art && e->images.used==bytes);
+        assert(!memcmp(reference,e->images.item[0].data,bytes));
+        reader_engine_reset(e);
+    }
+    /* A distant chapter cannot consume the only reverse bitmap when the
+     * display histogram leaves 2111360 bytes (TURN 35). */
+    reader_engine_init(e,engine_decode_art);
+    pos.offset=0;
+    assert(reader_engine_load(e,path,&src,&pos,&type,NULL,0,false));
+    assert(e->page_count>=6 && !re_chapter_progressive(&e->chapter));
+    uint8_t *pixels=mogo_alloc(MOGO_PIXELS/2);
+    mogo_page_map_t *map=mogo_calloc(1,sizeof(*map));
+    mogo_canvas_t canvas;
+    assert(pixels && map && mogo_canvas_init(&canvas,pixels,MOGO_PIXELS/2));
+    for (unsigned i=1;i<=2;i++) {
+        while (reader_engine_warm_adjacent(e,&type,NULL,0,false,0)) {}
+        assert(reader_engine_step_page(e,path,&src,1,&type,NULL,NULL));
+        assert(reader_engine_use_preview(e,&canvas,0,NULL,0,map));
+    }
+    struct reader_preview *reverse=e->recent[1];
+    assert(reverse && !e->preview);
+    mogo_host_available=2974628;
+    assert(reader_engine_reserve_space(e) && e->preview);
+    mogo_host_available=2111360;
+    while (reader_engine_warm_adjacent(e,&type,NULL,0,false,2974628)) {}
+    reader_engine_warm_neighbor(e,&src,2,&type,NULL,never_stop,NULL);
+    assert(e->recent[1]==reverse);
+    mogo_host_available=SIZE_MAX;
+    assert(reader_engine_step_page(e,path,&src,-1,&type,NULL,NULL));
+    assert(reader_engine_use_preview(e,&canvas,0,NULL,0,map));
+    assert(e->recent[0]==reverse);
+    mogo_free(map);
+    mogo_free(pixels);
+    reader_engine_reset(e);
+    mogo_source_close(&src);
+    free(e);
+}
+
+static bool stop_boundary_read(void *ctx) {
+    return reader_engine_edge_stage(ctx)==2;
+}
+
+enum boundary_case { BOUNDARY_WAIT, BOUNDARY_SCAN, BOUNDARY_BROKEN };
+static void boundary_art_regression(const char *path,enum boundary_case trial) {
+    reader_engine_t *e=calloc(1,sizeof(*e));
+    mogo_type_t type={.font_px=57,.line_pct=130,.margin_left=28,.margin_right=28};
+    mogo_page_source_t src={0};
+    mogo_position_t pos={0};
+    assert(e && mogo_read_source(&src,path,&pos)==MOGO_OK);
+    reader_engine_init(e,counted_decode);
+    assert(reader_engine_load(e,path,&src,&pos,&type,NULL,0,false) && e->warm_zip);
+    assert(reader_engine_goto_page(e,path,&src,e->page_count-1,&type,NULL,NULL));
+    if (trial==BOUNDARY_SCAN) {
+        /* A missing destination slot must never evict live pixels. */
+        assert(e->images.used);
+        uint8_t *visible=e->images.item[0].data;
+        size_t limit=e->images.limit_bytes;
+        e->images.limit_bytes=e->images.used;
+        ++e->images.item[0].key.resource;
+        reader_engine_warm_neighbor(e,&src,1,&type,NULL,never_stop,NULL);
+        assert(e->edge.art_block==ART_FULL && !reader_engine_edge_needs_io(e));
+        assert(e->images.item[0].data==visible && !e->edge.art_done);
+        e->images.limit_bytes=limit;
+        reader_engine_reset(e);
+        pos=(mogo_position_t){0};
+        assert(reader_engine_load(e,path,&src,&pos,&type,NULL,0,false));
+        assert(reader_engine_goto_page(e,path,&src,e->page_count-1,&type,NULL,NULL));
+    }
+    re_img_cache_reset(&e->images);
+    adjacent_decodes=0;
+    mogo_host_available=3231440;
+    reader_engine_warm_neighbor(e,&src,1,&type,NULL,never_stop,NULL);
+    assert(e->edge.boundary && e->warm_zip);
+    if (trial==BOUNDARY_BROKEN) {
+        unsigned limit=RE_PAINT_COMMAND_LIMIT;
+        while (reader_engine_warm_boundary(e,&type,NULL,0)) assert(--limit);
+        assert(!e->edge.art_done && !e->images.used && e->edge.art_block==ART_FAILED);
+        assert(!reader_engine_edge_needs_io(e));
+        mogo_host_available=SIZE_MAX;
+        reader_engine_reset(e);
+        mogo_source_close(&src);
+        free(e);
+        return;
+    }
+    if (trial==BOUNDARY_WAIT) {
+        assert(!e->edge.art && !e->edge.art_done && e->edge.art_block==ART_WAIT);
+        size_t gate=e->edge.art_retry_free;
+        assert(gate>3231440 && gate<4045176);
+        mogo_host_available=gate-1;
+        assert(!reader_engine_edge_needs_io(e));
+        reader_engine_warm_neighbor(e,&src,1,&type,NULL,never_stop,NULL);
+        assert(e->edge.art_retry_free==gate && !e->edge.art);
+        mogo_host_available=4045176;
+        assert(reader_engine_edge_needs_io(e));
+        reader_engine_warm_neighbor(e,&src,1,&type,NULL,stop_boundary_read,e);
+        assert(reader_engine_edge_stage(e)==2 && reader_engine_edge_needs_io(e));
+    } else {
+        assert(reader_engine_edge_stage(e)==3 && !reader_engine_edge_needs_io(e));
+        unsigned limit=RE_PAINT_COMMAND_LIMIT;
+        while (reader_engine_warm_boundary(e,&type,NULL,0)) assert(--limit);
+        assert(e->images.used && reader_engine_edge_stage(e)==5);
+    }
+    assert(e->edge.art_done && !e->edge.art_block && !e->edge.art_retry_free);
+    mogo_host_available=SIZE_MAX;
+    pos.chapter=1;
+    assert(reader_engine_cross(e,path,&src,&pos,&type,NULL,0,false));
+    assert(!adjacent_decodes && e->chapter_index==1 && e->images.used);
+    reader_engine_reset(e);
+    mogo_source_close(&src);
+    free(e);
 }
 
 static void reader_engine_alignment_regression(const char *root) {
     cursor_regression();
+    sparse_contents_regression();
     assert(!mkdir("engine_align", 0700) && !chdir("engine_align") && storage_mkdirs(BOOK_ROOT));
     has_recent = has_prefs = has_layout = has_walls = has_days = has_art =
         fail_save = fail_display = fail_card = fail_export = fail_catalog = fail_ack =
         exporting = parked = writing = false;
     memset(&legacy, 0, sizeof legacy);
+
+    /* The progress and tools overlays can extend the sealed prefix, but
+     * never move the current page, repaint or run while a finger is down. */
+    const char *long_path=BOOK_ROOT "/sparse.epub";
+    assert(!rename("../sparse.epub",long_path));
+    assert(home_create());
+    home_process();
+    assert(load(active,long_path,(mogo_position_t){0},true));
+    home_process();
+    assert(load(active,long_path,(mogo_position_t){8,0},false));
+    home_process();
+    active->position_pending=active->book->turn_pending=false;
+    reader_engine_t *long_book=&active->engine;
+    assert(re_chapter_pending(&long_book->chapter));
+    uint32_t prefix=long_book->page_count, shown=long_book->page_index;
+    unsigned snapshot=frames;
+    active->controls.panel=RC_TOOLS;
+    active->pressed=true;
+    assert(!home_warm_reader() && long_book->page_count==prefix);
+    active->pressed=false;
+    mogo_host_available=2u*1024u*1024u;
+    assert(!home_warm_reader() && long_book->page_count==prefix);
+    mogo_host_available=SIZE_MAX;
+    assert(home_warm_reader() && long_book->page_count==prefix+2);
+    active->controls.panel=RC_SEEK;
+    assert(home_warm_reader() && long_book->page_count==prefix+4);
+    assert(long_book->page_index==shown && frames==snapshot);
+    close_home();
+    assert(!rename(long_path,"../sparse.epub"));
+    has_recent = has_prefs = has_layout = has_walls = has_days = has_art = false;
 
     /* Large EPUB 2 index, SVG-wrapped WebP cover, nested navigation. */
     char volumes[PATH_MAX];
@@ -213,10 +588,51 @@ static void reader_engine_alignment_regression(const char *root) {
     assert(!rename(rich_src, rich_dst));
 
     assert(home_create()); home_process();
+    char adjacent[PATH_MAX];
+    snprintf(adjacent,sizeof adjacent,"%s/adjacent.epub",root);
+    adjacent_art_regression(adjacent);
+    boundary_art_regression(adjacent,BOUNDARY_WAIT);
+    snprintf(adjacent,sizeof adjacent,"%s/boundary.epub",root);
+    boundary_art_regression(adjacent,BOUNDARY_SCAN);
+    snprintf(adjacent,sizeof adjacent,"%s/broken-boundary.epub",root);
+    boundary_art_regression(adjacent,BOUNDARY_BROKEN);
+    prime_png_regression(rich_dst);
     assert(load(active, rich_dst, (mogo_position_t){0}, true));
     home_t *h = active;
     re_zip_archive_t *parked_zip=h->engine.warm_zip;
     assert(parked_zip);
+    /* A parked ZIP only needs the actual chapter admission budget.
+     * Replay the observed post-turn headroom, then both exact limits. */
+    assert(h->engine.chapter_count>1 && !h->headers.slot[0]);
+    h->headers.slot[0]=mogo_alloc(1);
+    assert(h->headers.slot[0]);
+    mogo_host_available=3u*1024*1024;
+    reserve_reader_space(h);
+    assert(h->headers.slot[0]);
+    mogo_host_available=3086964-301008;
+    reserve_reader_space(h);
+    assert(h->headers.slot[0]);
+    mogo_host_available=2686976;
+    reserve_reader_space(h);
+    assert(h->headers.slot[0]);
+    /* PAGE 37 had 2909824 B left after releasing 301008 B of headers. */
+    mogo_host_available=2909824-301008;
+    reserve_reader_space(h);
+    assert(h->headers.slot[0] && h->engine.warm_zip==parked_zip);
+    mogo_host_available=2u*1024*1024;
+    reserve_reader_space(h);
+    assert(h->headers.slot[0]);
+    --mogo_host_available;
+    reserve_reader_space(h);
+    assert(!h->headers.slot[0] && h->engine.warm_zip==parked_zip);
+    h->engine.warm_zip=NULL;
+    h->headers.slot[0]=mogo_alloc(1);
+    assert(h->headers.slot[0]);
+    mogo_host_available=4u*1024*1024-1;
+    reserve_reader_space(h);
+    assert(!h->headers.slot[0]);
+    h->engine.warm_zip=parked_zip;
+    mogo_host_available=SIZE_MAX;
     scan_priority_regression(parked_zip);
     mogo_type_t warm_type=book_type(h);
     mogo_host_available=2u*1024u*1024u;
@@ -351,6 +767,26 @@ static void reader_engine_alignment_regression(const char *root) {
     home_trim_cache();
     assert(!h->engine.edge.boundary && !h->engine.edge.chapter.data && h->src.bytes == tail_text);
 
+    /* Cold arrival at the start of a long middle chapter. Under the
+     * recorded scan pressure a speculative far chapter must yield. */
+    turn(h,true); home_process();
+    assert(h->engine.chapter_index==1 && !h->engine.page_index && h->engine.page_count>=3);
+    reader_engine_clear_images(&h->engine);
+    warm_edge(h,&neighbor_type,false,neighbor_interrupted);
+    assert(h->engine.warm_zip && h->engine.edge.index==2 && h->engine.edge.chapter.data);
+    mogo_host_available=2148060;
+    warm_edge(h,&neighbor_type,true,neighbor_interrupted);
+    assert(!h->engine.other.chapter.data && !h->engine.edge.chapter.data &&
+           !h->engine.edge.tried && h->engine.warm_zip);
+    mogo_host_available=SIZE_MAX;
+    remaining=RE_PAINT_COMMAND_LIMIT;
+    while (home_warm_reader()) assert(--remaining);
+    assert(h->engine.preview && h->engine.edge.index==0 && reader_engine_edge_stage(&h->engine)==5);
+    const re_chapter_data_t *back=h->engine.edge.chapter.data;
+    turn(h,false); home_process();
+    assert(h->engine.chapter.data==back && h->engine.page_index==tail_page);
+    assert(tail_pixels==storage_crc32(h->c.bits,MOGO_PIXELS/2));
+
     /* 2. Title style 6 themes + size & Book display 5 toggles + persistence. */
     drag(342, 1190, 342, 960); tap(342, 1150);
     assert(h->controls.panel == RC_LAYOUT);
@@ -422,6 +858,9 @@ static void reader_engine_alignment_regression(const char *root) {
     assert(h->src.chapters == 2);
     unsigned ch0_pages = h->engine.page_count;
     assert(ch0_pages >= 3);
+    /* The opening page must survive the first forward scan. */
+    assert(h->engine.recent[0] && !h->engine.recent[1]);
+    struct reader_preview *opened=h->engine.recent[0];
     assert(!home_reader_scan_begin(&h->c));
     h->position_pending = h->book->turn_pending = true;
     uint8_t old_aa = fonts_aa();
@@ -431,6 +870,7 @@ static void reader_engine_alignment_regression(const char *root) {
     home_reader_scan_end();
     assert(prepaint.steps && !prepaint.engine && h->engine.preview && fonts_aa() == old_aa);
     assert(!h->engine.page_index && crc_before == storage_crc32(h->c.bits, MOGO_PIXELS / 2));
+    assert(h->engine.recent[0]==opened);
     reader_engine_drop_preview(&h->engine);
     h->position_pending = h->book->turn_pending = false;
     /* Run the same next page from a partial cursor and from a completed
@@ -470,8 +910,20 @@ static void reader_engine_alignment_regression(const char *root) {
         assert(reader_engine_step_page(&h->engine,multi_path,&h->src,1,&type,fmt,&target));
         assert(reader_engine_use_preview(&h->engine,&b,11,fmt,fonts_weight(),warm));
         assert(h->engine.recent[0] && h->engine.recent[1]);
+        if (complete) {
+            struct reader_preview *reverse=h->engine.recent[1];
+            mogo_host_available=2366016;
+            /* The host free-space override is fixed even after a free. */
+            assert(!reader_engine_reserve_space(&h->engine));
+            assert(h->engine.recent[0]==reverse && !h->engine.recent[1]);
+            mogo_host_available=SIZE_MAX;
+        }
         assert(reader_engine_step_page(&h->engine,multi_path,&h->src,-1,&type,fmt,&target));
-        assert(!home_warm_reader());
+        if (complete) {
+            assert(home_warm_reader());
+            unsigned limit=RE_PAINT_COMMAND_LIMIT;
+            while (home_warm_reader()) assert(--limit);
+        } else assert(!home_warm_reader());
         memset(warm,0,sizeof(*warm));
         assert(reader_engine_use_preview(&h->engine,&b,11,fmt,fonts_weight(),warm));
         assert(!memcmp(expected,got,MOGO_PIXELS/2) && !memcmp(cold,warm,sizeof(*cold)));

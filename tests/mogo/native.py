@@ -30,6 +30,11 @@ with tempfile.TemporaryDirectory(prefix='x7p-native-') as out:
     (Path(out)/'lwip').mkdir()
     (Path(out)/'lwip/ip_addr.h').write_text('#define LWIP_IPV4 1\n#define LWIP_IPV6 0\n#define LWIP_IPV6_NUM_ADDRESSES 0\n#define IPADDR_STRLEN_MAX 48\n')
     lib = root/'components/compute_reader_font'
+    packets=Path(out)/'font-packets'
+    subprocess.run(['cc','-std=c11','-DCRF_HOST_TEST','-DMOGO_ACPU_FONT','-fsanitize=undefined',
+                    '-fno-sanitize-recover=all','-Isrc/ui/native','-I'+str(lib/'include'),
+                    'tests/mogo/font_packets.c',lib/'compute_reader_font.c','-lm','-o',packets],cwd=root,check=True)
+    subprocess.run([packets],cwd=root,check=True)
     subprocess.run(['cc','-std=c11','-DCRF_HOST_TEST','-DMOGO_HOST','-g',
                     '-fsanitize=undefined','-fno-sanitize-recover=all',
                     '-I'+out,'-Isrc/port','-Isrc/mogo','-Isrc/services','-Isrc/ui','-Isrc/ui/native',

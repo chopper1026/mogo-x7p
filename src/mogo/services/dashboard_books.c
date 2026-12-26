@@ -144,11 +144,12 @@ void dash_books_prime(dash_books_t *b,const dashboard_t *d,const reading_recent_
 }
 
 static void populate(dash_books_t *b,const dashboard_t *d,const reading_recent_t *recent,
-                     const char *root,const char *file,uint32_t seed) {
+                     const char *root,const char *file,uint32_t seed,
+                     const shelf_t *layout,shelf_cache_t **cache) {
     b->scanned=true;
     if (app_home_grid_find_widget(&d->grid,APP_HOME_WIDGET_MINI_LIBRARY)>=0) {
-        // Own at most five records after the scan. Never retain the shelf catalog
-        // across the next input, a card handoff or an attempt to open a book.
+        // Pick the mini-library before sorting for the shelf. Never retain
+        // the scan itself across input or a card handoff.
         b->root=root;
         b->index_file=file;
         b->directory_revision=storage_directory_revision(root);
@@ -181,6 +182,7 @@ static void populate(dash_books_t *b,const dashboard_t *d,const reading_recent_t
                 }
             }
         }
+        shelf_cache_seed(cache,layout,&s);
         shelf_store_release(&s);
     }
     for (unsigned i=1;i<=b->count;i++) {
@@ -195,13 +197,14 @@ static void prepare(dash_title_t *t,shelf_store_t *store) {
     shelf_load_art(store,&t->book,t->art.pixels?&t->art:NULL);
 }
 bool dash_books_step(dash_books_t *b,const dashboard_t *d,const reading_recent_t *recent,
-                     dash_excerpt_t *last,const char *card,const char *root,const char *file,uint32_t seed) {
+                     dash_excerpt_t *last,const char *card,const char *root,const char *file,uint32_t seed,
+                     const shelf_t *layout,shelf_cache_t **cache) {
     if (!storage_card_io_available() || b->ready) return false;
     if (!b->primed) dash_books_prime(b,d,recent,last,card);
     if (!b->primed) return false;
     if (!b->scanned) {
         storage_lock();
-        if (storage_card_io_available()) populate(b,d,recent,root,file,seed);
+        if (storage_card_io_available()) populate(b,d,recent,root,file,seed,layout,cache);
         storage_unlock();
     } else if (dash_books_current(b)) {
         shelf_store_t snapshot={.file=file,.root=root,.session=b->session,.revision=b->revision};

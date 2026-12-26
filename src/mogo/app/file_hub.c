@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "file_hub.h"
+#include "book_cover_auto.h"
+#include "book/book_txt_codec.h"
+#include <errno.h>
 #include "chart_paint.h"
 #include "storage.h"
 #include "../../../assets/mogo/files.inc"
@@ -73,38 +76,92 @@ static bool supported_for_shortcut(int slot,const char *name) {
     return !strcasecmp(ext,".jpg") || !strcasecmp(ext,".jpeg") || !strcasecmp(ext,".png");
 }
 
-static int count_dir_files(const char *path,int slot,int max_depth) {
+/* A single glyph per step, through the same system face, size and mask
+ * cache as ui_line. The clipped L8 destination never touches the UI. */
+bool file_hub_warm_glyph(hub_warm_t *cursor,bool english) {
+    static const struct { int base; const char *zh,*en; } runs[]={
+        {22,"书籍字体常规壁纸透明书封阅读背景图片总目录全部文件同步","BooksFontsWallpapersCoversPage backgroundsPicturesAll filesReading sync"},
+        {16,"双机同步共有书籍的阅读进度浏览卡完整目录已用可用本个张","Sync progress between two readersBrowse all card filesUsedFree"},
+        {16,"0123456789. ·TFGBMKbooksfontswallpaperscoversbackgroundspictures","0123456789. ·TFGBMKbooksfontswallpaperscoversbackgroundspictures"},
+        {20,"WiFi传输热点USB0123456789.GB","Wi-FiHotspotUSB0123456789.GB"},
+        {15,"同一网络连接设备热点电脑","Same networkJoin device APConnect to PC"},
+        {18,"传输文件快捷目录","Transfer filesShortcuts"},
+        {21,"存储卡","Storage"}
+    };
+    while (cursor->line<sizeof runs/sizeof *runs) {
+        const char *s=english?runs[cursor->line].en:runs[cursor->line].zh;
+        size_t len=strlen(s);
+        /* Repeated ASCII in the same run shares its size. Skip it without
+         * unpacking the cached bitmap or consuming another idle iteration. */
+        while (cursor->offset<len && (unsigned char)s[cursor->offset]<128 &&
+               memchr(s,s[cursor->offset],cursor->offset)) cursor->offset++;
+        if (cursor->offset<len) {
+            uint32_t cp;
+            size_t n=book_txt_utf8_one((const uint8_t *)s+cursor->offset,len-cursor->offset,&cp);
+            if (n) {
+                cursor->offset+=n;
+                uint8_t scratch=255;
+                book_cover_glyph(&scratch,1,1,0,0,cp,ui_px(runs[cursor->line].base),0,15);
+                return true;
+            }
+        }
+        cursor->line++;
+        cursor->offset=0;
+    }
+    return false;
+}
+
+static int count_dir_files(const char *path,int slot,int max_depth,bool *complete,
+                           bool (*stop)(void *),void *ctx) {
+    if (stop && stop(ctx)) { *complete=false; return 0; }
     DIR *dir=opendir(path);
-    if (!dir) return 0;
+    if (!dir) {
+        if (errno!=ENOENT && errno!=-ENOENT) *complete=false;
+        return 0;
+    }
     int count=0;
     struct dirent *e;
-    while ((e=readdir(dir))) {
+    for (;;) {
+        if (stop && (!*complete || stop(ctx))) { *complete=false; break; }
+        errno=0;
+        e=readdir(dir);
+        if (!e) { if (errno) *complete=false; break; }
         if (!e->d_name[0] || e->d_name[0]=='.' || !strncmp(e->d_name,"._",2)) continue;
         char child[STORAGE_PATH_MAX];
-        if (snprintf(child,sizeof child,"%s/%s",path,e->d_name)>=STORAGE_PATH_MAX) continue;
         bool matches=supported_for_shortcut(slot,e->d_name);
+        if (!matches && !max_depth) continue;
+        int len=snprintf(child,sizeof child,"%s/%s",path,e->d_name);
         struct stat st;
-        if (stat(child,&st)) continue;
+        if (len<0 || len>=STORAGE_PATH_MAX || stat(child,&st)) { *complete=false; continue; }
         if (S_ISREG(st.st_mode)) {
             if (matches) ++count;
         } else if (S_ISDIR(st.st_mode) && max_depth>0) {
-            count+=count_dir_files(child,slot,max_depth-1);
+            count+=count_dir_files(child,slot,max_depth-1,complete,stop,ctx);
         }
     }
-    closedir(dir);
+    if (closedir(dir)) *complete=false;
     return count;
 }
 
-void file_hub_scan_counts(const char *sd_root,int counts[HUB_SHORTCUT_COUNT]) {
+bool file_hub_probe_counts(const char *sd_root,int counts[HUB_SHORTCUT_COUNT],
+                           bool (*stop)(void *),void *ctx) {
     memset(counts,0,HUB_SHORTCUT_COUNT*sizeof(int));
-    if (!sd_root || !*sd_root) return;
+    if (!sd_root || !*sd_root) return false;
+    bool complete=true;
     for (int i=0;i<HUB_SHORTCUT_COUNT;i++) {
         char path[STORAGE_PATH_MAX];
-        if (snprintf(path,sizeof path,"%s/%s",sd_root,paths[i])>=STORAGE_PATH_MAX) continue;
+        int len=snprintf(path,sizeof path,"%s/%s",sd_root,paths[i]);
+        if (len<0 || len>=STORAGE_PATH_MAX) { complete=false; continue; }
         /* Books counts root + one level of category folders; Pictures counts root + dedicated subfolders. */
         int depth=(i==0 || i==5)?1:0;
-        counts[i]=count_dir_files(path,i,depth);
+        counts[i]=count_dir_files(path,i,depth,&complete,stop,ctx);
+        if (stop && !complete) return false;
     }
+    return complete;
+}
+
+bool file_hub_scan_counts(const char *sd_root,int counts[HUB_SHORTCUT_COUNT]) {
+    return file_hub_probe_counts(sd_root,counts,NULL,NULL);
 }
 
 static void capacity(char out[32],uint64_t bytes) {

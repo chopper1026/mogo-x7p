@@ -137,6 +137,7 @@ void fonts_close_list(void) {}
 void fonts_trim_masks(void) {}
 void fonts_trim_index(void) {}
 bool fonts_warm_index(void) { return false; }
+bool fonts_resume_index(void) { return false; }
 unsigned fonts_index_percent(void) { return 0; }
 unsigned fonts_count(void) { return 11; }
 unsigned fonts_selected(font_role_t role) { (void)role; return *test_face.path?10:0; }
@@ -337,6 +338,7 @@ static void close_home(void) {
     reader_bg_release_cache(&active->reader_bg);
     reader_bg_sheet_close(&active->reader_bg);
     assert(!active->themes.service.job);
+    theme_header_clear(&active->headers);
     theme_gallery_close(&active->themes.gallery);
     mogo_free(active->themes.service.header.pixels);
     mogo_free(active->themes.service.menu.pixels);
@@ -930,6 +932,10 @@ static void shelf_book(const char *path) {
 }
 static void shelf_go_back(void) { home_key(false,true); home_process(); }
 static int picked(shelf_t *s) { return book_shelf_selected_count(s->store.items,s->store.count); }
+static bool cancel_probe(void *ctx) {
+    unsigned *calls=ctx;
+    return ++*calls>=8;
+}
 static void shelf_regression(void) {
     assert(!mkdir("library",0700) && !chdir("library"));
     assert(storage_mkdirs(BOOK_ROOT "/A/deep") && storage_mkdirs(BOOK_ROOT "/AB"));
@@ -945,8 +951,73 @@ static void shelf_regression(void) {
         shelf_book(path);
     }
     shelf_book(BOOK_ROOT "/007.EPUB");
-    assert(home_create()); home_process(); tap(250,1160);
+    assert(home_create()); home_process();
     shelf_t *s=&active->shelf;
+    shelf_store_t scan_copy={0};
+    unsigned checks=0;
+    shelf_store_probe(&scan_copy,BOOK_ROOT,index,active->settings.books,cancel_probe,&checks);
+    assert(checks==8 && scan_copy.incomplete && !scan_copy.volume_revision);
+    shelf_store_release(&scan_copy);
+    /* No mini-library on the dashboard. The idle pass must own neither
+     * the catalog nor the visible frame after staging the first page. */
+    dashboard_t original_dash=active->dashboard;
+    bool original_ready=active->deck.ready;
+    active->dashboard.grid.count=0;
+    active->deck.ready=true;
+    active->dash_at=now;
+    unsigned prior_frames=frames,prior_writes=writes;
+    assert(!probe_shelf(active));
+    now+=1000;
+    idle_probe_t expired={active,now-SHELF_PROBE_MS};
+    assert(stop_shelf_probe(&expired));
+    discard_shelf_cache(active);
+    assert(warm_tabs(active) && active->shelf_cache && active->shelf_probed);
+    assert(!s->store.items && !probe_shelf(active));
+    int idle_steps=0;
+    while (shelf_cache_prime(active->shelf_cache,STORAGE_SD_ROOT)) assert(++idle_steps<=18);
+    assert(idle_steps>=shelf_rows(s));
+    shelf_t idle_view={.prefs=s->prefs};
+    assert(!shelf_cache_restore_store(&idle_view,&active->shelf_cache,active->settings.books));
+    shelf_store_scan(&idle_view.store,BOOK_ROOT,index,active->settings.books);
+    shelf_filter(&idle_view);
+    shelf_cache_restore(&idle_view,&active->shelf_cache);
+    for (int i=0;i<shelf_rows(&idle_view);i++) assert(idle_view.store.covers[i].pixels);
+    shelf_store_release(&idle_view.store);
+    assert(frames==prior_frames && writes==prior_writes);
+    active->dashboard=original_dash;
+    active->deck.ready=original_ready;
+    discard_shelf_cache(active);
+    shelf_store_scan(&scan_copy,BOOK_ROOT,index,active->settings.books);
+    mogo_host_available=2u*1024*1024;
+    shelf_cache_seed(&active->shelf_cache,s,&scan_copy);
+    assert(!active->shelf_cache);
+    mogo_host_available=SIZE_MAX;
+    shelf_cache_seed(&active->shelf_cache,s,&scan_copy);
+    shelf_store_release(&scan_copy);
+    assert(active->shelf_cache && !s->store.items);
+    unsigned old_frames=frames;
+    int steps=0;
+    while (shelf_cache_prime(active->shelf_cache,STORAGE_SD_ROOT)) assert(++steps<=18);
+    assert(steps>=shelf_rows(s) && frames==old_frames);
+    shelf_t probe={.prefs=s->prefs};
+    shelf_store_scan(&probe.store,BOOK_ROOT,index,active->settings.books);
+    shelf_filter(&probe);
+    shelf_cache_restore(&probe,&active->shelf_cache);
+    for (int i=0;i<shelf_rows(&probe);i++) assert(probe.store.covers[i].pixels);
+    uint8_t *first_cover=probe.store.covers[0].pixels;
+    shelf_prepare(&probe);
+    assert(probe.store.covers[0].pixels==first_cover);
+    shelf_cache_seed(&active->shelf_cache,s,&probe.store);
+    shelf_store_release(&probe.store);
+    steps=0;
+    while (shelf_cache_prime(active->shelf_cache,STORAGE_SD_ROOT)) assert(++steps<=18);
+    ++file_revision;
+    shelf_store_scan(&probe.store,BOOK_ROOT,index,active->settings.books);
+    shelf_filter(&probe);
+    shelf_cache_restore(&probe,&active->shelf_cache);
+    for (int i=0;i<shelf_rows(&probe);i++) assert(!probe.store.covers[i].pixels);
+    shelf_store_release(&probe.store);
+    tap(250,1160);
     assert(library(active) && s->visible==15 && s->store.folder_count==2 && !s->store.damaged);
     assert(access(index,F_OK) && (s->mask&BOOK_SEARCH_INITIAL_OTHER));
     uint8_t *packed=s->store.covers[1].pixels;
@@ -1491,6 +1562,11 @@ static void wallpaper_regression(void) {
     active->opening=true;
     home_process(); assert(!active->cover.image.gray);
     active->opening=false;
+    active->wall_deferred=true;
+    active->wall_frame=now;
+    now+=1499;
+    home_process(); assert(!active->cover.image.gray);
+    now++;
     home_process();
     cover_image_t *im=&active->cover.image;
     assert(im->gray && im->width==16 && im->height==8);
@@ -1568,8 +1644,40 @@ static void wallpaper_regression(void) {
     puts("PASS wallpaper: fit, fill, power hint, preferences, card parking, handoff, replacement and missing art");
 }
 
+static bool keep_decoding(void *ctx) { (void)ctx; return false; }
+
 static void cover_regression(void) {
     uint8_t data[65536],gray[164*214+2];
+    FILE *photo=fopen("opaque.webp","rb");
+    assert(photo);
+    size_t size=fread(data,1,sizeof data,photo);
+    assert(size && feof(photo) && !fclose(photo));
+    cover_image_t original={0},idle={0};
+    assert(cover_portrait(data,size,&original) && original.width==684 && original.height==912);
+    mogo_host_available=684u*912u*3u+512u*1024u-1;
+    assert(!cover_idle_webp(data,size,&idle,keep_decoding,NULL) && !idle.gray);
+    mogo_host_available=2453104;
+    assert(cover_idle_webp(data,size,&idle,keep_decoding,NULL));
+    assert(idle.width==684 && idle.height==912 && !memcmp(original.gray,idle.gray,684u*912u));
+    for (unsigned i=0;i<684u*912u;i++) assert(original.gray[i]>=74 && original.gray[i]<=78);
+    mogo_free(original.gray);
+    mogo_free(idle.gray);
+    mogo_host_available=SIZE_MAX;
+    uint8_t reference[53*67+17*19];
+    const char *opaque[]={"opaque4.png","opaque3.png","opaque1.png"};
+    for (unsigned i=0;i<3;i++) {
+        FILE *file=fopen(opaque[i],"rb");
+        assert(file);
+        size_t n=fread(data,1,sizeof data,file);
+        assert(n && feof(file) && !fclose(file));
+        cover_image_t full={0};
+        assert(cover_portrait(data,n,&full) && full.width==53 && full.height==67);
+        memcpy(gray,full.gray,53*67);
+        mogo_free(full.gray);
+        assert(cover_thumbnail(data,n,gray+53*67,17,19));
+        if (!i) memcpy(reference,gray,sizeof reference);
+        else assert(!memcmp(reference,gray,sizeof reference));
+    }
     const char *names[]={"adam.png","huge.png","palette.png","rgba.png","image.jpg","alpha.webp","animated.webp"};
     for (int i=0;i<7;i++) {
         FILE *file=fopen(names[i],"rb"); assert(file);
@@ -1620,7 +1728,14 @@ static void cover_regression(void) {
         home_process();
         assert(s->store.covers[i].ready && frames==before);
     }
-    home_process(); assert(frames==before+1);
+    home_process();
+    assert(frames==before && active->background_pending);
+    now+=SHELF_SETTLE_MS-1;
+    home_process();
+    assert(frames==before && active->background_pending);
+    ++now;
+    home_process();
+    assert(frames==before+1 && !active->background_pending);
     for (int i=0;i<8;i++) {
         assert(s->store.covers[i].embedded==(i<3 || i==5 || i==6));
         assert(!strcmp(s->store.items[i].author,i<5?"张三 & 李四":i<7?"Jane":""));

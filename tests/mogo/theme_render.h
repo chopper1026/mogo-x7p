@@ -34,6 +34,52 @@ static void themed_tab(unsigned tab,int spine) {
         memcpy(header,sample_header,sizeof header);
         memcpy(banner,sample_nav,sizeof banner);
     }
+    /* Compare all packed bytes and damage against the uncached compositor,
+     * including both nibble parities and white-to-ink changes. */
+    header_cache_t cache={0};
+    mogo_canvas_t ref=c,probe=c;
+    ref.bits=mogo_alloc(MOGO_PIXELS/2);
+    probe.bits=mogo_alloc(MOGO_PIXELS/2);
+    assert(ref.bits && probe.bits);
+    for (unsigned pass=0;pass<8;pass++) {
+        memcpy(ref.bits,c.bits,MOGO_PIXELS/2);
+        ref.dirty=(mogo_rect_t){4,8,6,12};
+        for (int y=0;y<8;y++) mogo_pixel(&ref,679,y,pass==1?14:1);
+        if (pass==2) mogo_pixel(&ref,679,7,15);
+        if (pass==4) header[0]^=255; /* new content at the same address */
+        if (pass==7) mogo_host_available=2u*1024*1024;
+        int pos=pass>=5 && !tab?spine+15:spine;
+        memcpy(probe.bits,ref.bits,MOGO_PIXELS/2);
+        probe.dirty=ref.dirty;
+        theme_header(&ref,header,bottom[tab],tab==0,pos);
+        header_result_t result=theme_header_cached(&cache,tab,1+(pass>=4),&probe,header,bottom[tab],pos);
+        bool hit=pass==1 || (pass==5 && tab) || pass==6;
+        assert(result==(pass==7?HEADER_BYPASS:hit?HEADER_HIT:(pass==2 || pass==3)?HEADER_PATCH:HEADER_MISS));
+        assert(!memcmp(probe.bits,ref.bits,MOGO_PIXELS/2));
+        assert(!memcmp(&probe.dirty,&ref.dirty,sizeof ref.dirty));
+    }
+    assert(!cache.slot[tab]);
+    header[0]^=255;
+    mogo_host_available=SIZE_MAX;
+    /* Move a high-contrast mark across top, fade, avatar, spine and edges.
+     * Repeat each new outline with different ink to check the patched mask. */
+    int xy[][2]={{0,0},{1,77},{312,65},{615,114},{677,bottom[tab]-8},{343,130},{0,132}};
+    for (unsigned i=0;i<sizeof xy/sizeof *xy;i++) for (int repeat=0;repeat<2;repeat++) {
+        memcpy(ref.bits,c.bits,MOGO_PIXELS/2);
+        ref.dirty=(mogo_rect_t){0};
+        for (int y=0;y<8;y++) for (int x=0;x<7;x++)
+            mogo_pixel(&ref,xy[i][0]+x,xy[i][1]+y,repeat?13:0);
+        memcpy(probe.bits,ref.bits,MOGO_PIXELS/2);
+        probe.dirty=ref.dirty;
+        theme_header(&ref,header,bottom[tab],tab==0,spine);
+        header_result_t result=theme_header_cached(&cache,tab,3,&probe,header,bottom[tab],spine);
+        if (repeat) assert(result==HEADER_HIT);
+        assert(!memcmp(probe.bits,ref.bits,MOGO_PIXELS/2));
+        assert(!memcmp(&probe.dirty,&ref.dirty,sizeof ref.dirty));
+    }
+    theme_header_clear(&cache);
+    mogo_free(ref.bits);
+    mogo_free(probe.bits);
     theme_header(&c,header,bottom[tab],tab==0,spine);
     nav_art(&c,0,tab,banner);
     int top=mogo_gray(&c,6,10),base=mogo_gray(&c,160,1210);
@@ -47,7 +93,20 @@ static void themed_tab(unsigned tab,int spine) {
                mogo_gray(&c,6,10)==top && mogo_gray(&c,160,1210)==base);
     }
 }
+/* Frozen against the scalar compositor. Exercise the last four columns,
+ * both nibble positions, the fade zone and a partial final band. */
+static void cold_header_reference(void) {
+    static uint8_t pixels[MOGO_PIXELS/2],art[684*200/2];
+    memset(pixels,255,sizeof pixels);
+    for (unsigned i=0;i<sizeof art;i++) art[i]=(uint8_t)(i*37u+13u);
+    for (unsigned x=0;x<MOGO_WIDTH;x+=7)
+        pixels[x*(MOGO_HEIGHT/2)+(x*13)%83]=(uint8_t)x;
+    mogo_canvas_t probe={.bits=pixels};
+    theme_header(&probe,art,165,false,0);
+    assert(storage_crc32(pixels,sizeof pixels)==0x722b4641u);
+}
 static void test_theme_render(void) {
+    cold_header_reference();
     static theme_screen_t s;
     static uint8_t art[684*200/2],thumbs[4*THEME_BANNER_BYTES];
     for (int y=0;y<200;y++) for (int x=0;x<684;x+=2) {

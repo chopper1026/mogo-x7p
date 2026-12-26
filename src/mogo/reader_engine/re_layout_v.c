@@ -18,6 +18,7 @@ typedef struct {
     const re_css_styles_t *styles;
     const re_layout_geometry_t *geo;
     const re_layout_metrics_t *metrics;
+    re_layout_flow_t *flow;
     re_layout_page_fn visit;
     void *ctx;
     re_arena_t page_arena;
@@ -228,7 +229,7 @@ static void picture(vertical_t *l,uint32_t id,uint32_t link){
     uint16_t iw=0,ih=0;
     bool semantic=link && (node(l,link)->flags&RE_NODE_NOTEREF);
     if(!semantic&&!l->geo->hide_images&&l->metrics&&l->metrics->image)
-        (void)l->metrics->image(l->metrics->ctx,id,&img,&iw,&ih);
+        (void)l->metrics->image(l->metrics->image_ctx?l->metrics->image_ctx:l->metrics->ctx,id,&img,&iw,&ih);
     if(w<=0&&h<=0){w=iw;h=ih;}
     else if(w<=0)w=iw&&ih?max(1,(int)((int64_t)h*iw/ih)):h;
     else if(h<=0)h=iw&&ih?max(1,(int)((int64_t)w*ih/iw)):w;
@@ -297,7 +298,29 @@ static void walk(vertical_t *l,uint32_t id,uint32_t link,unsigned depth){
     const bool plain_title=l->geo->uniform_plain && n->tag==RE_TAG_H3;
     if(plain_title)l->indent=0;
     if(heading){l->heading=id;l->align=vprop(l,id,RE_CSS_TEXT_ALIGN);}
-    for(uint32_t c=n->first_child;c&&l->err==MOGO_OK;c=node(l,c)->next_sibling)walk(l,c,link,depth+1);
+    uint32_t child=n->first_child;
+    re_layout_flow_t *flow=l->flow && id==l->flow->container ? l->flow : NULL;
+    if(flow && flow->start.child){
+        const re_layout_mark_t *at=&flow->start;
+        const re_node_t *resume=node(l,at->child);
+        if (!resume || resume->parent!=id) { fail(l,MOGO_ERR_INVALID_STATE); return; }
+        child=at->child;
+        l->page_no=at->page;
+        l->right=at->y;
+        l->count=at->visual;
+        l->pending=at->margin;
+        l->first_column=at->first_line;
+        flow->current=*at;
+    }
+    for(uint32_t c=child;c&&l->err==MOGO_OK;c=node(l,c)->next_sibling){
+        /* No live cells, links or heading placeholders may cross a restart. */
+        if(flow && l->page_no && !l->n && !l->space && !l->heading && !l->heading_box){
+            if(flow->current.page!=l->page_no)flow->previous=flow->current;
+            flow->current=(re_layout_mark_t){.child=c,.page=l->page_no,.y=l->right,.visual=l->count,
+                .margin=l->pending,.first_line=l->first_column};
+        }
+        walk(l,c,link,depth+1);
+    }
     if(block)flush(l);
     if(heading){
         if(l->heading_box)l->right-=HEADING_SIDE;
@@ -312,6 +335,11 @@ static void walk(vertical_t *l,uint32_t id,uint32_t link,unsigned depth){
 }
 mogo_result_t re_layout_v(const re_dom_t *d,const re_css_styles_t *styles,uint16_t frag,const re_layout_geometry_t *g,
                        const re_layout_metrics_t *m,re_layout_page_fn visit,void *ctx){
+    return re_layout_v_flow(d,styles,frag,g,m,visit,ctx,NULL);
+}
+mogo_result_t re_layout_v_flow(const re_dom_t *d,const re_css_styles_t *styles,uint16_t frag,
+                       const re_layout_geometry_t *g,const re_layout_metrics_t *m,
+                       re_layout_page_fn visit,void *ctx,re_layout_flow_t *flow){
     if(!d||!styles||!g||!visit||g->width>RE_PAINT_EDGE_MAX||g->height>RE_PAINT_EDGE_MAX||
         g->left+g->right+4>g->width||g->top+g->bottom+4>g->height||!re_dom_window_valid(d,g->window)||!re_css_style(styles,re_dom_count(d)-1u))return MOGO_ERR_INVALID_ARG;
     re_arena_t temporary;
@@ -320,6 +348,7 @@ mogo_result_t re_layout_v(const re_dom_t *d,const re_css_styles_t *styles,uint16
     temporary.bank=g->bounded_recovery?g->replay_bank:NULL;
     vertical_t *l=re_arena_calloc(&temporary,1,sizeof(*l));
     if(!l)return MOGO_ERR_NO_MEM;
+    l->flow=flow;
     l->dom=d;l->styles=styles;l->geo=g;l->metrics=m;l->visit=visit;l->ctx=ctx;l->fragment=frag;
     const re_css_prefs_t *prefs=re_css_prefs(styles);
     if ((l->plain=prefs->plain_text)) {

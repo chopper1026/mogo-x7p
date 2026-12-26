@@ -27,5 +27,10 @@ const char *file_hub_directory(hub_action_t choice);
 hub_action_t file_hub_hit(int x,int y);
 void file_sync_icon(mogo_canvas_t *c,int x,int y,bool join);
 void file_icon_draw(mogo_canvas_t *c,unsigned k,int cx,int cy,int size,int ink);
-void file_hub_scan_counts(const char *sd_root,int counts[HUB_SHORTCUT_COUNT]);
+typedef struct { unsigned line,offset; } hub_warm_t;
+bool file_hub_warm_glyph(hub_warm_t *cursor,bool english);
+/* On interruption the caller must discard all six candidate counts. */
+bool file_hub_probe_counts(const char *sd_root,int counts[HUB_SHORTCUT_COUNT],
+                           bool (*stop)(void *),void *ctx);
+bool file_hub_scan_counts(const char *sd_root,int counts[HUB_SHORTCUT_COUNT]);
 void file_hub_draw(mogo_canvas_t *c,const file_hub_t *h,bool english);

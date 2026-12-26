@@ -444,13 +444,20 @@ static mogo_result_t nav_parse_xml(book_epub_t *book, nav_builder_t *draft, nav_
     bool selected = false;
     while (xml_next(&xml, &t)) {
         if (!(++polls%128) && re_zip_interrupted(book->zip)) return MOGO_ERR_NOT_FINISHED;
-        if (t.kind == XML_OPEN && !selected && !t.empty && local_name(t.name, scope_name) &&
+        if (format==TOC_HTML && !scope && t.kind==XML_OPEN && !t.empty) {
+            char classes[128];
+            if (!attribute(t,"class",classes,sizeof classes)) continue;
+            if (word(classes,"sgc-toc-title")) selected=true;
+            else if (selected && word(classes,"sgc-toc-level-1")) scope=t.depth;
+            continue;
+        }
+        if (format!=TOC_HTML && t.kind == XML_OPEN && !selected && !t.empty && local_name(t.name, scope_name) &&
             (ncx || (format == TOC_NAV && nav_is_toc(t)) || (format == TOC_NAV_UNMARKED && nav_unmarked(t)))) {
             scope = t.depth;
             selected = true;
             continue;
         }
-        if (format != TOC_HTML && !scope) continue;
+        if (!scope) continue;
         if (t.kind == XML_CLOSE && t.depth == scope) { scope = 0; continue; }
         bool li = !ncx && local_name(t.name, "li");
         bool anchor = !ncx && local_name(t.name, "a");
@@ -503,6 +510,66 @@ static char *xml_file(re_zip_archive_t *z,int id,size_t limit) {
     return s;
 }
 
+static void reverse_rows(nav_entry_t *rows,size_t begin,size_t end) {
+    while (begin+1<end) {
+        nav_entry_t tmp=rows[begin];
+        rows[begin++]=rows[--end];
+        rows[end]=tmp;
+    }
+}
+
+/* Some collections point a short NCX at separate Sigil contents pages.
+ * Only trust marked lists with ordered destinations inside this volume.
+ * Stage rows beyond the published table so a bad list leaves it intact. */
+static void volume_contents(book_epub_t *b,nav_node_t *nodes,int16_t *map) {
+    size_t parents=b->authored_count;
+    if (!parents || parents>12 || b->count<parents*2) return;
+    for (size_t i=0;i<parents;++i) {
+        const nav_entry_t *a=b->navigation+i;
+        if (a->level || a->chapter>=b->count || a->anchor[0] ||
+            (i && a->chapter<=b->navigation[i-1].chapter)) return;
+    }
+    size_t remaining=64u*1024u, end=b->count;
+    for (size_t i=parents;i--;) {
+        unsigned chapter=b->navigation[i].chapter;
+        size_t bound=end;
+        end=chapter;
+        if (bound-chapter<3 || re_zip_interrupted(b->zip)) continue;
+        int id=b->chapters[chapter].zip_index;
+        if (id<0) continue;
+        size_t bytes=re_zip_entry_size(b->zip,id);
+        if (bytes>remaining || bytes>24u*1024u) continue;
+        remaining-=bytes;
+        char *text=xml_file(b->zip,id,bytes);
+        if (!text) continue;
+        size_t first=b->authored_count;
+        nav_builder_t d={.chapter_by_zip=map,.slots=first};
+        bool ok=nav_parse_xml(b,&d,nodes,re_zip_entry_name(b->zip,id),text,bytes,TOC_HTML)==MOGO_OK &&
+            d.targets>=2 && d.targets==d.slots-first;
+        mogo_free(text);
+        unsigned prev=chapter;
+        for (size_t j=first;ok && j<d.slots;++j) {
+            nav_entry_t *a=b->navigation+j;
+            ok=a->valid && !a->level && a->chapter>prev && a->chapter<bound;
+            prev=a->chapter;
+        }
+        if (!ok) { text_blocks_free(&d.head,&d.tail); continue; }
+        /* Rotate [following rows, children] into [children, following rows]. */
+        size_t n=d.slots-first;
+        nav_entry_t *rows=b->navigation;
+        for (size_t j=first;j<d.slots;++j) {
+            rows[j].level=1;
+            b->chapters[rows[j].chapter].title=rows[j].title;
+        }
+        reverse_rows(rows,i+1,first);
+        reverse_rows(rows,first,d.slots);
+        reverse_rows(rows,i+1,d.slots);
+        b->text_last->next=d.head;
+        b->text_last=d.tail;
+        b->authored_count+=n;
+    }
+}
+
 static void navigation(book_epub_t *b,int nav,int ncx) {
     if (nav<0 && ncx<0) return;
     size_t n=re_zip_entry_count(b->zip);
@@ -521,8 +588,10 @@ static void navigation(book_epub_t *b,int nav,int ncx) {
         if (!text) continue;
         nav_builder_t draft={.chapter_by_zip=map};
         const char *name=re_zip_entry_name(b->zip,id);
-        if (nav_parse_xml(b,&draft,nodes,name,text,strlen(text),formats[i])==MOGO_OK)
+        if (nav_parse_xml(b,&draft,nodes,name,text,strlen(text),formats[i])==MOGO_OK) {
             nav_commit(b,&draft);
+            if (formats[i]==TOC_NCX) volume_contents(b,nodes,map);
+        }
         text_blocks_free(&draft.head,&draft.tail);
         mogo_free(text);
     }

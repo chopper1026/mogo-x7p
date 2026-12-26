@@ -66,6 +66,7 @@ typedef struct {
     /// 可选字框预读：同步借用非 NUL 结尾的文本，返回本次覆盖字节数；逐字度量仍为准。
     /// Optional bounds hint. Borrow a span without requiring NUL; return bytes covered. Scalar metrics stay authoritative.
     size_t (*warm_bounds)(void *ctx, const re_style_t *style, const char *text, size_t bytes);
+    void *image_ctx; ///< Optional chapter-owned dimension table, independent of glyph metrics.
 } re_layout_metrics_t;
 /// 已封页借用在回调结束时归还；可在回调中重放或复制命令。/ Page borrows end on callback return; replay or copy commands within the callback.
 typedef mogo_result_t (*re_layout_page_fn)(void *ctx, uint32_t index, const re_page_t *page);
@@ -75,3 +76,18 @@ typedef mogo_result_t (*re_layout_page_fn)(void *ctx, uint32_t index, const re_p
 mogo_result_t re_layout_h(const re_dom_t *dom, const re_css_styles_t *styles, uint16_t fragment,
                        const re_note_view_t *view, const re_layout_geometry_t *geo,
                        const re_layout_metrics_t *metrics, re_layout_page_fn visit, void *ctx);
+
+/* Restart only at a verified container child with an empty inline buffer. The
+ * first, partial page is private to the caller and must never be shown. */
+typedef struct {
+    uint32_t child,page;
+    int y,visual,margin,float_x,float_bottom;
+    bool first_line;
+} re_layout_mark_t;
+typedef struct {
+    uint32_t container;
+    re_layout_mark_t start,previous,current;
+} re_layout_flow_t;
+mogo_result_t re_layout_h_flow(const re_dom_t *dom,const re_css_styles_t *styles,uint16_t fragment,
+    const re_note_view_t *view,const re_layout_geometry_t *geo,const re_layout_metrics_t *metrics,
+    re_layout_page_fn visit,void *ctx,re_layout_flow_t *flow);

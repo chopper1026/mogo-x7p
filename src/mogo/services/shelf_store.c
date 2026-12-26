@@ -50,10 +50,10 @@ static bool valid(const image_t *im,size_t n,const char *root) {
     }
     return p==end;
 }
-static bool read_image_at(const char *file,const char *root,uint32_t session,image_t **out) {
+static bool read_image_at(const char *file,const char *root,uint32_t session,image_t **out,bool recover) {
     *out=NULL;
     if (!file || !storage_session_valid(STORAGE_SD,session) || !storage_card_io_available() ||
-        storage_file_writers(file) || !storage_file_recover(file)) return false;
+        storage_file_writers(file) || (recover && !storage_file_recover(file))) return false;
     struct stat st;
     if (stat(file,&st)) return errno==ENOENT || errno==-ENOENT;
     if (!S_ISREG(st.st_mode) || st.st_size<(long)sizeof(image_t) ||
@@ -69,7 +69,7 @@ static bool read_image_at(const char *file,const char *root,uint32_t session,ima
     return true;
 }
 static bool read_image(const shelf_store_t *s,image_t **out) {
-    return current(s) && read_image_at(s->file,s->root,s->session,out);
+    return current(s) && read_image_at(s->file,s->root,s->session,out,true);
 }
 static bool matches(const shelf_store_t *s,const image_t *expected) {
     image_t *got;
@@ -97,9 +97,9 @@ static const char *record_path(const unsigned char *record) { return (const char
 static const unsigned char *advance(const unsigned char *record) {
     return record+strlen(record_path(record))+2;
 }
-static bool restore(shelf_store_t *s) {
+static bool restore(shelf_store_t *s,bool recover) {
     image_t *im;
-    if (!read_image(s,&im)) return false;
+    if (!current(s) || !read_image_at(s->file,s->root,s->session,&im,recover)) return false;
     s->snapshot=im;
     if (!im || !s->count) return true;
     book_shelf_entry_t **list=ordered(s);
@@ -213,7 +213,7 @@ bool shelf_store_relocate_index(const char *file,const char *root,uint32_t sessi
                                 const char *old_prefix,const char *new_prefix) {
     if (!file || !root || !old_prefix || !*old_prefix) return false;
     image_t *im=NULL;
-    if (!read_image_at(file,root,session,&im)) return false;
+    if (!read_image_at(file,root,session,&im,true)) return false;
     if (!im) return true;
     reloc_row_t *rows=mogo_calloc(im->count?im->count:1,sizeof *rows);
     if (!rows) { mogo_free(im); return false; }
@@ -605,7 +605,8 @@ static bool add_folder(shelf_store_t *s,const char *name) {
     s->folders[s->folder_count++]=copy;
     return true;
 }
-void shelf_store_scan(shelf_store_t *s,const char *root,const char *file,const reading_recent_t *recent) {
+static void scan_books(shelf_store_t *s,const char *root,const char *file,const reading_recent_t *recent,
+                       bool (*stop)(void *),void *ctx) {
     shelf_store_release(s);
     s->root=root; s->file=file;
     s->session=storage_card_session(); s->revision=storage_revision();
@@ -618,9 +619,11 @@ void shelf_store_scan(shelf_store_t *s,const char *root,const char *file,const r
     while (head) {
         pending_t *here=head;
         head=head->next;
+        if (ok && stop && stop(ctx)) ok=false;
         DIR *d=ok?opendir(here->path):NULL;
         if (!d && ok) ok=!strcmp(here->path,root) && (errno==ENOENT || errno==-ENOENT);
         while (d && ok) {
+            if (stop && (s->count>256 || dirs>256 || s->incomplete || stop(ctx))) { ok=false; break; }
             errno=0;
             struct dirent *entry=readdir(d);
             if (!entry) { if (errno) ok=false; break; }
@@ -639,9 +642,26 @@ void shelf_store_scan(shelf_store_t *s,const char *root,const char *file,const r
         mogo_free(here);
     }
     if (!ok || !current(s)) s->incomplete=true;
+    if (stop) {
+        /* No index recovery, category order or reusable volume snapshot for
+         * speculative reads. All open directories have already been closed. */
+        if (s->incomplete || stop(ctx)) { s->incomplete=true; return; }
+        s->damaged=!restore(s,false);
+        if (stop(ctx) || vol!=storage_volume_revision(STORAGE_SD)) s->incomplete=true;
+        return;
+    }
     if (s->folder_count>1) qsort(s->folders,(size_t)s->folder_count,sizeof *s->folders,folder_order);
     apply_saved_order(s);
-    s->damaged=!restore(s);
+    s->damaged=!restore(s,true);
     if (!s->incomplete && !s->damaged && vol==storage_volume_revision(STORAGE_SD))
         s->volume_revision=vol;
+}
+
+void shelf_store_scan(shelf_store_t *s,const char *root,const char *file,const reading_recent_t *recent) {
+    scan_books(s,root,file,recent,NULL,NULL);
+}
+
+void shelf_store_probe(shelf_store_t *s,const char *root,const char *file,const reading_recent_t *recent,
+                       bool (*stop)(void *),void *ctx) {
+    if (stop) scan_books(s,root,file,recent,stop,ctx);
 }

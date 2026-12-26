@@ -434,6 +434,18 @@ static bool translate(const re_position_map_t *map, bool to_dom, uint32_t at, ui
 bool re_position_to_dom(const re_position_map_t *map, uint32_t old, uint32_t *logical) {
     return translate(map, true, old, logical);
 }
+uint32_t re_position_before(const re_position_map_t *map,uint32_t logical) {
+    uint32_t lo=0,hi=map->count;
+    while (lo<hi) {
+        uint32_t mid=lo+(hi-lo)/2;
+        if (span_at(map->pages,mid)->dom<logical) lo=mid+1;
+        else hi=mid;
+    }
+    if (!lo) return map->old_start;
+    const re_position_span_t *s=span_at(map->pages,lo-1);
+    uint32_t bytes=logical-s->dom;
+    return s->old+(bytes<s->len?bytes:s->len);
+}
 bool re_position_to_old(const re_position_map_t *map, uint32_t logical, uint32_t *old) {
     return translate(map, false, logical, old);
 }

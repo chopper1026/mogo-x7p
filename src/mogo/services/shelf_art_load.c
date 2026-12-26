@@ -30,8 +30,8 @@ static uint32_t cache_crc(const cached_art_t *entry) {
     return storage_crc32((const uint8_t *)entry+offsetof(cached_art_t,owner),sizeof *entry - offsetof(cached_art_t,owner));
 }
 static bool cache_read(const char *path,const reading_owner_t *owner,cached_art_t *entry,
-                       bool *writable) {
-    if (storage_file_writers(path) || !storage_file_recover(path)) return false;
+                       bool *writable,bool recover) {
+    if (storage_file_writers(path) || (recover && !storage_file_recover(path))) return false;
     struct stat st;
     if (stat(path,&st)) {
         *writable=errno==ENOENT || errno==-ENOENT;
@@ -47,9 +47,9 @@ static bool cache_read(const char *path,const reading_owner_t *owner,cached_art_
     return entry->crc==cache_crc(entry) && memchr(entry->author,0,sizeof entry->author) &&
            !memcmp(&entry->owner,owner,sizeof *owner);
 }
-bool shelf_load_cached_art(const char *card,const reading_owner_t *owner,uint32_t revision,
-                           book_shelf_entry_t *item,shelf_cover_t *slot) {
-    if (!card || !owner || !item || !slot || !*owner->path) return false;
+static bool cached_art(const char *card,const reading_owner_t *owner,uint32_t revision,
+                       char *author,shelf_cover_t *slot,bool recover) {
+    if (!card || !owner || !slot || !*owner->path) return false;
     const char *ext=strrchr(owner->path,'.');
     if (!ext || !strcasecmp(ext,".txt")) return false;
     char path[STORAGE_PATH_MAX];
@@ -59,18 +59,24 @@ bool shelf_load_cached_art(const char *card,const reading_owner_t *owner,uint32_
     cached_art_t *entry=mogo_alloc(sizeof *entry);
     if (!entry) return false;
     bool writable=false;
-    bool hit=cache_read(path,owner,entry,&writable);
+    bool hit=cache_read(path,owner,entry,&writable,recover);
     if (hit) {
         if (!slot->pixels) slot->pixels=mogo_alloc(COVER_W*COVER_H/2);
         if (slot->pixels) {
             memcpy(slot->pixels,entry->packed,sizeof entry->packed);
-            strcpy(item->author,entry->author);
-            item->author_checked=true;
+            if (author) strcpy(author,entry->author);
             slot->ready=slot->cached=slot->embedded=slot->verified=true;
             slot->source_revision=revision;
         } else hit=false;
     }
     mogo_free(entry);
+    return hit;
+}
+bool shelf_load_cached_art(const char *card,const reading_owner_t *owner,uint32_t revision,
+                           book_shelf_entry_t *item,shelf_cover_t *slot) {
+    if (!item) return false;
+    bool hit=cached_art(card,owner,revision,item->author,slot,true);
+    if (hit) item->author_checked=true;
     return hit;
 }
 void shelf_load_art(shelf_store_t *store,book_shelf_entry_t *item,shelf_cover_t *slot) {
@@ -94,7 +100,7 @@ void shelf_load_art(shelf_store_t *store,book_shelf_entry_t *item,shelf_cover_t 
     uint32_t revision=storage_path_revision(item->path);
     if (!unchanged(store,item)) goto unlock;
     if (entry && reading_identify(item->path,&owner,&mtime) && mtime==item->modified &&
-        cache_read(path,&owner,entry,&writable) && unchanged(store,item)) {
+        cache_read(path,&owner,entry,&writable,true) && unchanged(store,item)) {
         memcpy(slot->pixels,entry->packed,sizeof entry->packed);
         strcpy(item->author,entry->author);
         slot->cached=slot->embedded=store->art_pending=true;
@@ -130,7 +136,7 @@ void shelf_load_art(shelf_store_t *store,book_shelf_entry_t *item,shelf_cover_t 
             bool can_write=false;
             if (reading_identify(item->path,&after,&mtime) && mtime==item->modified &&
                 !memcmp(&owner,&after,sizeof owner) &&
-                !cache_read(path,&owner,entry,&can_write) && can_write && unchanged(store,item)) {
+                !cache_read(path,&owner,entry,&can_write,true) && can_write && unchanged(store,item)) {
                 entry->magic=CACHE_MAGIC;
                 entry->owner=owner;
                 memcpy(entry->author,art.author,sizeof entry->author);
@@ -153,13 +159,15 @@ unlock:
  * metadata and reading progress are valid only within their original scan. */
 typedef struct {
     shelf_cover_t cover;
-    char path[STORAGE_PATH_MAX],author[128];
+    char path[STORAGE_PATH_MAX],author[128],name[256];
     uint32_t size;
     int64_t modified;
 } saved_cover_t;
 struct shelf_cache {
     uint32_t session,revision;
     saved_cover_t entries[9];
+    unsigned next,queued;
+    bool placeholder;
     bool has_store;
     shelf_store_t store;
     reading_recent_t recent[READING_RECENT];
@@ -226,6 +234,72 @@ static bool cacheable(const shelf_t *s) {
            storage_session_valid(STORAGE_SD,s->store.session) && s->store.revision==storage_revision();
 }
 
+void shelf_cache_seed(shelf_cache_t **cache,const shelf_t *layout,shelf_store_t *scan) {
+    if (*cache || layout->prefs.style==SH_NOTEPAD || layout->panel!=SH_BOOKS ||
+        layout->bulk || layout->selecting || scan->incomplete || scan->damaged ||
+        scan->count<=0 || scan->count>256 || mogo_available()<4u*1024*1024) return;
+    shelf_t *view=mogo_alloc(sizeof *view);
+    if (!view) return;
+    *view=*layout;
+    view->store=*scan;
+    shelf_filter(view);
+    if (cacheable(view)) {
+        shelf_cache_t *c=mogo_calloc(1,sizeof *c);
+        if (c) {
+            c->session=scan->session;
+            c->revision=scan->revision;
+            int rows=shelf_rows(view),first=view->page*rows;
+            for (int i=first;i<view->visible && i<first+rows;i++) {
+                const book_shelf_entry_t *item=scan->items+i;
+                if (storage_file_writers(item->path) || *item->author) continue;
+                saved_cover_t *e=c->entries+c->queued++;
+                strcpy(e->path,item->path);
+                strcpy(e->name,item->name);
+                e->size=item->size;
+                e->modified=item->modified;
+                e->cover.source_revision=storage_path_revision(item->path);
+            }
+            *cache=c;
+        }
+    }
+    mogo_free(view);
+}
+
+/* One entry per idle pass. Never decode an EPUB or persist speculative art.
+ * Missing thumbnails use the same placeholder as shelf_prepare. */
+bool shelf_cache_prime(shelf_cache_t *cache,const char *card) {
+    if (!cache || cache->next>=cache->queued || mogo_available()<4u*1024*1024 ||
+        !storage_card_io_available() || !storage_session_valid(STORAGE_SD,cache->session) ||
+        storage_revision()!=cache->revision) return false;
+    saved_cover_t *e=cache->entries+cache->next++;
+    bool fallback=cache->placeholder;
+    cache->placeholder=false;
+    uint32_t rev=e->cover.source_revision;
+    if (storage_file_writers(e->path) || storage_path_revision(e->path)!=rev) return true;
+    const char *ext=strrchr(e->path,'.');
+    bool text=!ext || !strcasecmp(ext,".txt");
+    if (!text && !fallback) {
+        reading_owner_t owner={0};
+        int64_t modified;
+        if (reading_identify(e->path,&owner,&modified) && modified==e->modified && owner.bytes==e->size &&
+            cached_art(card,&owner,rev,e->author,&e->cover,false)) return true;
+        /* Yield between probing the card and rasterizing a missing cover. */
+        cache->placeholder=true;
+        cache->next--;
+        return true;
+    }
+    uint8_t *work=mogo_alloc(COVER_W*COVER_H);
+    if (work && book_auto_cover_render(e->path,e->name,"",COVER_W,COVER_H,work)) {
+        e->cover.pixels=mogo_alloc(COVER_W*COVER_H/2);
+        if (e->cover.pixels) {
+            shelf_pack_cover(&e->cover,work);
+            e->cover.ready=text;
+        }
+    }
+    mogo_free(work);
+    return true;
+}
+
 shelf_cache_t *shelf_cache_take(shelf_t *s) {
     if (!cacheable(s) || mogo_available()<3u*1024*1024) return NULL;
     shelf_cache_t *cache=mogo_calloc(1,sizeof *cache);
@@ -266,6 +340,8 @@ void shelf_cache_restore(shelf_t *s,shelf_cache_t **cache) {
                 saved_cover_t *entry=saved->entries+j;
                 if (!entry->cover.pixels || entry->size!=item->size || entry->modified!=item->modified ||
                     strcmp(entry->path,item->path) || storage_file_writers(item->path) ||
+                    (*entry->name && !entry->cover.verified &&
+                     (strcmp(entry->name,item->name) || *item->author)) ||
                     storage_path_revision(item->path)!=entry->cover.source_revision) continue;
                 s->store.covers[i]=entry->cover;
                 s->store.covers[i].id=item->art_id;

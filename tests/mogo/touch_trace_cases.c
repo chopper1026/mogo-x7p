@@ -155,6 +155,54 @@ static void reader_cases(void) {
     native_input_frame(true,true); native_turn_window(-1,began,tick,TURN_SINGLE_TAP);
     ++tick; body_up(); tick+=8; native_poll(); complete_turn(1,1);
     native_poll(); assert(!reader_touch && !native_input_pending());
+    /* Recorded lifts 49 and 206. Only a single tap gets the extended
+     * window. The 321 ms case must still expire even on a long scan. */
+    unsigned ages[]={265,310,321};
+    for (unsigned i=0;i<3;i++) {
+        began=++tick;
+        tick+=360; body_down(510); tick+=110; body_up(); tick+=ages[i];
+        reader_frame(began);
+        if (i<2) complete_turn(1,1);
+        else assert(!reader_touch && !native_input_pending());
+    }
+    /* TURN 102 had two taps separated by 1606 ms during a PNG load.
+     * Retain at most one turn. A rapid pair or expired retry still fails. */
+    for (unsigned trial=0;trial<3;trial++) {
+        began=++tick;
+        tick+=1295; body_down(510); tick+=120; body_up();
+        tick+=trial==1?999:1606; body_down(510); tick+=117; body_up();
+        tick+=trial==2?401:380;
+        native_input_frame(true,true); native_turn_window(1,began,tick,TURN_SINGLE_TAP);
+        tick+=8; native_poll();
+        if (!trial) complete_turn(1,1);
+        native_poll(); assert(!reader_touch && !native_input_pending());
+    }
+    /* TP 238 released 17 ms before the preceding turn returned.
+     * Exercise the mirror direction, timeout and chapter protection. */
+    for (unsigned trial=0;trial<3;trial++) {
+        began=++tick;
+        tick+=575; body_down(510); tick+=118; body_up();
+        tick+=trial==1?61:17;
+        native_input_frame(true,true);
+        native_turn_window(-1,began,tick,trial==2?TURN_SINGLE_TAP:TURN_TAPS);
+        tick+=24; native_poll();
+        if (!trial) complete_turn(1,1);
+        native_poll(); assert(!reader_touch && !native_input_pending());
+    }
+    for (unsigned pending=0;pending<2;pending++) {
+        began=++tick;
+        tick+=40; body_down(510); tick+=60; body_up();
+        tick+=145; body_down(510); tick+=60;
+        if (!pending) body_up();
+        native_input_frame(true,true); native_turn_window(1,began,tick,TURN_TAPS);
+        tick+=8; native_poll();
+        if (pending) {
+            assert(!reader_touch && native_input_pending());
+            tick+=40; body_up(); native_poll();
+        }
+        complete_turn(1,1);
+        native_poll(); assert(!reader_touch && !native_input_pending());
+    }
     touch_trace_flush();
 }
 #endif

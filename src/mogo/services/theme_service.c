@@ -531,6 +531,7 @@ static void load(const theme_layer_t *l,const char *code,theme_gallery_t *v,
         storage_unlock();
         if (!ok || !ready(session)) theme_gallery_close(v);
         else if (active) {
+            ++active->generation;
             active->pixels=pixels;
             pixels=NULL;
             strcpy(active->name,v->items[index].name);

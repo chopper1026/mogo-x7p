@@ -5,6 +5,35 @@ static void theme_regression(void) {
     memset(&legacy,0,sizeof legacy);
     wx_scenario="ok";
     assert(home_create()); home_process();
+    /* A queued touch during deferred rendering must not publish or leave
+     * new pixels behind. A real page change supersedes pending cosmetic work. */
+    touch_bridge(false);
+    unsigned shown=frames;
+    ++now;
+    touch_sample(422,1104);
+    active->background_pending=true;
+    home_process();
+    assert(frames==shown && active->background_pending);
+    native_poll();
+    home_process();
+    assert(frames==shown && active->background_pending);
+    uint8_t *original=mogo_alloc(MOGO_PIXELS/2);
+    assert(original);
+    active->c.bits[0]^=0xff;
+    memcpy(original,active->c.bits,MOGO_PIXELS/2);
+    active->background_pending=false;
+    status_repaint(active);
+    paint(active,true);
+    assert(frames==shown && active->background_pending && !active->dirty && !active->c.dirty.w);
+    assert(!active->prior_frame && !memcmp(original,active->c.bits,MOGO_PIXELS/2));
+    mogo_free(original);
+    touch_lift(); native_poll();
+    home_process();
+    assert(frames==shown+1 && !active->background_pending);
+    active->background_pending=true;
+    home_select_tab(0);
+    assert(!active->background_pending);
+    home_process();
     theme_screen_t *s=&active->themes;
     theme_layer_t *l=&s->service.header;
     touch(N_DOWN,136,302); touch(N_HOLD,136,302); touch(N_UP,136,302);
@@ -107,6 +136,28 @@ static void theme_regression(void) {
     s=&active->themes;
     l=&s->service.header;
     assert(l->pixels && s->service.menu.pixels && !strcmp(l->choice.code,"mountains"));
+    /* Reproduce a real dashboard -> book -> dashboard cycle with all four
+     * live theme masks. Idle activity must not clear the other three. */
+    const char *title=BOOK_ROOT "/return.txt";
+    shelf_book(title);
+    tap(250,1160); tap(426,1160); tap(75,1160);
+    home_settings_art(&active->c);
+    header_cache_t saved=active->headers;
+    for (unsigned j=0;j<4;j++) assert(saved.slot[j]);
+    open_at(title);
+    for (unsigned j=0;j<4;j++) assert(active->headers.slot[j]==saved.slot[j]);
+    home_navigate(true); home_process();
+    assert(active->view==DASHBOARD && active->refresh_counts);
+    for (unsigned j=0;j<4;j++) assert(active->headers.slot[j]==saved.slot[j]);
+    collect_journal(active,true);
+    open_at(title);
+    mogo_host_available=2500u*1024;
+    home_process();
+    for (unsigned j=0;j<4;j++) assert(!active->headers.slot[j]);
+    mogo_host_available=SIZE_MAX;
+    home_navigate(true); home_process();
+    assert(active->view==DASHBOARD && active->headers.slot[0]);
+    collect_journal(active,true);
     assert(theme_choose(&s->service.menu,THEME_BG_MODE_AUTO,THEME_BG_NAV_PACK,NULL));
     home_process();
     assert(s->service.menu.choice.mode==THEME_BG_MODE_FIXED);

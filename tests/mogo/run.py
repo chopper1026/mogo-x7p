@@ -100,6 +100,8 @@ def main():
         run('cc',*flags,'-Wall','-Wextra','-Werror','tests/mogo/gray_columns.c',
             'src/mogo/display/canvas.c','-o',out/'gray_columns')
         run(out/'gray_columns')
+        run('cc',*flags,'-Wall','-Wextra','-Werror','tests/mogo/reader_resample.c','-o',out/'reader_resample')
+        run(out/'reader_resample')
         panel=Path('src/boards/epd_e0470a03_57x/gyd7n6')
         run('cc',*flags,'-Itests/epd_waveform/stubs','-I'+str(panel),
             '-ISiFli-SDK/customer/peripherals/display/epd_e0470a03/waveform',
@@ -229,9 +231,27 @@ def main():
 <aside id="fn1" epub:type="footnote"><p>这是脚注正文第一段，用来验证半屏脚注弹窗显示。</p></aside>
 </body></html>''')
             z.writestr('OEBPS/c2.xhtml','''<?xml version="1.0" encoding="utf-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml"><body><h2 id="sec2">第二章</h2><p>跨章跳转目标正文。<img src="./dot.png" width="24" height="24"/></p></body></html>''')
+<html xmlns="http://www.w3.org/1999/xhtml"><body><h2 id="sec2">第二章</h2><p>跨章跳转目标正文。<img src="./dot.png" width="24" height="24"/></p>'''
+                       + '<p>中间章节需要多页，验证落在章首时能向前章回翻。</p>' * 80 + '</body></html>')
 
             z.writestr('OEBPS/c3.xhtml','<html><body><p>第三章</p></body></html>')
+        # A large but deterministic image close to the observed 1,035,440 B resource.
+        rows=b''.join(b'\0'+bytes((y%256,147,53))*684 for y in range(504))
+        photo=(png_bytes[:8]+png_chunk(b'IHDR',struct.pack('>IIBBBBB',684,504,8,2,0,0,0))+
+               png_chunk(b'IDAT',zlib.compress(rows,0))+png_chunk(b'IEND',b''))
+        assert 1030000<len(photo)<1040000
+        with zipfile.ZipFile(out/'rich.epub') as book, zipfile.ZipFile(out/'adjacent.epub','w') as target:
+            for name in book.namelist():
+                target.writestr(name,photo if name.endswith('dot.png') else book.read(name))
+        # Reproduce the resource length from TURN 98 while keeping the same geometry.
+        compressed=zlib.compress(rows,6)
+        scan_png=(photo[:33]+png_chunk(b'IDAT',compressed))
+        scan_png+=png_chunk(b'npAd',bytes(404992-len(scan_png)-24))+png_chunk(b'IEND',b'')
+        assert len(scan_png)==404992
+        for filename,body in [('boundary.epub',scan_png),('broken-boundary.epub',scan_png[:41]+bytes(20000))]:
+            with zipfile.ZipFile(out/'rich.epub') as book, zipfile.ZipFile(out/filename,'w') as target:
+                for name in book.namelist():
+                    target.writestr(name,body if name.endswith('dot.png') else book.read(name))
         # Interrupt and resume both stored and deflated members. A modified
         # final byte must be rejected even after the directory has been freed.
         data = bytes(range(256))*257
@@ -332,6 +352,13 @@ def main():
             struct.pack_into('>H2xIHHH', header, 96, codec, len(body), 1, 4096, encrypted)
             struct.pack_into('>4sIII4xI', header, 112, b'MOBI', 228, 2, 65001, version)
             (out/file).write_bytes(header + body)
+        # Identical opaque pixels in the gray, RGB and RGBA decoder paths.
+        for channels,kind in ((1,0),(3,2),(4,6)):
+            rows = b''.join(b'\0'+b''.join(bytes([(13*x+71*y)%256])*min(3,channels) +
+                            (b'\xff' if channels==4 else b'') for x in range(53)) for y in range(67))
+            (out/f'opaque{channels}.png').write_bytes(png_bytes[:8] +
+                png_chunk(b'IHDR',struct.pack('>IIBBBBB',53,67,8,kind,0,0,0)) +
+                png_chunk(b'IDAT',zlib.compress(rows)) + png_chunk(b'IEND',b''))
         run_controls(out)
         key, meta = b'second', b'fixture'
         raw = struct.pack('<4H',0,3,0,0) + '秒'.encode()

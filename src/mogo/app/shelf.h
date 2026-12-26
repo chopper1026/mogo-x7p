@@ -83,6 +83,9 @@ bool shelf_cache_restore_store(shelf_t *s,shelf_cache_t **cache,
                                const reading_recent_t recent[READING_RECENT]);
 void shelf_cache_restore(shelf_t *s,shelf_cache_t **cache);
 void shelf_cache_clear(shelf_cache_t **cache);
+/* May sort the retiring mini-library scan. Keep only first-page identities. */
+void shelf_cache_seed(shelf_cache_t **cache,const shelf_t *layout,shelf_store_t *scan);
+bool shelf_cache_prime(shelf_cache_t *cache,const char *card);
 void shelf_paper(painter_t p,bool selecting,bool english);
 void shelf_notepad_thumbnail(painter_t p,mogo_rect_t bounds);
 void shelf_acrylic_guard(painter_t p,mogo_rect_t r);

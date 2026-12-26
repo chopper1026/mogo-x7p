@@ -23,7 +23,7 @@
 typedef struct re_chapter_data re_chapter_data_t;
 typedef struct {
     re_arena_t storage; ///< 章树、样式和驻留页共享的 PSRAM Arena / Shared PSRAM arena for DOM, styles, and retained pages
-    const re_chapter_data_t *data; ///< 不透明只读索引 / Opaque immutable chapter index
+    re_chapter_data_t *data; ///< 不透明索引，只追加已封页 / Opaque index with append-only sealed pages
 } re_chapter_t;
 typedef struct {
     re_css_prefs_t style; ///< 用户排版设置的快照 / Snapshot of reader typography choices
@@ -35,6 +35,8 @@ typedef struct {
     bool index_on_pressure; ///< 仅在驻留封页内存不足时用同一树重试索引；度量必须可重放 / On retained page OOM retry with the same tree; metrics must be replayable
     bool (*cancelled)(void *ctx); ///< 可选，建立下一页前检查 / Optionally queried before retaining another page
     void *cancel_ctx;
+    uint32_t keep_pages; ///< Bound retained commands independently of the full page index (zero uses arena limit).
+    uint32_t first_pages; ///< Optional initial prefix for long or illustrated EPUBs.
 } re_chapter_options_t;
 
 /// 变量初次置零；成功后替换前一章，失败、取消、CRC 错误不动旧章。
@@ -59,6 +61,11 @@ typedef struct {
 } re_chapter_slice_choice_t;
 mogo_result_t re_chapter_load_chosen(re_chapter_t *chapter,const re_doc_t *doc,uint16_t fragment,
     const re_chapter_options_t *options,const re_chapter_slice_choice_t *choice);
+/* Existing page addresses stay valid. Always pass the original metrics.
+ * A pending prefix is not the end of the chapter. */
+bool re_chapter_pending(const re_chapter_t *chapter);
+bool re_chapter_progressive(const re_chapter_t *chapter);
+mogo_result_t re_chapter_extend(re_chapter_t *chapter,const re_chapter_options_t *opts,uint32_t pages);
 uint32_t re_chapter_slice(const re_chapter_t *chapter);
 uint32_t re_chapter_slice_count(const re_chapter_t *chapter);
 /// 已校验切片的章内源字节半开区间。/ Verified half-open fragment source byte range of a slice.

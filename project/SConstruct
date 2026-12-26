@@ -81,6 +81,8 @@ env = Environment(tools = ['mingw'],
     LINK = rtconfig.LINK, LINKFLAGS = rtconfig.LFLAGS)
 env.PrependENVPath('PATH', rtconfig.EXEC_PATH)
 book_trace = ARGUMENTS.get('BOOK_TRACE') == '1'
+if ARGUMENTS.get('ACPU_FONT', '1') == '1':
+    env.Append(CPPDEFINES=['MOGO_ACPU_FONT=1'])
 if book_trace:
     if release_slim:
         raise ValueError('BOOK_TRACE is for engineering builds only')

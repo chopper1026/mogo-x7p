@@ -79,6 +79,62 @@ static void symbol(mogo_canvas_t *f,int cx,int cy,int size,unsigned icon,int ink
         if (gray<15) mogo_pixel(f,cx+x-size/2,cy+y-size/2,ink+gray);
     }
 }
+/* For a fully damaged portrait card, freeze each vertical foreground
+ * span before writing any scenery. In the transposed stencil, two columns on
+ * each side span five rows and the middle three span seven. */
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("O2")))
+#endif
+static bool scenery_portrait(mogo_canvas_t *f,mogo_rect_t r,const uint8_t *packed,
+                             const uint8_t *mask,int radius) {
+    if (!f || !f->bits || f->rotation || r.x<0 || r.y<0 ||
+        r.x>MOGO_WIDTH-r.w || r.y>MOGO_HEIGHT-r.h ||
+        r.x<f->dirty.x || r.y<f->dirty.y || r.x+r.w>f->dirty.x+f->dirty.w ||
+        r.y+r.h>f->dirty.y+f->dirty.h) return false;
+    int stride=(r.h+7)/8+1;
+    uint8_t *keep=mogo_calloc(r.w,stride);
+    if (!keep) return false;
+    for (int x=0;x<r.w;x++) {
+        const uint8_t *col=f->bits+(r.x+x)*(MOGO_HEIGHT/2);
+        for (int y=0;y<r.h;y++) {
+            int row=r.y+y;
+            if (((col[row/2]>>((row&1)*4))&15)==15) continue;
+            for (int dx=-3;dx<=3;dx++) {
+                if ((unsigned)(x+dx)>=(unsigned)r.w) continue;
+                int pad=dx>=-1 && dx<=1?3:2;
+                int lo=y>pad?y-pad:0;
+                unsigned span=((1u<<(y+pad-lo+1))-1u)<<(lo&7);
+                uint8_t *k=keep+(x+dx)*stride+lo/8;
+                k[0]|=(uint8_t)span;
+                k[1]|=(uint8_t)(span>>8);
+            }
+        }
+    }
+    for (int x=0;x<r.w;x++) {
+        int inset=0;
+        while (inset<r.h/2 && !ui_home_card_in_round_rect(x,inset,r.w,r.h,radius)) ++inset;
+        int gx=(684-r.w)/2+x,sx=gx*612/684;
+        uint8_t *col=f->bits+(r.x+x)*(MOGO_HEIGHT/2);
+        const uint8_t *k=keep+x*stride;
+        for (int y=inset;y<r.h-inset;y++) {
+            if (k[y/8]&(1u<<(y&7))) continue;
+            int gy=(472-r.h)/2+y,gray;
+            if (packed) {
+                unsigned b=packed[gy*342+gx/2];
+                gray=gx&1?b&15:b>>4;
+            } else {
+                if (!(mask[(gy*448/472)*77+sx/8]&(1u<<(sx&7)))) continue;
+                gray=5;
+            }
+            if (gray==15) continue;
+            int row=r.y+y,shift=(row&1)*4;
+            col[row/2]=(col[row/2]&~(15u<<shift))|(gray<<shift);
+        }
+    }
+    mogo_free(keep);
+    return true;
+}
+
 static void scenery(mogo_canvas_t *f,mogo_rect_t r,weather_scene_t scene,const uint8_t *packed,int radius) {
     if (scene<=WEATHER_SCENE_NEUTRAL || scene>=WEATHER_SCENE_COUNT ||
         r.w<=0 || r.h<=0 || r.w>684 || r.h>472) return;
@@ -96,6 +152,7 @@ static void scenery(mogo_canvas_t *f,mogo_rect_t r,weather_scene_t scene,const u
         mogo_free(decoder);
         if (!ok || len!=34496 || input!=mask_sizes[index]) { mogo_free(mask); return; }
     }
+    if (scenery_portrait(f,r,packed,mask,radius)) { mogo_free(mask); return; }
     /* Freeze the foreground before filling white pixels around letters. */
     int stride=(r.w+7)/8;
     uint8_t *keep=mogo_calloc(stride,r.h);

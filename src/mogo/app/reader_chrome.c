@@ -96,6 +96,7 @@ static void compose(const chrome_data_t *d,chrome_slot_t *slot,int item) {
     }
     case SLOT_BOTH: case SLOT_PAGE:
         if (d->total) snprintf(out,cap,"%u/%u",d->page,d->total);
+        else if (d->page) snprintf(out,cap,"%u/--",d->page);
         else strcpy(out,"--/--");
         if (item==SLOT_BOTH) {
             size_t n=strlen(out);

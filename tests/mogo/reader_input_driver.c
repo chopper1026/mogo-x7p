@@ -296,6 +296,16 @@ static void settings_crossing_regression(uint32_t *clock) {
     *clock=saved;
 }
 void replay_driver_regression(uint32_t *clock) {
+    reset_touch(clock);
+    assert(!native_background_busy());
+    touch_sample(310,310);
+    assert(native_background_busy());
+    native_poll();
+    assert(!native_input_pending() && native_background_busy());
+    touch_lift();
+    assert(native_background_busy());
+    native_poll();
+    assert(!native_background_busy());
     tab_crossing_regression(clock);
     settings_crossing_regression(clock);
     // Aged batches spend one ordinary contact, with inclusive limits.

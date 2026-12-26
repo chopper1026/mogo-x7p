@@ -50,6 +50,7 @@ typedef struct {
     const re_layout_metrics_t *m;
     const re_style_t *han_style;
     int han_width;
+    re_layout_flow_t *flow;
     re_layout_page_fn visit;
     void *ctx;
     re_arena_t page_memory;
@@ -163,6 +164,8 @@ static void new_page(layout_t *l) {
         // Reset geometry at a leading break without publishing an empty, unaddressable first page.
         if(l->visual && (l->pages || re_page_command_count(l->page)))
             failure(l,l->visit(l->ctx,l->pages++,l->page));
+        /* Keep tracked border pointers alive until recursive unwinding ends. */
+        if(l->err!=MOGO_OK)return;
         re_arena_reset(&l->page_memory);
         l->page=NULL;
     }
@@ -706,7 +709,7 @@ static bool dimensions(layout_t *l,uint32_t id,const re_dom_image_t *image,bool 
     const re_style_t *s=style(l,id);
     int px=font(s), maxw=box(l)->w, maxh=bottom(l)-l->g->top;
     uint16_t iw=0,ih=0;
-    if(l->m&&l->m->image)(void)l->m->image(l->m->ctx,id,image,&iw,&ih);
+    if(l->m&&l->m->image)(void)l->m->image(l->m->image_ctx?l->m->image_ctx:l->m->ctx,id,image,&iw,&ih);
     // 仅无声明的大幅独立图使用屏幕带；作者尺寸、链接、行内图与浮动图仍留在版心。
     // Only naturally large standalone art uses the screen band; preserve authored sizes, links, inline art and floats.
     bool projected=(node(l,id)->flags&RE_NODE_PROJECTED_IMAGE)!=0;
@@ -1087,7 +1090,28 @@ static void block(layout_t *l,uint32_t id,uint32_t link,unsigned depth){
             inline_item(l,(inline_t){.node=id,.kind=I_MARK,.width=(uint16_t)min(b->w/3,g.advance*(count>=10?4:3)),
                               .ascent=g.ascent,.descent=g.descent,.note=(uint16_t)count});
         }
-        for(uint32_t c=n->first_child;c && l->err==MOGO_OK;c=node(l,c)->next_sibling){
+        uint32_t child=n->first_child;
+        re_layout_flow_t *flow=l->flow && id==l->flow->container && !l->measure_only && !l->table_row ? l->flow : NULL;
+        if(flow && flow->start.child){
+            const re_layout_mark_t *at=&flow->start;
+            const re_node_t *resume=node(l,at->child);
+            if (!resume || resume->parent!=id) {
+                failure(l,MOGO_ERR_INVALID_STATE);
+                --l->depth;
+                return;
+            }
+            child=at->child;
+            l->pages=at->page; l->y=at->y; l->visual=at->visual;
+            l->float_x=at->float_x; l->float_bottom=at->float_bottom;
+            b->last_margin=at->margin; b->first_line=at->first_line;
+            flow->current=*at;
+        }
+        for(uint32_t c=child;c && l->err==MOGO_OK;c=node(l,c)->next_sibling){
+            if(flow && l->pages && !l->count && !l->space_pending && !l->rubies){
+                if(flow->current.page!=l->pages)flow->previous=flow->current;
+                flow->current=(re_layout_mark_t){.child=c,.page=l->pages,.y=l->y,.visual=l->visual,
+                    .margin=b->last_margin,.float_x=l->float_x,.float_bottom=l->float_bottom,.first_line=b->first_line};
+            }
             walk(l,c,link,0,depth+1);
             // 退回单列时仍分隔相邻标签与数值。/ Keep adjacent labels and values separate in single-column fallback.
             if(d==RE_CSS_FLEX)flush(l,false);
@@ -1545,6 +1569,11 @@ static void walk(layout_t *l,uint32_t id,uint32_t link,int rise,unsigned depth){
 
 mogo_result_t re_layout_h(const re_dom_t *d,const re_css_styles_t *styles,uint16_t frag,const re_note_view_t *view,
                        const re_layout_geometry_t *g,const re_layout_metrics_t *m,re_layout_page_fn visit,void *ctx){
+    return re_layout_h_flow(d,styles,frag,view,g,m,visit,ctx,NULL);
+}
+
+mogo_result_t re_layout_h_flow(const re_dom_t *d,const re_css_styles_t *styles,uint16_t frag,const re_note_view_t *view,
+                       const re_layout_geometry_t *g,const re_layout_metrics_t *m,re_layout_page_fn visit,void *ctx,re_layout_flow_t *flow){
     if(!d||!styles||!g||!visit||g->width>RE_PAINT_EDGE_MAX||g->height>RE_PAINT_EDGE_MAX||
        g->left+g->right+4>g->width||g->top+g->bottom+4>g->height||
        !re_dom_window_valid(d,g->window)||!re_css_style(styles,re_dom_count(d)-1u)||(view&&g->window.first)||(view&&(view->dom!=d||!view->first||!re_dom_node(d,view->first)||!re_dom_node(d,view->last))))return MOGO_ERR_INVALID_ARG;
@@ -1558,6 +1587,7 @@ mogo_result_t re_layout_h(const re_dom_t *d,const re_css_styles_t *styles,uint16
         re_arena_reset(&scratch);
         return MOGO_ERR_NO_MEM;
     }
+    l->flow=flow;
     l->scratch=&scratch;l->dom=d;l->styles=styles;l->fragment=frag;l->view=view;l->g=g;l->m=m;l->visit=visit;l->ctx=ctx;l->depth=1;
     l->stack[0]=(box_t){.style=style(l,0),.x=g->left,.w=g->width-g->left-g->right,.first_line=true};
     const re_css_prefs_t *pref=re_css_prefs(styles);

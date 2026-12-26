@@ -12,7 +12,7 @@
 
 enum { MAX_SIDE=4096, PIXEL_BUDGET=12000000, PNG_BUDGET=512*1024 };
 typedef struct cover_png {
-    unsigned source_w,source_h,pass,passes,row_index,out_y;
+    unsigned source_w,source_h,pass,passes,row_index,out_y,channels;
     const uint8_t *data;
     size_t left;
     cover_read_fn read;
@@ -175,12 +175,18 @@ static bool png_start(decoder_t *d) {
     if (depth==16) png_set_strip_16(p);
     if (depth<8 && type==PNG_COLOR_TYPE_GRAY) png_set_expand_gray_1_2_4_to_8(p);
     if (type==PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(p);
-    if (!(type&PNG_COLOR_MASK_COLOR)) png_set_gray_to_rgb(p);
-    if (png_get_valid(p,info,PNG_INFO_tRNS)) png_set_tRNS_to_alpha(p);
-    else if (!(type&PNG_COLOR_MASK_ALPHA)) png_set_filler(p,255,PNG_FILLER_AFTER);
+    /* Opaque grayscale and RGB need neither a synthetic alpha byte nor
+     * compositing on white. Preserve the RGBA path for alpha, tRNS and Adam7. */
+    bool transparent=png_get_valid(p,info,PNG_INFO_tRNS)!=0;
+    bool opaque=!d->want_alpha && !(type&PNG_COLOR_MASK_ALPHA) && !transparent &&
+                png_get_interlace_type(p,info)==PNG_INTERLACE_NONE;
+    d->channels=opaque?(type==PNG_COLOR_TYPE_GRAY?1u:3u):4u;
+    if (!opaque && !(type&PNG_COLOR_MASK_COLOR)) png_set_gray_to_rgb(p);
+    if (transparent) png_set_tRNS_to_alpha(p);
+    else if (!opaque && !(type&PNG_COLOR_MASK_ALPHA)) png_set_filler(p,255,PNG_FILLER_AFTER);
     int passes=png_set_interlace_handling(p);
     png_read_update_info(p,info);
-    if (png_get_rowbytes(p,info)!=4*w || !(d->row=mogo_alloc(4*w))) return false;
+    if (png_get_rowbytes(p,info)!=d->channels*w || !(d->row=mogo_alloc(d->channels*w))) return false;
     d->source_w=w;
     d->source_h=h;
     d->passes=passes;
@@ -190,37 +196,62 @@ static bool png_start(decoder_t *d) {
         ((unsigned)d->box.w>d->width || (unsigned)d->box.h>d->height)) {
         d->acc=mogo_calloc(d->width,sizeof(uint32_t));
         if (d->want_alpha) d->acc_a=mogo_calloc(d->width,sizeof(uint32_t));
-        if (d->acc && (!d->want_alpha || d->acc_a)) d->use_box=true;
+        if (d->acc && (!d->want_alpha || d->acc_a)) {
+            d->use_box=true;
+            /* Precompute right edges once. The crop is at most MAX_SIDE and
+             * never smaller than the output, so spans cannot be empty. */
+            for (unsigned x=0;x<d->width;x++)
+                d->x[x]=(unsigned)d->box.x+(x+1u)*(unsigned)d->box.w/d->width;
+        }
     }
     return true;
+}
+
+static inline unsigned png_gray(const decoder_t *d,const uint8_t *px) {
+    if (d->channels==1) return *px;
+    return d->channels==3?gray_luma(px):gray_on_white(px);
 }
 
 /* Each resume needs its own live error target, including png_read_end. */
 static int png_rows(decoder_t *d,unsigned budget) {
     png_structp p=d->png;
     if (setjmp(png_jmpbuf(p))) return -1;
+    const bool direct=d->passes==1 && !d->want_alpha && d->entire &&
+                      d->width==d->source_w && d->height==d->source_h;
     while (d->pass<d->passes && budget--) {
         unsigned i=d->row_index,pass=d->pass;
         if (!(i&15u) && is_cancelled(d)) return -1;
         if (d->passes>1) memset(d->row,0,4*d->source_w);
-        png_read_row(p,d->row,NULL);
-        if (d->use_box) {
+        /* An uncropped portrait row maps directly to the destination.
+         * Avoid a PSRAM round trip for grayscale and per-pixel mapping
+         * for RGB. Keep the same luma and white compositing rules. */
+        uint8_t *out=direct?d->out+i*d->width:NULL;
+        png_read_row(p,direct && d->channels==1?out:d->row,NULL);
+        if (direct) {
+            const uint8_t *src=d->row;
+            if (d->channels==3) {
+                for (unsigned x=0;x<d->width;x++,src+=3) out[x]=gray_luma(src);
+            } else if (d->channels==4) {
+                for (unsigned x=0;x<d->width;x++,src+=4)
+                    out[x]=src[3]==255?gray_luma(src):gray_on_white(src);
+            }
+            d->written+=d->width;
+        } else if (d->use_box) {
             if (d->out_y<d->height) {
-                unsigned sy0=(unsigned)d->box.y+(unsigned)((uint64_t)d->out_y*(unsigned)d->box.h/d->height);
-                unsigned sy1=(unsigned)d->box.y+(unsigned)((uint64_t)(d->out_y+1u)*(unsigned)d->box.h/d->height);
+                unsigned sy0=(unsigned)d->box.y+d->out_y*(unsigned)d->box.h/d->height;
+                unsigned sy1=(unsigned)d->box.y+(d->out_y+1u)*(unsigned)d->box.h/d->height;
                 if (sy1<=sy0) sy1=sy0+1u;
                 if (i>=sy0 && i<sy1) {
                     for (unsigned x=0;x<d->width;x++) {
-                        unsigned sx0=(unsigned)d->box.x+(unsigned)((uint64_t)x*(unsigned)d->box.w/d->width);
-                        unsigned sx1=(unsigned)d->box.x+(unsigned)((uint64_t)(x+1u)*(unsigned)d->box.w/d->width);
-                        if (sx1<=sx0) sx1=sx0+1u;
+                        unsigned sx0=x?d->x[x-1]:(unsigned)d->box.x;
+                        unsigned sx1=d->x[x];
                         unsigned sum=0,suma=0;
                         for (unsigned sx=sx0;sx<sx1;sx++) {
-                            const uint8_t *px=d->row+4*sx;
+                            const uint8_t *px=d->row+d->channels*sx;
                             if (d->want_alpha) {
                                 sum+=(unsigned)gray_luma(px)*(unsigned)px[3];
                                 suma+=(unsigned)px[3];
-                            } else sum+=gray_on_white(px);
+                            } else sum+=png_gray(d,px);
                         }
                         unsigned nx=sx1-sx0;
                         if (d->want_alpha) {
@@ -248,11 +279,11 @@ static int png_rows(decoder_t *d,unsigned budget) {
                 if (d->passes>1 && !PNG_ROW_IN_INTERLACE_PASS(i,pass)) continue;
                 for (unsigned x=0;x<d->width;x++) {
                     if (d->passes>1 && !PNG_COL_IN_INTERLACE_PASS(d->x[x],pass)) continue;
-                    const uint8_t *px=d->row+4*d->x[x];
+                    const uint8_t *px=d->row+d->channels*d->x[x];
                     if (d->want_alpha) {
                         d->out[y*d->width+x]=gray_luma(px);
                         d->alpha_out[y*d->width+x]=px[3];
-                    } else d->out[y*d->width+x]=gray_on_white(px);
+                    } else d->out[y*d->width+x]=png_gray(d,px);
                     d->written++;
                 }
             }
@@ -329,7 +360,15 @@ static bool webp_decode(decoder_t *d,bool (*cancel)(void *),void *ctx) {
     o->use_scaling=1;
     o->scaled_width=d->width;
     o->scaled_height=d->height;
-    cfg.output.colorspace=MODE_RGBA;
+    /* Do not allocate an entire RGBA surface just to discard opaque alpha.
+     * Idle work supports lossy opaque streams only. Check before WebPIDecode
+     * allocates the output, while the gray destination is already charged. */
+    WebPBitstreamFeatures features;
+    if (WebPGetFeatures(d->data,d->left,&features)!=VP8_STATUS_OK) return false;
+    unsigned channels=features.has_alpha?4u:3u;
+    if (cancel && (features.format!=1 || features.has_alpha ||
+        mogo_available()<(size_t)d->width*d->height*channels+512u*1024u)) return false;
+    cfg.output.colorspace=features.has_alpha?MODE_RGBA:MODE_RGB;
     // Portable libwebp has shared DSP initialization and no pthreads on X7pro.
     static atomic_flag busy=ATOMIC_FLAG_INIT;
     if (atomic_flag_test_and_set(&busy)) return false;
@@ -355,7 +394,8 @@ static bool webp_decode(decoder_t *d,bool (*cancel)(void *),void *ctx) {
         for (unsigned y=0;y<d->height;y++) {
             if (cancel && !(y%16) && cancel(ctx)) { ok=false; break; }
             const uint8_t *p=pixels->rgba+y*pixels->stride;
-            for (unsigned x=0;x<d->width;x++,p+=4) d->out[d->written++]=gray_on_white(p);
+            for (unsigned x=0;x<d->width;x++,p+=channels)
+                d->out[d->written++]=channels==3?gray_luma(p):gray_on_white(p);
         }
     }
     WebPFreeDecBuffer(&cfg.output);

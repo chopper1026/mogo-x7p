@@ -137,9 +137,17 @@ def check_product(table, units, main, base):
         tools = sorted((Path.home()/'.sifli/tools/arm-none-eabi-gcc').glob('*/bin/arm-none-eabi-nm'))
         require(tools, 'source SiFli-SDK/export.sh before checking firmware')
         nm = tools[-1]
-    symbols = subprocess.check_output([nm, '--defined-only', BUILD/'main.elf'], text=True)
-    linked = {line.split()[2]:int(line.split()[0], 16) for line in symbols.splitlines()
-              if len(line.split()) == 3}
+    symbols = subprocess.check_output([nm, '-S', '--defined-only', BUILD/'main.elf'], text=True)
+    linked = {fields[-1]: int(fields[0], 16) for fields in map(str.split, symbols.splitlines())
+              if len(fields) in (3, 4)}
+    pool = re.search(r'^([0-9a-f]+)\s+([0-9a-f]+)\s+[bB]\s+mogo_app_psram_pool$', symbols, re.M)
+    require(pool and int(pool[2], 16) == 11136 * 1024, 'X7P PSRAM pool size')
+    start = int(pool[1], 16)
+    end = linked['__RW_PSRAM_NON_RET_end__']
+    require(0x60000000 <= linked['__rw_psram1_bss_start__'] <= start and start % 32 == 0 and
+            start + int(pool[2], 16) <= linked['__rw_psram1_bss_end__'] <=
+            linked['__RW_PSRAM_NON_RET_start__'] <= end <= 0x60D80000, 'X7P PSRAM layout')
+    print(f'PASS X7P PSRAM pool {int(pool[2], 16)} B, {0x60D80000-end} B before ACPU')
     require(linked.get('mogo_flash_layout') == base + 0x204, 'X7P companion table offset')
     for marker in (b'/flash/mogo/ota-v2.bin', b'/sdcard/.mogo-x7p/ota-v2'):
         require(marker in main, f'missing OTA path {marker}')

@@ -16,6 +16,7 @@ typedef struct {
     int32_t day;
     int term;
     uint32_t session;
+    uint32_t generation;
     uint8_t *pixels;
     char active_key[THEME_BG_CODE_MAX];
     uint8_t installed[THEME_BG_MAX_PACKS];

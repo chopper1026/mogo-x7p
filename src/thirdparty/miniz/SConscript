@@ -8,6 +8,7 @@ src = Glob('*.c')
 CPPPATH = [cwd]
 CPPDEFINES = ['MINIZ_NO_STDIO']
 
-group = DefineGroup('miniz', src, depend = [''], CPPPATH = CPPPATH, CPPDEFINES = CPPDEFINES)
+group = DefineGroup('miniz', src, depend = [''], CPPPATH = CPPPATH, CPPDEFINES = CPPDEFINES,
+                    LOCAL_CCFLAGS=' -O2')
 
 Return('group')

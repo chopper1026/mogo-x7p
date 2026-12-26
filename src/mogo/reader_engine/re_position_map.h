@@ -46,6 +46,8 @@ mogo_result_t re_position_map_build_slice(re_position_map_t *out,re_arena_t *are
     const char *local,uint32_t len,re_position_skip_fn skip,void *ctx);
 /// 传入 UTF-8 边界；空白处向下一正文字符收拢。/ Pass a UTF-8 boundary; collapsed spaces map forward to the next text character.
 bool re_position_to_dom(const re_position_map_t *map, uint32_t old, uint32_t *logical);
+/* Legacy end of the last mapped text before an inline object. */
+uint32_t re_position_before(const re_position_map_t *map,uint32_t logical);
 bool re_position_to_old(const re_position_map_t *map, uint32_t logical, uint32_t *old);
 /// 映射已验证的半开字符区间；不把相邻空白或占位并入字格。/ Map a verified half-open character span without including unrelated spaces or placeholders.
 bool re_position_old_span(const re_position_map_t *map, uint32_t start, uint32_t end,

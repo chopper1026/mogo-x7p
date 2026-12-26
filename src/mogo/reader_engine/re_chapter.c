@@ -22,7 +22,17 @@ _Static_assert(sizeof(slot_t)==sizeof(void*)+2u*sizeof(uint32_t),"page slot must
 static uint32_t local_offset(const slot_t *s) {
     return s->origin>=ORIGIN_EXTENDED?s->value:s->origin>>ORIGIN_NODE_BITS;
 }
+enum { MARK_STEP=4 };
+typedef struct { uint32_t node; uint16_t w,h; } dimension_t;
+typedef struct {
+    re_layout_mark_t next;
+    re_layout_mark_t marks[RE_CHAPTER_PAGE_LIMIT/MARK_STEP];
+    dimension_t *images;
+    uint32_t image_count,container,keep_pages;
+    bool pending,index_only;
+} progress_t;
 struct re_chapter_data {
+    progress_t *progress;
     const re_dom_t *dom;
     const re_css_styles_t *styles;
     slot_t *slots[RE_CHAPTER_PAGE_LIMIT/PAGE_GROUP];
@@ -36,26 +46,54 @@ typedef struct {
     re_chapter_data_t *data;
     const re_chapter_options_t *opts;
     bool index_only, retention_failed;
+    re_layout_flow_t *flow;
+    uint32_t limit;
+    bool paused;
 } builder_t;
 static slot_t *slot(const re_chapter_data_t *d,uint32_t page){return &d->slots[page/PAGE_GROUP][page%PAGE_GROUP];}
+static bool matches_start(const re_chapter_data_t *data,uint32_t page,const re_page_t *source);
 static mogo_result_t retain_page(void *ctx,uint32_t page,const re_page_t *source){
     builder_t *b=ctx;
     if(b->opts->cancelled&&b->opts->cancelled(b->opts->cancel_ctx))return MOGO_ERR_NOT_FINISHED;
+    if (b->flow && page<b->data->count) {
+        /* The first overlapping page starts midway through its content. */
+        if (page==b->flow->start.page || matches_start(b->data,page,source)) return MOGO_OK;
+        return MOGO_ERR_INVALID_STATE;
+    }
+    if (page!=b->data->count) return MOGO_ERR_INVALID_STATE;
     if(page>=RE_CHAPTER_PAGE_LIMIT)return MOGO_ERR_INVALID_SIZE;
-    if(page%PAGE_GROUP==0){
+    if(!b->flow && page%PAGE_GROUP==0){
         slot_t *entries=re_arena_calloc(b->memory,PAGE_GROUP,sizeof(*entries));
         if(!entries){b->retention_failed=true;return MOGO_ERR_NO_MEM;}
         b->data->slots[page/PAGE_GROUP]=entries;
     }
     slot_t *e=slot(b->data,page);
+    if (b->flow && b->data->progress->keep_pages && page>=b->data->progress->keep_pages)
+        b->index_only=true;
     mogo_result_t err=b->index_only?MOGO_OK:re_page_clone(b->memory,source,&e->page);
+    if (b->flow && err==MOGO_ERR_NO_MEM) {
+        /* The fixed index was admitted up front. Keep earlier pages and
+         * avoid a second full pass when the command budget runs out. */
+        b->index_only=true;
+        err=MOGO_OK;
+    }
     if(err==MOGO_OK){
+        if (b->index_only) e->page=NULL;
         uint32_t offset=0;
         const uint32_t node=re_page_start_node(source,&offset);
         const bool extended=offset>=(ORIGIN_EXTENDED>>ORIGIN_NODE_BITS);
         e->origin=node|(extended?ORIGIN_EXTENDED:offset<<ORIGIN_NODE_BITS);
         e->value=extended?offset:RE_DOM_NO_OFFSET;
         b->data->count=page+1;
+        if (b->flow) {
+            if (!(page%MARK_STEP))
+                b->data->progress->marks[page/MARK_STEP]=b->flow->current.page<page?
+                    b->flow->current:b->flow->previous;
+            if (page+1>=b->limit && page+1<RE_CHAPTER_PAGE_LIMIT) {
+                b->paused=true;
+                return MOGO_ERR_NOT_FINISHED;
+            }
+        }
     } else b->retention_failed=true;
     return err;
 }
@@ -124,13 +162,125 @@ static size_t chapter_block_size(const re_chapter_options_t *opts) {
     return !opts->index_only && !opts->geometry.bounded_recovery && work_budget(opts)>1024u*1024u
         ? RE_ARENA_BLOCK_LARGE : RE_ARENA_BLOCK_SMALL;
 }
-static mogo_result_t paginate(const re_chapter_data_t *data,const re_layout_metrics_t *metrics,
-                        re_layout_page_fn visit,void *ctx) {
-    const re_dom_t *dom=data->dom;
-    const re_css_styles_t *styles=data->styles;
-    const uint16_t fragment=data->fragment;
-    return data->vertical?re_layout_v(dom,styles,fragment,&data->geometry,metrics,visit,ctx):
-                          re_layout_h(dom,styles,fragment,NULL,&data->geometry,metrics,visit,ctx);
+/* Capture intrinsic geometry while the verified archive is open. Workers
+ * and page reconstruction never borrow the document or read image data. */
+static bool image_size(void *ctx,uint32_t node,const re_dom_image_t *img,uint16_t *w,uint16_t *h) {
+    (void)img;
+    const progress_t *p=ctx;
+    uint32_t lo=0,hi=p->image_count;
+    while (lo<hi) {
+        uint32_t i=lo+(hi-lo)/2;
+        if (p->images[i].node<node) lo=i+1;
+        else hi=i;
+    }
+    if (lo==p->image_count || p->images[lo].node!=node) return false;
+    *w=p->images[lo].w;
+    *h=p->images[lo].h;
+    return *w && *h;
+}
+static mogo_result_t paginate_flow(const re_chapter_data_t *d,const re_layout_metrics_t *metrics,
+                                    re_layout_page_fn visit,void *ctx,re_layout_flow_t *flow) {
+    re_layout_metrics_t fixed;
+    if (d->progress) {
+        fixed=*metrics;
+        fixed.image_ctx=d->progress;
+        fixed.image=image_size;
+        metrics=&fixed;
+        if (flow) flow->container=d->progress->container;
+    }
+    return d->vertical?re_layout_v_flow(d->dom,d->styles,d->fragment,&d->geometry,metrics,visit,ctx,flow):
+                       re_layout_h_flow(d->dom,d->styles,d->fragment,NULL,&d->geometry,metrics,visit,ctx,flow);
+}
+static mogo_result_t paginate(const re_chapter_data_t *d,const re_layout_metrics_t *metrics,
+                              re_layout_page_fn visit,void *ctx) {
+    return paginate_flow(d,metrics,visit,ctx,NULL);
+}
+
+/* A sole section/div wrapper is common in EPUB. Re-enter its ancestors
+ * from the start, never mid-table, mid-ruby or with live inline buffers. */
+static uint32_t flow_container(const re_chapter_data_t *d,uint32_t body) {
+    const re_dom_t *dom=d->dom;
+    for (;;) {
+        uint32_t only=0;
+        for (uint32_t i=re_dom_node(dom,body)->first_child;i;i=re_dom_node(dom,i)->next_sibling) {
+            const re_node_t *n=re_dom_node(dom,i);
+            if (n->tag==RE_TAG_TEXT) {
+                const char *text=re_dom_text(dom,i);
+                uint32_t j=0;
+                while (j<n->text_len && (unsigned char)text[j]<=32) ++j;
+                if (j==n->text_len) continue;
+            }
+            if (only || (n->tag!=RE_TAG_DIV && n->tag!=RE_TAG_SECTION && n->tag!=RE_TAG_ARTICLE &&
+                         n->tag!=RE_TAG_MAIN) || re_css_style(d->styles,i)->value[RE_CSS_DISPLAY]!=RE_CSS_BLOCK)
+                return body;
+            only=i;
+        }
+        if (!only) return body;
+        body=only;
+    }
+}
+static bool admit_progress(re_arena_t *work,re_chapter_data_t *d,const re_chapter_options_t *opts) {
+    const re_dom_t *dom=d->dom;
+    uint32_t body=re_dom_body(dom),images=0,blocks=0;
+    if (!body || d->geometry.window.first || d->geometry.bounded_recovery || re_dom_is_slice(dom)) return false;
+    for (uint32_t i=body+1;i<re_dom_count(dom);++i) {
+        const re_node_t *n=re_dom_node(dom,i);
+        if (n->flags&RE_NODE_PROJECTED_IMAGE) return false;
+        if (n->tag==RE_TAG_IMG || n->tag==RE_TAG_IMAGE) ++images;
+        if (n->tag==RE_TAG_P || n->tag==RE_TAG_TR) ++blocks;
+    }
+    /* Keep short chapters eligible for immediate two-way edge prefetch. */
+    uint32_t bytes=re_dom_text_bytes(dom);
+    if (bytes<96u*1024u && images<12 && (blocks<64 || bytes<32u*1024u)) return false;
+    re_arena_mark_t before=re_arena_mark(work);
+    progress_t *p=re_arena_calloc(work,1,sizeof(*p));
+    if (!p) return false;
+    for (unsigned i=0;i<RE_CHAPTER_PAGE_LIMIT/PAGE_GROUP;i++) {
+        d->slots[i]=re_arena_calloc(work,PAGE_GROUP,sizeof(slot_t));
+        if (!d->slots[i]) { re_arena_rewind(work,before); return false; }
+    }
+    p->container=flow_container(d,body);
+    p->keep_pages=opts->keep_pages;
+    if (images && opts->metrics.image && !d->geometry.hide_images) {
+        p->images=re_arena_calloc(work,images,sizeof(*p->images));
+        if (!p->images) { re_arena_rewind(work,before); return false; }
+        const re_layout_metrics_t *m=&opts->metrics;
+        for (uint32_t i=body+1;i<re_dom_count(dom);++i) {
+            re_dom_image_t img;
+            if (!re_dom_image(dom,i,&img)) continue;
+            if (opts->cancelled && opts->cancelled(opts->cancel_ctx)) { re_arena_rewind(work,before); return false; }
+            dimension_t *v=&p->images[p->image_count++];
+            v->node=i;
+            (void)m->image(m->image_ctx?m->image_ctx:m->ctx,i,&img,&v->w,&v->h);
+        }
+    }
+    d->progress=p;
+    p->pending=true;
+    return true;
+}
+static mogo_result_t extend(re_arena_t *work,re_chapter_data_t *d,const re_chapter_options_t *opts,uint32_t pages) {
+    progress_t *p=d->progress;
+    re_layout_flow_t flow={.start=p->next};
+    uint32_t old=d->count;
+    re_arena_mark_t before=re_arena_mark(work);
+    builder_t b={.memory=work,.data=d,.opts=opts,.index_only=p->index_only,.flow=&flow,
+                 .limit=pages>RE_CHAPTER_PAGE_LIMIT-old?RE_CHAPTER_PAGE_LIMIT:old+pages};
+    mogo_result_t err=paginate_flow(d,&opts->metrics,retain_page,&b,&flow);
+    if (err!=MOGO_OK && !b.paused) {
+        d->count=old;
+        re_arena_rewind(work,before);
+        return err;
+    }
+    p->next=flow.current;
+    p->pending=b.paused;
+    p->index_only=b.index_only;
+    return MOGO_OK;
+}
+bool re_chapter_progressive(const re_chapter_t *c) { return c && c->data && c->data->progress; }
+bool re_chapter_pending(const re_chapter_t *c) { return re_chapter_progressive(c) && c->data->progress->pending; }
+mogo_result_t re_chapter_extend(re_chapter_t *c,const re_chapter_options_t *opts,uint32_t pages) {
+    if (!c || !c->data || !opts || !pages) return MOGO_ERR_INVALID_ARG;
+    return re_chapter_pending(c)?extend(&c->storage,c->data,opts,pages):MOGO_OK;
 }
 // 共同的唯一发布点；封装页失败时归还整份候选章。/ The single publish point reclaims the whole candidate if sealing pages fails.
 static mogo_result_t finish(re_chapter_t *chapter,re_arena_t *work,const re_doc_t *doc,uint16_t fragment,
@@ -147,7 +297,10 @@ static mogo_result_t finish(re_chapter_t *chapter,re_arena_t *work,const re_doc_
             .source_begin=meta->source_start,.source_end=meta->source_end,.vertical=opts->vertical,.geometry=opts->geometry};
         builder_t b={.memory=work,.data=data,.opts=opts,.index_only=opts->index_only};
         const re_arena_mark_t before=re_arena_mark(work);
-        err=paginate(data,&opts->metrics,retain_page,&b);
+        if (opts->first_pages && !target && doc && doc->format==RE_DOC_EPUB && opts->index_on_pressure &&
+            !opts->index_only && admit_progress(work,data,opts))
+            err=extend(work,data,opts,opts->first_pages);
+        else err=paginate(data,&opts->metrics,retain_page,&b);
         if (b.retention_failed && opts->index_on_pressure && !b.index_only) {
             // 只释放未发布的页，复用已校验的 DOM、样式和源坐标；不重新打开书源。
             // Reclaim unpublished pages only. Retry with the verified DOM, styles and coordinates without reopening the source.
@@ -320,6 +473,7 @@ static mogo_result_t replay_index_page(void *ctx,uint32_t page,const re_page_t *
 mogo_result_t re_chapter_replay_index(const re_chapter_t *chapter,const re_layout_metrics_t *metrics,
                                   re_layout_page_fn visit,void *ctx) {
     if (!re_chapter_page_count(chapter) || !metrics || !visit) return MOGO_ERR_INVALID_ARG;
+    if (re_chapter_pending(chapter)) return MOGO_ERR_NOT_FINISHED;
     index_replay_t r={.data=chapter->data,.visit=visit,.ctx=ctx};
     mogo_result_t err=paginate(r.data,metrics,replay_index_page,&r);
     return err==MOGO_OK && r.count!=r.data->count?MOGO_ERR_INVALID_STATE:err;
@@ -345,7 +499,12 @@ mogo_result_t re_chapter_materialize(const re_chapter_t *c,uint32_t page,const r
     if (recovery && budget>RE_ARENA_REPLAY_PAGE_BUDGET) budget=RE_ARENA_REPLAY_PAGE_BUDGET;
     re_arena_init(&m.next.storage,RE_ARENA_BLOCK_SMALL,budget,recovery?RE_ARENA_REPLAY_RESERVE:RE_ARENA_READER_RESERVE);
     m.next.storage.bank=c->data->geometry.replay_bank;
-    const mogo_result_t err=paginate(c->data,&opts->metrics,materialize_page,&m);
+    const re_chapter_data_t *d=c->data;
+    re_layout_flow_t flow={0};
+    if (d->progress) flow.start=d->progress->marks[page/MARK_STEP];
+    const mogo_result_t err=flow.start.child ?
+        paginate_flow(d,&opts->metrics,materialize_page,&m,&flow):
+        paginate(d,&opts->metrics,materialize_page,&m);
     if (err==MOGO_ERR_NOT_FINISHED && m.next.page) {
         re_arena_reset(&view->storage);
         *view=m.next;
@@ -367,6 +526,7 @@ bool re_chapter_locate(const re_chapter_t *c,const re_xpointer_t *xp,uint32_t *p
         if(!node||node>t.node||(node==t.node&&offset>t.offset))continue;
         if(node>last_node||(node==last_node&&offset>=last_at)){best=i;last_node=node;last_at=offset;}
     }
+    if (re_chapter_pending(c) && best+1==n) return false;
     *page=best;
     return true;
 }

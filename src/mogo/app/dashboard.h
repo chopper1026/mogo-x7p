@@ -5,7 +5,7 @@
 #include "weather_draw.h"
 #include "reader_paint.h"
 #include "journal_draw.h"
-#include "services/shelf_store.h"
+#include "shelf.h"
 #include "services/dashboard_excerpt.h"
 
 typedef struct {
@@ -94,7 +94,8 @@ void dash_books_drop_mini(dash_books_t *b,int promote_mini);
 void dash_books_prime(dash_books_t *,const dashboard_t *,const reading_recent_t *,
                       dash_excerpt_t *,const char *card);
 bool dash_books_step(dash_books_t *b,const dashboard_t *d,const reading_recent_t *recent,
-                     dash_excerpt_t *last,const char *card,const char *root,const char *file,uint32_t seed);
+                     dash_excerpt_t *last,const char *card,const char *root,const char *file,uint32_t seed,
+                     const shelf_t *layout,shelf_cache_t **cache);
 bool dash_books_current(const dash_books_t *books);
 unsigned dashboard_icon_pixel(unsigned i,unsigned x,unsigned y);
 void dashboard_bounds(uint32_t,unsigned,int *,int *);

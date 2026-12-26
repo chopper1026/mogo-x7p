@@ -24,7 +24,7 @@ def codecs(root, out, sanitizer):
     webp = root/'src/thirdparty/webp'
     units = sorted((webp/'libwebp/src').glob('*/*.c'))
     subprocess.run([*flags, '-I'+str(webp), '-I'+str(webp/'libwebp'),
-                    '-DHAVE_CONFIG_H', '-DWEBP_REDUCE_CSP', '-DWEBP_MAX_ALLOCABLE_MEMORY=8388608',
+                    '-DHAVE_CONFIG_H', '-DWEBP_MAX_ALLOCABLE_MEMORY=8388608',
                     '-include', webp/'webp_alloc.h', '-c', *units], cwd=build, check=True)
     subprocess.run([*flags, '-I'+str(webp/'libwebp/src'), '-Wall', '-Wextra', '-Werror', '-c', root/'src/mogo/cover/thumbnail.c'],
                    cwd=build, check=True)
@@ -59,9 +59,33 @@ def fixtures(out):
     (out/'rgba.png').write_bytes(rgba.getvalue())
     rgb.save(out/'alpha.webp',lossless=True)
     rgb.save(out/'animated.webp',save_all=True,append_images=[Image.new('RGBA',rgb.size,'white')])
+    # A sparse NCX, two validated volume indexes and one out-of-volume link.
+    with zipfile.ZipFile(out/'sparse.epub','w',compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr('mimetype','application/epub+zip',compress_type=zipfile.ZIP_STORED)
+        z.writestr('META-INF/container.xml','<container><rootfiles><rootfile full-path="b.opf"/></rootfiles></container>')
+        items=''.join(f'<item id="n{i}" href="{i}.xhtml"/>' for i in range(9))
+        refs=''.join(f'<itemref idref="n{i}"/>' for i in range(9))
+        z.writestr('b.opf',f'<package><manifest><item id="toc" href="toc.ncx"/>{items}</manifest>'
+                           f'<spine toc="toc">{refs}</spine></package>')
+        points=''.join(f'<navPoint><navLabel><text>V{i}</text></navLabel><content src="{i}.xhtml"/></navPoint>'
+                       for i in (0,3,6))
+        z.writestr('toc.ncx','<ncx><navMap>'+points+'</navMap></ncx>')
+        for i in range(9):
+            body='<p>Intro</p><p id="go">Start</p>'
+            if i%3==0:
+                body='<h1 class="sgc-toc-title">Contents</h1>'+''.join(
+                    f'<div class="sgc-toc-level-1"><a href="{j}.xhtml#go">Ch{j}</a></div>'
+                    for j in (i+1,6 if i==3 else i+2))
+            if i==7:
+                z.writestr('small.png',rgba.getvalue())
+                body+='<p>云层散开，远处的小镇露出了屋顶。</p><figure><img src="small.png"/></figure>'*115
+            if i==8:
+                body+='<p>山间的小路绕过树林。风吹过安静的河面。</p>'*2200
+            z.writestr(f'{i}.xhtml','<html><body>'+body+'</body></html>')
     # A portrait wrapped in SVG, with both the OPF and NCX over 256 KiB.
     webp=io.BytesIO()
     Image.new('RGB',(864,1152),(76,76,76)).save(webp,format='WEBP')
+    (out/'opaque.webp').write_bytes(webp.getvalue())
     with zipfile.ZipFile(out/'volumes.epub','w',compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr('mimetype','application/epub+zip',compress_type=zipfile.ZIP_STORED)
         z.writestr('META-INF/container.xml','<container><rootfiles><rootfile full-path="OPS/b.opf"/></rootfiles></container>')

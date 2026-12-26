@@ -12,3 +12,7 @@
 mogo_result_t re_layout_v(const re_dom_t *dom, const re_css_styles_t *styles, uint16_t fragment,
                        const re_layout_geometry_t *geometry, const re_layout_metrics_t *metrics,
                        re_layout_page_fn visit, void *ctx);
+
+mogo_result_t re_layout_v_flow(const re_dom_t *dom,const re_css_styles_t *styles,uint16_t fragment,
+    const re_layout_geometry_t *geometry,const re_layout_metrics_t *metrics,
+    re_layout_page_fn visit,void *ctx,re_layout_flow_t *flow);

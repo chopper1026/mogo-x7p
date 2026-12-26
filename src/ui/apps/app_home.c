@@ -3,6 +3,7 @@
  * are managed by the board services. The reader never retains a TF handle. */
 #include "mogo_native.h"
 #include "font_library.h"
+#include "font_prefetch.h"
 #include <stdatomic.h>
 #ifdef MOGO_HOST
 #include <pthread.h>
@@ -98,11 +99,13 @@ typedef struct {
     uint32_t session,revision;
     book_epub_t *index;
     re_img_cache_t images;
+    struct pending_art *art;
     char *text;
     size_t length,cursor;
     mogo_position_t hint;
 } reopen_t;
 typedef enum { DASHBOARD, SHELF, READING, PHOTOS, READ_SYNC } view_t;
+enum { SHELF_SETTLE_MS=360, SHELF_PROBE_MS=180 };
 typedef struct {
     mogo_canvas_t c;
     bool dirty,scan,paused,failed,available,unsaved,position_pending;
@@ -114,16 +117,24 @@ typedef struct {
     gallery_t photos;
     bool hub;
     file_hub_t files_home;
+    uint32_t counts_volume,counts_session;
+    bool refresh_counts;
+    hub_warm_t hub_warm;
+    unsigned hub_zoom;
+    bool hub_english;
     file_manager_t fm;
     hub_action_t shortcut;
     sync_screen_t sync;
     bool reload_recent,from_settings,weather_from_appear,showing_dashboard;
     shelf_t shelf;
     shelf_cache_t *shelf_cache;
+    bool shelf_probed;
+    uint32_t shelf_shown;
     dashboard_t dashboard;
     uint8_t nav_style;
     weather_screen_t weather;
     theme_screen_t themes;
+    header_cache_t headers;
     dash_books_t deck;
     dash_excerpt_t last;
     uint32_t dash_at,clock_at;
@@ -131,7 +142,8 @@ typedef struct {
     home_status_t status;
     wall_art_t art;
     book_wallpaper_t cover;
-    bool cover_checked;
+    bool cover_checked,wall_deferred;
+    uint32_t wall_frame;
     uint32_t cover_at;
     settings_t settings;
     char book_title[STORAGE_PATH_MAX];
@@ -147,7 +159,7 @@ typedef struct {
     uint32_t session_turns;
     unsigned reader_turns;
     uint32_t last_full_count;
-    bool partial_frame;
+    bool partial_frame,background_pending;
     view_t last_view;
     reading_days_t days;
     journal_screen_t journal;
@@ -183,6 +195,10 @@ typedef struct {
 } home_t;
 static home_t *active;
 static home_t *home(void) { return active; }
+static void discard_shelf_cache(home_t *h) {
+    shelf_cache_clear(&h->shelf_cache);
+    h->shelf_probed=false;
+}
 static void wall_load(wall_art_t *art) {
     wall_record_t *r=&art->saved;
     if (storage_record_load(WALL_FILE,WALL_MAGIC,3,r,sizeof *r) && wall_record_valid(r,STORAGE_SD_ROOT)) return;
@@ -369,6 +385,12 @@ void home_wallpaper_idle(void) {
 static bool wants_book_cover(const wallpaper_settings_t *p) {
     return book_wall(p->standby) || book_wall(p->shutdown) ||
            ticket_wall(p->standby) || ticket_wall(p->shutdown);
+}
+static bool wallpaper_busy(home_t *h) {
+    if (native_background_busy() || h->pressed) return true;
+    if (h->wall_deferred && native_elapsed(h->wall_frame)<1500) return true;
+    h->wall_deferred=false;
+    return false;
 }
 static void warm_wallpaper(home_t *h,bool preview) {
     const char *path=h->settings.books->path;
@@ -988,6 +1010,9 @@ static void save_statistics(home_t *h) {
 static void finish_close(home_t *h) {
     if (!h->closing) return;
     h->closing=false;
+    /* The journal may change the card revision after the closing frame.
+     * Only refresh a previously visited hub, after the writer has finished. */
+    h->refresh_counts=h->counts_volume && h->counts_session==h->session;
     storage_lock();
     book_start(DAYS);
     flush_days(h);
@@ -1085,6 +1110,7 @@ static void checkpoint_idle(home_t *h,uint32_t now) {
 static void discard_reopen(home_t *h) {
     reopen_t *r=&h->reopen;
     epub_release(r->index);
+    reader_engine_discard_art(&r->art);
     re_img_cache_reset(&r->images);
     mogo_free(r->text);
     *r=(reopen_t){0};
@@ -1106,13 +1132,14 @@ static bool can_reopen(const reopen_t *r,const reading_state_t *s) {
 // A failed internal checkpoint stays in memory after leaving the book. Drop
 // all card data before queueing so no retry can write to a different card.
 static void close_book(home_t *h) {
+    font_prefetch_cancel();
     if (h->controls.panel==RC_FONTS) fonts_close_list();
     if (h->controls.panel==RC_PAPER) reader_bg_sheet_close(&h->reader_bg);
     h->controls.grid_pick=0;
     reader_pages_clear(&h->pages);
     h->controls.timer=(rc_timer_t){0};
     typography_close(&h->typography);
-    shelf_cache_clear(&h->shelf_cache);
+    discard_shelf_cache(h);
     checkpoint(h);
     book_start(RELEASE);
     an_reset(&h->annotation,&h->selection);
@@ -1120,15 +1147,21 @@ static void close_book(home_t *h) {
     mogo_free(h->prior_frame); h->prior_frame=NULL;
     reading_state_t *s=h->book;
     discard_reopen(h);
-    if (h->closing && s && h->src.epub && mogo_available()>=3u*1024*1024 &&
+    /* Reclaim page copies, boundaries and chapter arenas before deciding
+     * whether the much smaller detached index fits. Never retain an open ZIP. */
+    bool candidate=h->closing && s && h->src.epub;
+    if (candidate && h->engine.valid && !strcmp(h->engine.book_path,s->progress.owner.path)) {
+        h->reopen.images=h->engine.images;
+        h->engine.images=(re_img_cache_t){0};
+    }
+    reader_engine_reset(&h->engine);
+    if (candidate && mogo_available()<3u*1024*1024)
+        re_img_cache_reset(&h->reopen.images);
+    if (candidate && mogo_available()>=3u*1024*1024 &&
         storage_session_valid(STORAGE_SD,s->session) && !storage_file_writers(s->progress.owner.path)) {
         remember_index(h,s,h->src.epub);
         h->src.epub=NULL;
-        if (h->engine.valid && !strcmp(h->engine.book_path,s->progress.owner.path)) {
-            h->reopen.images=h->engine.images;
-            h->engine.images=(re_img_cache_t){0};
-        }
-    }
+    } else discard_reopen(h);
     // Before the opening frame, dirty can only be an already confirmed
     // position adopted from the retry list. Preserve it through card loss.
     if (s && s->dirty && !s->progress_error) {
@@ -1141,7 +1174,6 @@ static void close_book(home_t *h) {
     } else reading_state_release(s);
     h->book=NULL;
     h->progress_failed=false;
-    reader_engine_reset(&h->engine);
     dict_view_reset(&h->dict_view);
     h->show_entry=false;
     mogo_source_close(&h->src);
@@ -1282,6 +1314,7 @@ static void scan(home_t *h) {
         storage_unlock();
         shelf_filter(&h->shelf);
         shelf_cache_restore(&h->shelf,&h->shelf_cache);
+        h->shelf_probed=false;
         tab_mark(TT_FETCHED);
         h->dirty=true;
         return;
@@ -1292,8 +1325,20 @@ static void scan(home_t *h) {
         storage_info_t info={0};
         if (h->available) storage_info(STORAGE_SD,&info);
         tab_mark(TT_DATA);
-        h->files_home=(file_hub_t){.total=info.total,.used=info.used,.mounted=h->available};
-        if (h->available) file_hub_scan_counts(STORAGE_SD_ROOT,h->files_home.counts);
+        h->refresh_counts=false;
+        file_hub_t *hub=&h->files_home;
+        hub->total=info.total;
+        hub->used=info.used;
+        hub->mounted=h->available;
+        uint32_t vol=h->available?storage_volume_revision(STORAGE_SD):0;
+        if (!h->available) {
+            memset(hub->counts,0,sizeof hub->counts);
+            h->counts_volume=0;
+        } else if (!vol || h->counts_session!=h->session || h->counts_volume!=vol) {
+            bool complete=file_hub_scan_counts(STORAGE_SD_ROOT,hub->counts);
+            h->counts_session=h->session;
+            h->counts_volume=complete && vol==storage_volume_revision(STORAGE_SD)?vol:0;
+        }
         storage_unlock();
         tab_mark(TT_FETCHED);
         h->dirty=true;
@@ -1336,6 +1381,10 @@ static const char *theme_pack_title(const theme_layer_t *l) {
         return l->catalog.packs[0].name[0]?l->catalog.packs[0].name:l->catalog.packs[0].code;
     }
     return "";
+}
+static void draw_header(home_t *h,mogo_canvas_t *canvas,unsigned tab,int bottom,int spine_x) {
+    const theme_layer_t *layer=&h->themes.service.header;
+    (void)theme_header_cached(&h->headers,tab,layer->generation,canvas,layer->pixels,bottom,spine_x);
 }
 static void dashboard(home_t *h) {
     if (h->dashboard.panel==DASH_THEME) {
@@ -1419,7 +1468,7 @@ static void dashboard(home_t *h) {
     int spine_x=dashboard_draw((painter_t){&h->c,glyph},&h->dashboard,&v);
     if (h->dashboard.panel==DASH_NORMAL) {
         uint32_t t0=tab_sub_start();
-        theme_header(&h->c,h->themes.service.header.pixels,UI_HOME_GRID_TOP,true,spine_x);
+        draw_header(h,&h->c,0,UI_HOME_GRID_TOP,spine_x);
         tab_sub_stop(THEME,t0);
     }
 }
@@ -1433,7 +1482,7 @@ static void dashboard_idle(home_t *h) {
     if (native_elapsed(h->clock_at)>=1000) {
         h->clock_at=native_ms();
         if (home_status_changed(h->status,native_status_sample()) ||
-            weather_now(&h->weather.service,h->clock_at)/60!=h->weather_minute) status_repaint(h);
+            weather_now(&h->weather.service,h->clock_at)/60!=h->weather_minute) h->background_pending=true;
     }
     if (h->dashboard.panel!=DASH_NORMAL || !h->available) return;
     /* Retire stale targets immediately. The idle delay applies only to
@@ -1445,7 +1494,9 @@ static void dashboard_idle(home_t *h) {
     }
     if (native_elapsed(h->dash_at)<180) return;
     if (!h->deck.ready && dash_books_step(&h->deck,&h->dashboard,h->settings.books,&h->last,
-         STORAGE_SD_ROOT,BOOK_ROOT,STORAGE_SD_ROOT "/.mogo-x7p/shelf.bin",native_ms())) status_repaint(h);
+         STORAGE_SD_ROOT,BOOK_ROOT,STORAGE_SD_ROOT "/.mogo-x7p/shelf.bin",native_ms(),
+         &h->shelf,&h->shelf_cache)) h->background_pending=true;
+    if (h->shelf_cache) h->shelf_probed=true;
 }
 static bool engine_decode_art(const uint8_t *data,size_t size,uint8_t **gray,unsigned *w,unsigned *h) {
     cover_image_t img={0};
@@ -1573,7 +1624,7 @@ static void reader_overlay(home_t *h) {
         .marks_error=h->book->marks_error,.days_error=h->days_error,
         .book_title=h->book_title,.format=&h->typography.current,
         .page_cur=h->engine.valid?h->engine.page_index+1:h->shown_page,
-        .page_total=h->engine.valid?h->engine.page_count:(h->shown_page?h->pages.total:0),
+        .page_total=h->engine.valid?(re_chapter_pending(&h->engine.chapter)?0:h->engine.page_count):(h->shown_page?h->pages.total:0),
         .can_undo=r->pos.chapter!=h->controls.origin.chapter || r->pos.offset!=h->controls.origin.offset};
     if (h->controls.panel==RC_REFRESH_SETTINGS) view.refresh_count=native_refresh_count();
     view.status=h->typography.current.bars.status;
@@ -1730,7 +1781,10 @@ static void submit(home_t *h) {
     } else if (turn_frame && full_every>0) {
         ++h->reader_turns;
     }
+    /* Start the quiet interval after a navigation frame, not at touch-down. */
+    if (h->wall_deferred && !partial) h->wall_frame=native_ms();
     ++h->submitted;
+    if (library(h) && !partial) h->shelf_shown=native_ms();
     if (h->view==READ_SYNC && h->sync.view.phase==SYNC_RUNNING) reading_sync_presented();
     if (h->position_pending) {
         h->controls.timer.armed=false;
@@ -1753,10 +1807,11 @@ static void submit(home_t *h) {
                 (p->depth && p->history[p->depth-1].chapter==pos.chapter &&
                  p->history[p->depth-1].offset<pos.offset) :
                 (h->page.more && h->page.next.chapter==pos.chapter && h->page.next.offset>pos.offset);
-            /* After a replay or at a chapter edge only one new tap may
-             * follow. The input queue requires a down after turn_started. */
-            turn_window_t mode=(!h->replay_frame && adjacent && pos.chapter==p->pos.chapter)
-                ?TURN_BATCH:TURN_SINGLE_TAP;
+            /* At an edge require one new tap. Inside the chapter a replay
+             * can merge same-direction taps, but never replay a swipe. */
+            turn_window_t mode=TURN_SINGLE_TAP;
+            if (adjacent && pos.chapter==p->pos.chapter)
+                mode=h->replay_frame?TURN_TAPS:TURN_BATCH;
             native_turn_window(h->backward?-1:1,h->turn_started,native_ms(),mode);
         }
         h->admit_turn=false;
@@ -1828,7 +1883,7 @@ static chrome_data_t bars_data(home_t *h,bool editor) {
     unsigned total=0;
     if (h->engine.valid) {
         h->shown_page=h->engine.page_index+1;
-        total=h->engine.page_count;
+        if (!re_chapter_pending(&h->engine.chapter)) total=h->engine.page_count;
     } else {
         h->shown_page=chrome_needs_pages(&h->typography.current.bars,editor)?
             reader_pages_query(&h->pages,h->book,&h->src,recent->pos,book_type(h),reader_glyph,0):0;
@@ -1861,10 +1916,16 @@ static bool bars_changed(home_t *h,uint32_t now) {
         (power && (old.charge.percent!=f.charge.percent || old.charge.charging!=f.charge.charging)) ||
         (date && (old.valid!=f.valid || old.day!=f.day || old.month!=f.month || old.weekday!=f.weekday));
 }
-static void paint(home_t *h) {
+static void paint(home_t *h,bool background) {
     tab_mark(TT_PAINT);
     if (h->view!=h->last_view || h->position_pending || h->opening || h->display_failed)
         h->partial_frame=false;
+    /* Navigation can be followed immediately by another tap. Do not
+     * postpone wallpaper recovery for an unrelated card remount. */
+    if (h->position_pending || h->opening || (h->submitted && h->view!=h->last_view)) {
+        h->wall_deferred=true;
+        h->wall_frame=native_ms();
+    }
     bool leaving_book=h->last_view==READING && h->view!=READING;
     h->last_view=h->view;
     h->language_en=!strcmp(epd_locale_get(),"en_us");
@@ -1933,6 +1994,8 @@ static void paint(home_t *h) {
         chrome_draw_header((painter_t){&header,glyph},&h->typography.current.bars,&data);
         fonts_set_aa(type.aa);
         turn_mark(TT_BODY);
+        if (h->opening && !h->c.rotation && sig==h->engine.style_sig)
+            reader_engine_prepare_open(&h->engine,&type,&h->typography.current,fonts_weight());
         bool prepared=h->engine.valid && sig==h->engine.style_sig &&
             reader_engine_use_preview(&h->engine,&h->c,header.dirty.y+header.dirty.h,
                                       &h->typography.current,fonts_weight(),&h->map);
@@ -1995,14 +2058,14 @@ static void paint(home_t *h) {
         tab_mark(TT_PAINTED);
         { uint32_t t0=tab_sub_start(); draw_status(h); tab_sub_stop(STATUS,t0); }
         if (!h->shelf.selecting && h->shelf.panel==SH_BOOKS) {
-            { uint32_t t0=tab_sub_start(); theme_header(&h->c,h->themes.service.header.pixels,176,false,0); tab_sub_stop(THEME,t0); }
+            { uint32_t t0=tab_sub_start(); draw_header(h,&h->c,1,176,0); tab_sub_stop(THEME,t0); }
         }
     } else if (h->files && h->hub) {
         tab_mark(TT_CONTENT);
         file_hub_draw(&h->c,&h->files_home,h->language_en);
         tab_mark(TT_PAINTED);
         { uint32_t t0=tab_sub_start(); draw_status(h); tab_sub_stop(STATUS,t0); }
-        { uint32_t t0=tab_sub_start(); theme_header(&h->c,h->themes.service.header.pixels,200,false,0); tab_sub_stop(THEME,t0); }
+        { uint32_t t0=tab_sub_start(); draw_header(h,&h->c,2,200,0); tab_sub_stop(THEME,t0); }
         { uint32_t t0=tab_sub_start(); home_nav_draw(&h->c,2); tab_sub_stop(NAV,t0); }
     } else {
         fm_draw((painter_t){&h->c,glyph},&h->fm,h->available,h->language_en);
@@ -2014,9 +2077,18 @@ static void paint(home_t *h) {
         text(h,42,919,640,h->failed?TR("无法读取图书，请检查文件与存储卡","Cannot open this book"):TR("书位尚未保存","Progress not saved"),1,true);
     }
     if (compare) mogo_changed_area(&h->c,h->prior_frame);
+    /* The queued contact was made on the confirmed frame. Restore exactly
+     * that canvas before processing it; a later idle pass retries the paint. */
+    bool defer=background && compare && native_background_busy();
+    if (defer) {
+        memcpy(h->c.bits,h->prior_frame,MOGO_PIXELS/2);
+        h->c.dirty=(mogo_rect_t){0};
+        h->partial_frame=false;
+        h->background_pending=true;
+    }
     if (h->prior_frame && !editing) { mogo_free(h->prior_frame); h->prior_frame=NULL; }
     h->dirty=false;
-    if (!h->paused) submit(h);
+    if (!h->paused && !defer) submit(h);
 }
 
 // Distinguish a normal position and a book-wide percent from a TOC row.
@@ -2025,6 +2097,7 @@ static void paint(home_t *h) {
 #define PREVIOUS_TAIL (UINT32_MAX-2)
 #define NEXT_HEAD (UINT32_MAX-3)
 static bool load_target(home_t *h,const char *path,mogo_position_t pos,bool opening,unsigned row) {
+    if (opening) reader_engine_discard_art(&h->reopen.art);
     storage_lock();
     turn_mark(TT_LOCK);
     bool cached=row==POSITION_TARGET && !opening && h->src.resident && pos.chapter==h->settings.books[0].pos.chapter &&
@@ -2033,6 +2106,21 @@ static bool load_target(home_t *h,const char *path,mogo_position_t pos,bool open
     if (ok && !opening) ok=reading_same_source(h->book);
     turn_mark(TT_READY);
     bool crossing=row==NEXT_HEAD || row==PREVIOUS_TAIL;
+    if (ok && !opening && !crossing && !cached && h->src.epub && h->src.resident) {
+        uint32_t chapter,offset;
+        unsigned local;
+        bool known=false;
+        if (row==PERCENT_TARGET && h->controls.percent<=100) {
+            chapter=epub_find_percent(h->src.epub,h->controls.percent,&local);
+            known=chapter==h->settings.books[0].pos.chapter && mogo_seek_percent(&h->src,path,local,&offset);
+        } else if (row!=POSITION_TARGET && row!=PERCENT_TARGET) {
+            known=epub_target(h->src.epub,row,&chapter,&offset);
+        }
+        if (known && chapter==h->settings.books[0].pos.chapter && offset<h->src.len) {
+            pos=(mogo_position_t){chapter,offset};
+            cached=true;
+        }
+    }
     bool exchanged=false;
     if (ok && !opening && crossing) {
         mogo_type_t type=book_type(h);
@@ -2040,6 +2128,9 @@ static bool load_target(home_t *h,const char *path,mogo_position_t pos,bool open
                                      h->font_gen,row==PREVIOUS_TAIL);
     }
     if (ok && !cached && !exchanged) {
+        /* A successful boundary exchange does not open a cold source. */
+        if (mogo_available()<(opening?4u:3u)*1024*1024)
+            theme_header_clear(&h->headers);
         if (opening) {
             mogo_page_source_t fresh={0};
             if (h->book) checkpoint(h);
@@ -2121,7 +2212,8 @@ static bool load_target(home_t *h,const char *path,mogo_position_t pos,bool open
     if (ok && !exchanged) {
         mogo_type_t type=book_type(h);
         book_start(ENGINE);
-        if (!reader_engine_load(&h->engine,path,&h->src,&pos,&type,&h->typography.current,h->font_gen,row==PREVIOUS_TAIL))
+        bool reused=cached && reader_engine_seek_cached(&h->engine,path,&h->src,pos,&type,&h->typography.current,h->font_gen);
+        if (!reused && !reader_engine_load(&h->engine,path,&h->src,&pos,&type,&h->typography.current,h->font_gen,row==PREVIOUS_TAIL))
             reader_engine_reset(&h->engine);
         book_stop(ENGINE);
     }
@@ -2158,16 +2250,18 @@ static bool load_target(home_t *h,const char *path,mogo_position_t pos,bool open
 
 static bool load(home_t *h,const char *path,mogo_position_t pos,bool opening) {
     if (opening) {
+        h->refresh_counts=false;
         book_begin(1,h->view==DASHBOARD?0:h->files?2:1,0);
         book_font_index(fonts_index_percent());
         collect_journal(h,true);
     }
-    shelf_cache_clear(&h->shelf_cache);
+    discard_shelf_cache(h);
     if (opening) {
         if (mogo_available()>=3u*1024*1024) dash_books_drop_mini(&h->deck,-1);
         else dash_books_release(&h->deck);
     }
     bool ok=load_target(h,path,pos,opening,POSITION_TARGET);
+    if (opening && (!ok || mogo_available()<3u*1024*1024)) theme_header_clear(&h->headers);
     if (ok && opening) {
         h->stats_flushed_at=native_ms();
         h->idle_save_stage=0;
@@ -2193,6 +2287,7 @@ static void turn(home_t *h,bool next) {
     } else if (h->view==READING) {
         uint32_t started=native_ms();
         bool replay=h->replay_turn;
+        if (h->reverse_edge==next) font_prefetch_cancel();
         turn_begin(next,replay,h->src.epub?1:h->engine.is_palm?2:0);
         h->replay_turn=false;
         checkpoint_t *active=h->settings.books;
@@ -2230,7 +2325,7 @@ static void turn(home_t *h,bool next) {
                 } else if (h->engine.chapter_index>0) {
                     mogo_position_t prev_ch=mogo_chapter_start(&h->src,h->engine.chapter_index-1);
                     /* Bind the last page directly, without decoding an unrelated cover. */
-                    shelf_cache_clear(&h->shelf_cache);
+                    discard_shelf_cache(h);
                     if (load_target(h,active->path,prev_ch,false,PREVIOUS_TAIL)) h->backward=true;
                 } else if (p->depth && load(h,active->path,p->history[p->depth-1],false)) {
                     h->backward=true;
@@ -2678,6 +2773,8 @@ void home_fonts_changed(void) {
     home_t *h=home();
     if (!h) return;
     h->font_gen++;
+    h->hub_warm=(hub_warm_t){0};
+    discard_shelf_cache(h);
     reader_pages_clear(&h->pages);
     if (h->view==READING) {
         if (h->controls.panel==RC_FONTS) h->controls.first=0;
@@ -3323,7 +3420,7 @@ static bool relocate_file_metadata(home_t *h,const char *old_path,const char *ne
         reader_bg_release_cache(&h->reader_bg);
         snprintf(h->reader_bg.active_path,sizeof h->reader_bg.active_path,"%s",bg);
     }
-    shelf_cache_clear(&h->shelf_cache);
+    discard_shelf_cache(h);
     dash_books_release(&h->deck);
     return ok;
 }
@@ -3534,7 +3631,7 @@ static void on_action(home_t *h,int action) {
                 e->has_progress=false; e->pct=0; e->recent=0; e->selected=false;
             }
             storage_unlock();
-            shelf_cache_clear(&h->shelf_cache);
+            discard_shelf_cache(h);
             dash_books_release(&h->deck);
             if (h->unsaved) save(h);
             shelf_written(s,true);
@@ -3543,7 +3640,7 @@ static void on_action(home_t *h,int action) {
             storage_lock();
             file_tree_err_t err=shelf_store_delete_selected(&s->store,&deleted,relocate_book_metadata,h);
             storage_unlock();
-            shelf_cache_clear(&h->shelf_cache);
+            discard_shelf_cache(h);
             dash_books_release(&h->deck);
             rescan_shelf_in_place(h);
             s->panel=SH_BOOKS;
@@ -3559,7 +3656,7 @@ static void on_action(home_t *h,int action) {
             }
             storage_unlock();
             if (err==FT_OK) {
-                shelf_cache_clear(&h->shelf_cache);
+                discard_shelf_cache(h);
                 dash_books_release(&h->deck);
                 rescan_shelf_in_place(h);
             }
@@ -3574,7 +3671,7 @@ static void on_action(home_t *h,int action) {
             if (err==FT_OK) {
                 if (!strcmp(s->category,old_cat))
                     snprintf(s->category,sizeof s->category,"%s/%s",BOOK_ROOT,s->cat_draft);
-                shelf_cache_clear(&h->shelf_cache);
+                discard_shelf_cache(h);
                 dash_books_release(&h->deck);
                 rescan_shelf_in_place(h);
             }
@@ -3590,7 +3687,7 @@ static void on_action(home_t *h,int action) {
                 result==SH_CAT_UNCLASSIFY?only:NULL,&moved,relocate_book_metadata,h);
             storage_unlock();
             if (err==FT_OK) {
-                shelf_cache_clear(&h->shelf_cache);
+                discard_shelf_cache(h);
                 dash_books_release(&h->deck);
                 rescan_shelf_in_place(h);
             }
@@ -3610,7 +3707,7 @@ static void on_action(home_t *h,int action) {
             file_tree_err_t err=shelf_plan_execute(&s->store,&s->cat_plan,relocate_book_metadata,h);
             storage_unlock();
             if (err==FT_OK) {
-                shelf_cache_clear(&h->shelf_cache);
+                discard_shelf_cache(h);
                 dash_books_release(&h->deck);
                 rescan_shelf_in_place(h);
             }
@@ -3629,7 +3726,7 @@ static void on_action(home_t *h,int action) {
             h->view=DASHBOARD;
             shelf_store_release(&s->store);
         } else if (result==SH_RESCAN) {
-            shelf_cache_clear(&h->shelf_cache);
+            discard_shelf_cache(h);
             h->scan=true;
         }
     } else if (h->view==SHELF && h->files && !h->hub) {
@@ -3701,7 +3798,7 @@ static void on_action(home_t *h,int action) {
                 }
             }
             storage_unlock();
-            if (err==FT_OK) { shelf_cache_clear(&h->shelf_cache); dash_books_release(&h->deck); }
+            if (err==FT_OK) { discard_shelf_cache(h); dash_books_release(&h->deck); }
             fm_finish_copy(&h->fm,err,cand,h->language_en);
         } else if (fa==FM_RENAME_COMMIT || fa==FM_MOVE_COMMIT) {
             char old_path[STORAGE_PATH_MAX];
@@ -3718,7 +3815,7 @@ static void on_action(home_t *h,int action) {
             file_tree_err_t err=file_tree_delete(h->fm.selected.path,on_fm_deleted,h);
             storage_unlock();
             if (h->unsaved) save(h);
-            shelf_cache_clear(&h->shelf_cache);
+            discard_shelf_cache(h);
             dash_books_release(&h->deck);
             fm_finish_delete(&h->fm,err,h->language_en);
             h->scan=true;
@@ -3769,6 +3866,7 @@ static struct {
     int weight;
     bool backward,opening;
     uint32_t started;
+    size_t before_scan;
 #ifdef MOGO_TURN_TRACE
     edge_frame_t memory;
 #endif
@@ -3799,7 +3897,7 @@ static bool scan_stopped(void *ctx) {
 }
 static void warm_edge(home_t *h,const mogo_type_t *type,bool reverse,bool (*stop)(void *)) {
     reader_engine_t *e=&h->engine;
-    if (!e->is_epub || !h->book || !h->src.epub) return;
+    if (!e->is_epub || !h->book || !h->src.epub || (!reverse && re_chapter_pending(&e->chapter))) return;
 #ifdef MOGO_TURN_TRACE
     e->probe=(edge_probe_t){0};
 #endif
@@ -3837,9 +3935,18 @@ static void warm_edge(home_t *h,const mogo_type_t *type,bool reverse,bool (*stop
 static bool edge_deadline(void *ctx) {
     return scan_stopped(ctx) || native_elapsed(prepaint.started) >= (prepaint.opening ? 300u : 480u);
 }
-static void scan_edge(void) {
+/* At a landing page the next tap can cross back immediately. The opposite
+ * boundary is a whole chapter away. Preserve the actual turn direction for
+ * same-chapter painting, including the all-important second page. */
+static bool boundary_backward(const reader_engine_t *e,bool backward) {
+    if (!e->is_epub || e->page_count<3) return backward;
+    if (!e->page_index && e->chapter_index) return true;
+    if (e->page_index+1==e->page_count && e->chapter_index+1<e->chapter_count) return false;
+    return backward;
+}
+static void scan_edge(bool reverse) {
     uint32_t start=native_ms();
-    warm_edge(prepaint.owner,&prepaint.type,prepaint.backward,edge_deadline);
+    warm_edge(prepaint.owner,&prepaint.type,reverse,edge_deadline);
     prepaint.io_ms+=native_elapsed(start);
 }
 
@@ -3857,19 +3964,69 @@ static bool plan_scan_edge(reader_engine_t *e,bool backward,bool opening) {
     return left<=1 && !e->edge.chapter.data && reader_engine_edge_needs_io(e);
 }
 
+typedef struct {
+    home_t *home;
+    uint32_t started;
+    bool scan;
+} reader_slice_t;
+
+static bool reader_slice_stop(void *ctx) {
+    reader_slice_t *slice=ctx;
+    if (slice->scan) {
+        /* On restore an illustration behind us should not take the whole
+         * opening scan away from text in the expected direction. */
+        reader_engine_t *e=prepaint.engine;
+        bool opposite=(e->art_target<e->page_index)!=prepaint.backward;
+        return scan_stopped(slice->home) || (prepaint.opening && opposite &&
+               native_elapsed(slice->started)>=300);
+    }
+    return neighbor_interrupted(slice->home) || native_elapsed(slice->started)>=12;
+}
+
+/* Only extraction touches the card. Yield between PNG row groups even
+ * when the input queue is being filled during an ongoing display scan. */
+static bool warm_local_art(home_t *h,bool backward,bool scan,uint32_t started) {
+    reader_engine_t *e=&h->engine;
+    if (!reader_engine_art_pending(e,backward)) return false;
+    reader_slice_t slice={h,started,scan};
+    if (reader_slice_stop(&slice)) return true;
+    if (!e->adjacent_art || reader_engine_art_reading(e)) {
+#ifdef MOGO_HOST
+        storage_lock();
+#else
+        if (!storage_lock_for(0)) return false;
+#endif
+        if (!reader_slice_stop(&slice) && reading_same_source(h->book))
+            reader_engine_read_art(e,&h->src,reader_slice_stop,&slice);
+        storage_unlock();
+        if (reader_engine_art_reading(e)) return true;
+    }
+    bool started_decode=e->adjacent_art!=NULL;
+    while (e->adjacent_art && !reader_slice_stop(&slice))
+        reader_engine_step_art(&e->adjacent_art,&e->images);
+    return started_decode;
+}
+
 static void prepaint_page(void) {
     uint8_t aa=fonts_aa();
     fonts_set_aa(prepaint.type.aa);
     reader_engine_t *e=prepaint.engine;
+    bool reverse=boundary_backward(e,prepaint.backward);
     bool first=!scan_stopped(prepaint.owner) &&
-        plan_scan_edge(e,prepaint.backward,prepaint.opening);
-    if (first) scan_edge();
+        plan_scan_edge(e,reverse,prepaint.opening) && (prepaint.opening || reverse==prepaint.backward);
+    if (prepaint.opening && !scan_stopped(prepaint.owner))
+        warm_local_art(prepaint.owner,prepaint.backward,true,prepaint.started);
+    if (first && !e->adjacent_art && !scan_stopped(prepaint.owner)) scan_edge(reverse);
     while (!scan_stopped(prepaint.owner)) {
         ++prepaint.steps;
         if (!reader_engine_warm_adjacent(e,&prepaint.type,prepaint.format,
-                                         prepaint.weight,prepaint.backward)) break;
+                                         prepaint.weight,prepaint.backward,prepaint.before_scan)) break;
     }
-    if (!first && !prepaint.opening && !scan_stopped(prepaint.owner)) scan_edge();
+    if (!prepaint.opening && !scan_stopped(prepaint.owner))
+        warm_local_art(prepaint.owner,prepaint.backward,true,prepaint.started);
+    if (re_chapter_pending(&e->chapter) && !scan_stopped(prepaint.owner))
+        reader_engine_paginate(e,&prepaint.type,prepaint.format,12,scan_stopped,prepaint.owner);
+    if (!first && !prepaint.opening && !e->adjacent_art && !scan_stopped(prepaint.owner)) scan_edge(reverse);
     while (!scan_stopped(prepaint.owner)) {
         ++prepaint.steps;
         if (!reader_engine_warm_boundary(e,&prepaint.type,prepaint.format,prepaint.weight)) break;
@@ -3913,11 +4070,20 @@ static bool prepaint_init(void) {
 }
 #endif
 
+/* UI thread, before lending the engine to the scan worker. */
+static void reserve_reader_space(home_t *h) {
+    if (!reader_engine_reserve_space(&h->engine)) theme_header_clear(&h->headers);
+    /* Page and boundary previews can normally use everything above the
+     * engine's 2 MiB reserve. Do not throw away the index on every preview. */
+    if (mogo_available()<2u*1024*1024) fonts_trim_index();
+}
+
 bool home_reader_scan_begin(mogo_canvas_t *canvas) {
     home_t *h=home();
     if (!home_reader_active() || canvas!=&h->c || h->c.rotation || !h->position_pending ||
-        (!h->book->turn_pending && !(h->opening && h->engine.is_epub)) ||
-        h->controls.panel!=RC_BODY || h->annotation.mode!=AN_NONE ||
+        (!h->book->turn_pending && !h->engine.is_epub) ||
+        (h->controls.panel!=RC_BODY && !(h->engine.is_epub && !h->book->turn_pending &&
+            (h->controls.panel==RC_SEEK || h->controls.panel==RC_TOOLS))) || h->annotation.mode!=AN_NONE ||
         h->selection.active || h->engine.note_open || h->show_entry || !h->engine.valid ||
         (!h->engine.is_epub && (h->backward ? !h->engine.page_index :
                                  h->engine.page_index+1>=h->engine.page_count)) ||
@@ -3925,6 +4091,7 @@ bool home_reader_scan_begin(mogo_canvas_t *canvas) {
         !storage_card_io_available() || !storage_session_valid(STORAGE_SD,h->session)) return false;
     mogo_type_t type=book_type(h);
     if (h->engine.style_sig!=reader_engine_style_sig(&type,&h->typography.current,h->font_gen)) return false;
+    reserve_reader_space(h);
 #ifndef MOGO_HOST
     if (storage_release_requested() || !prepaint_init()) return false;
 #endif
@@ -3932,10 +4099,11 @@ bool home_reader_scan_begin(mogo_canvas_t *canvas) {
     prepaint.opening=h->opening;
     prepaint.started=native_ms();
     prepaint.io_ms=0;
+    prepaint.before_scan=mogo_available();
 #ifdef MOGO_TURN_TRACE
     /* Idle belongs to the interval preceding this presentation. The UI
      * owns the probe again only after the worker has signalled completion. */
-    prepaint.memory=(edge_frame_t){ .before=(unsigned)mogo_available(),
+    prepaint.memory=(edge_frame_t){ .before=(unsigned)prepaint.before_scan,
         .current=(unsigned)h->engine.chapter.storage.committed,.idle=h->engine.probe };
     h->engine.probe=(edge_probe_t){0};
 #endif
@@ -4000,10 +4168,10 @@ static void prime_recent(home_t *h) {
 }
 static bool warm_recent(home_t *h) {
     reopen_t *r=&h->reopen;
-    if ((h->primed_recent && !r->text) || h->paused || !h->available || h->book ||
+    if ((h->primed_recent && !r->text && !r->art) || h->paused || !h->available || h->book ||
         h->dashboard.panel!=DASH_NORMAL || h->scan || h->dirty || h->failed || h->pressed ||
         h->display_failed || h->action || !h->submitted || native_elapsed(h->dash_at)<1200 ||
-        !native_reader_clear() || neighbor_interrupted(h) || mogo_available()<4u*1024*1024) return false;
+        !native_reader_clear() || neighbor_interrupted(h) || mogo_available()<(r->art?2u:4u)*1024*1024) return false;
     if (!h->primed_recent) {
 #ifdef MOGO_HOST
         storage_lock();
@@ -4018,6 +4186,18 @@ static bool warm_recent(home_t *h) {
         strcmp(h->settings.books->path,r->owner.path)) {
         discard_reopen(h);
         return false;
+    }
+    if (r->art) {
+        if (storage_file_writers(r->owner.path)) {
+            reader_engine_discard_art(&r->art);
+            return false;
+        }
+        uint32_t began=native_ms();
+        for (unsigned i=0;i<8 && r->art && !neighbor_interrupted(h);i++) {
+            reader_engine_step_art(&r->art,&r->images);
+            if (native_elapsed(began)>=10) break;
+        }
+        return r->art!=NULL;
     }
     mogo_type_t type=book_type(h);
     unsigned px=type.font_px?type.font_px:reader_legacy_px(type.size);
@@ -4041,6 +4221,8 @@ static bool warm_recent(home_t *h) {
         mogo_page_source_t src={.epub=r->index,.bytes=r->text,.len=r->length,.resident=true};
         reader_engine_prime_art(&h->engine,r->owner.path,&src,r->hint,&type,&h->typography.current,
                                 neighbor_interrupted,h);
+        r->art=h->engine.edge.art;
+        h->engine.edge.art=NULL;
         r->images=h->engine.images;
         h->engine.images=(re_img_cache_t){0};
         reader_engine_reset(&h->engine);
@@ -4048,11 +4230,82 @@ static bool warm_recent(home_t *h) {
     }
     mogo_free(r->text);
     r->text=NULL;
-    return false;
+    return r->art!=NULL;
+}
+
+typedef struct { home_t *h; uint32_t start; } idle_probe_t;
+static bool stop_shelf_probe(void *opaque) {
+    idle_probe_t *probe=opaque;
+    return native_background_busy() || neighbor_unavailable(probe->h) ||
+        native_elapsed(probe->start)>=SHELF_PROBE_MS || mogo_available()<4u*1024*1024;
+}
+
+/* No mini-library scan to borrow. Probe once per settled dashboard and
+ * discard the directory before yielding. Foreground scan still validates
+ * membership, progress, and each cover against the live card. */
+static bool probe_shelf(home_t *h) {
+    if (h->shelf_cache || h->shelf_probed || native_elapsed(h->dash_at)<900) return false;
+    h->shelf_probed=true;
+    if (h->shelf.prefs.style==SH_NOTEPAD || h->shelf.panel!=SH_BOOKS ||
+        h->shelf.selecting || h->shelf.bulk ||
+        app_home_grid_find_widget(&h->dashboard.grid,APP_HOME_WIDGET_MINI_LIBRARY)>=0) return false;
+    idle_probe_t probe={h,native_ms()};
+    shelf_store_t snapshot={0};
+    shelf_store_probe(&snapshot,BOOK_ROOT,STORAGE_SD_ROOT "/.mogo-x7p/shelf.bin",
+                      h->settings.books,stop_shelf_probe,&probe);
+    if (!snapshot.incomplete && !snapshot.damaged && !stop_shelf_probe(&probe))
+        shelf_cache_seed(&h->shelf_cache,&h->shelf,&snapshot);
+    shelf_store_release(&snapshot);
+    return true;
+}
+
+static bool stop_count_probe(void *ctx) {
+    const idle_probe_t *probe=ctx;
+    return native_background_busy() || neighbor_unavailable(probe->h) ||
+        native_elapsed(probe->start)>=150;
+}
+
+/* Called under the storage lock after the close journal has been collected.
+ * Never expose a partially counted hub or bless old counts after a write. */
+static bool warm_file_counts(home_t *h) {
+    if (!h->refresh_counts || journal_job.copy || h->background_pending ||
+        native_background_busy() || neighbor_unavailable(h)) return false;
+    uint32_t vol=storage_volume_revision(STORAGE_SD);
+    h->refresh_counts=false;
+    if (!vol || h->session!=h->counts_session || vol==h->counts_volume) return false;
+    int counts[HUB_SHORTCUT_COUNT];
+    idle_probe_t probe={h,native_ms()};
+    if (file_hub_probe_counts(STORAGE_SD_ROOT,counts,stop_count_probe,&probe) &&
+        !stop_count_probe(&probe) && vol==storage_volume_revision(STORAGE_SD)) {
+        memcpy(h->files_home.counts,counts,sizeof counts);
+        h->counts_volume=vol;
+    }
+    return true;
 }
 
 /* UI-thread only. Yield at command boundaries, even during a long page.
  * No live canvas, book position, selection or display request is changed. */
+static bool warm_tabs(home_t *h) {
+    if (h->view!=DASHBOARD || h->dashboard.panel!=DASH_NORMAL || !h->deck.ready ||
+        h->background_pending || native_elapsed(h->dash_at)<500 || native_background_busy() ||
+        neighbor_unavailable(h) || mogo_available()<4u*1024*1024) return false;
+    if (probe_shelf(h)) return true;
+    if (shelf_cache_prime(h->shelf_cache,STORAGE_SD_ROOT)) {
+        return true;
+    }
+    if (warm_file_counts(h)) return true;
+    if (h->hub_zoom!=ui_zoom() || h->hub_english!=h->language_en) {
+        h->hub_warm=(hub_warm_t){0};
+        h->hub_zoom=ui_zoom();
+        h->hub_english=h->language_en;
+    }
+    uint32_t start=native_ms();
+    for (int i=0;i<4 && native_elapsed(start)<5;i++) {
+        if (native_background_busy() || neighbor_unavailable(h) ||
+            !file_hub_warm_glyph(&h->hub_warm,h->language_en)) return false;
+    }
+    return true;
+}
 bool home_warm_reader(void) {
     home_t *h=home();
     if (journal_job.copy) return false;
@@ -4072,14 +4325,29 @@ bool home_warm_reader(void) {
         if (!storage_lock_for(0)) return false;
 #endif
         uint32_t ft0=tab_stall_start();
-        bool more=!neighbor_interrupted(h) && fonts_warm_index();
+        /* Start the reader tables before optional cover allocations. Once
+         * glyphs are available, let the short dashboard jobs go first. */
+        bool start_index=!fonts_index_percent() && !native_background_busy() && !neighbor_unavailable(h);
+        bool more=start_index && fonts_warm_index();
+        if (!more) more=library(h) && h->shelf.panel==SH_BOOKS && !h->shelf.selecting ?
+            warm_file_counts(h):warm_tabs(h);
+        if (!more && !start_index && !native_background_busy() && !neighbor_unavailable(h))
+            more=fonts_warm_index();
         storage_unlock();
+#ifdef MOGO_ACPU_FONT
+        if (!more && !native_background_busy() && !neighbor_interrupted(h)) {
+            mogo_type_t type=book_type(h);
+            more=font_prefetch_idle(type.font_px?type.font_px:reader_legacy_px(type.size));
+        }
+#endif
         tab_stall_stop(WARM_FONT,ft0);
         return more;
     }
+    bool seek_panel=h && (h->controls.panel==RC_SEEK || h->controls.panel==RC_TOOLS) &&
+        (h->engine.seek_pair || re_chapter_pending(&h->engine.chapter));
     if (!home_reader_active() || !native_reader_clear() || h->dirty || h->pressed ||
         h->action || h->position_pending || h->engine.note_open || h->selection.active ||
-        h->controls.panel!=RC_BODY || h->annotation.mode!=AN_NONE || h->show_entry ||
+        (!seek_panel && h->controls.panel!=RC_BODY) || h->annotation.mode!=AN_NONE || h->show_entry ||
         h->c.rotation || !h->available || h->display_failed || h->failed || !h->engine.valid ||
         !storage_card_io_available() || !storage_session_valid(STORAGE_SD,h->session)) return false;
     mogo_type_t type=book_type(h);
@@ -4090,11 +4358,39 @@ bool home_warm_reader(void) {
     bool more;
     fonts_set_aa(type.aa);
     unsigned budget=32;
-    do {
-        more=reader_engine_warm_adjacent(&h->engine,&type,&h->typography.current,weight,h->reverse_edge);
-    } while (more && --budget && native_elapsed(start)<12 && !native_input_pending());
-    if (!more && !native_input_pending()) {
-        warm_edge(h,&type,h->reverse_edge,neighbor_interrupted);
+    more=false;
+    if (!seek_panel || h->engine.seek_pair) {
+        do {
+            more=reader_engine_warm_adjacent(&h->engine,&type,&h->typography.current,weight,h->reverse_edge,0);
+        } while (more && --budget && native_elapsed(start)<12 && !native_input_pending());
+    }
+    /* A completed jump still gets both landing previews first. */
+    if (!more && h->engine.seek_pair && !h->reverse_edge) {
+        while (budget && native_elapsed(start)<12 && !neighbor_interrupted(h)) {
+            more=reader_engine_warm_seek_back(&h->engine,&type,&h->typography.current,weight);
+            if (!more) break;
+            --budget;
+        }
+    }
+    if (seek_panel) {
+        /* Use only the loaded chapter. Never open the book or draw under
+         * the controls. Check for touch and the deadline at page seals. */
+        if (!more && re_chapter_pending(&h->engine.chapter) && mogo_available()>2u*1024u*1024u) {
+            reader_slice_t slice={h,start,false};
+            more=reader_engine_paginate(&h->engine,&type,&h->typography.current,2,reader_slice_stop,&slice)
+                 && re_chapter_pending(&h->engine.chapter);
+        }
+        fonts_set_aa(saved_aa);
+        return more;
+    }
+    if (!more && !native_input_pending() && native_elapsed(start)<12)
+        more=warm_local_art(h,h->reverse_edge,false,start);
+    if (!more && re_chapter_pending(&h->engine.chapter) && native_elapsed(start)<12 &&
+        !neighbor_interrupted(h) && mogo_available()>2u*1024u*1024u) {
+        more=reader_engine_paginate(&h->engine,&type,&h->typography.current,4,neighbor_interrupted,h);
+    }
+    if (!more && !h->engine.adjacent_art && !native_input_pending()) {
+        warm_edge(h,&type,boundary_backward(&h->engine,h->reverse_edge),neighbor_interrupted);
         while (budget && !neighbor_interrupted(h)) {
             more=reader_engine_warm_boundary(&h->engine,&type,&h->typography.current,weight);
             if (!more || native_elapsed(start)>=12) break;
@@ -4102,6 +4398,17 @@ bool home_warm_reader(void) {
         }
     }
     fonts_set_aa(saved_aa);
+    /* Opening a book during index warmup used to suspend it for the entire
+     * session. Only spend a spare iteration after page and edge work. */
+    if (!more && native_elapsed(start)<12 && !native_background_busy() && !neighbor_unavailable(h)) {
+#ifdef MOGO_HOST
+        storage_lock();
+#else
+        if (!storage_lock_for(0)) return false;
+#endif
+        if (!neighbor_interrupted(h)) more=fonts_resume_index();
+        storage_unlock();
+    }
     return more;
 }
 bool home_reader_locked(void) {
@@ -4298,6 +4605,7 @@ void home_touch(touch_event_t event,point_t p) {
         return;
     }
     if (event==N_DOWN) {
+        reader_engine_discard_art(&h->reopen.art);
         cancel_contact(h);
         if (h->position_pending || h->action || h->display_failed) return;
         h->start=p; h->pressed=true; h->moved=false;
@@ -4516,8 +4824,10 @@ void home_touch(touch_event_t event,point_t p) {
 void home_trim_cache(void) {
     home_t *h=home();
     if (!h) return;
-    shelf_cache_clear(&h->shelf_cache);
+    discard_shelf_cache(h);
     discard_reopen(h);
+    theme_header_clear(&h->headers);
+    h->hub_warm=(hub_warm_t){0};
     fonts_trim_masks();
     fonts_trim_index();
     // Evict speculative pages and decoded images. Keep reading and journal state.
@@ -4590,7 +4900,7 @@ bool home_returning_settings(void) { return home() && home()->from_settings; }
 void home_settings_art(mogo_canvas_t *c) {
     if (home()) {
         theme_tick(&home()->themes,today());
-        theme_header(c,home()->themes.service.header.pixels,160,false,0);
+        draw_header(home(),c,3,160,0);
     }
 }
 void home_nav_draw(mogo_canvas_t *c,unsigned tab) {
@@ -4602,13 +4912,16 @@ void home_select_tab(int tab) {
     if (!h || h->paused || h->view==READING || h->view==PHOTOS || h->view==READ_SYNC || (unsigned)tab>3) return;
     h->partial_frame=false;
     tab_selected(tab);
+    h->background_pending=false;
     if (tab!=1 && library(h)) {
-        shelf_cache_clear(&h->shelf_cache);
+        discard_shelf_cache(h);
         h->shelf_cache=shelf_cache_take(&h->shelf);
+        h->shelf_probed=h->shelf_cache!=NULL;
         shelf_cache_park_store(h->shelf_cache,&h->shelf.store,h->settings.books);
     }
     if (tab==3) { native_open(N_SETTINGS); return; }
     if (!tab) {
+        if (!h->shelf_cache) h->shelf_probed=false;
         h->view=DASHBOARD;
         shelf_store_release(&h->shelf.store);
     } else {
@@ -4628,14 +4941,17 @@ void home_navigate(bool dashboard_requested) {
 }
 void home_layout_invalidate(void) { home_t *h=home(); if (h) h->scan=true; }
 void home_pause(void) {
+    font_prefetch_cancel();
     home_t *h=home();
     if (h && !h->paused) {
+        reader_engine_discard_art(&h->reopen.art);
         uint32_t t0=tab_sub_start();
         h->controls.timer=(rc_timer_t){0};
         reading_tick(h->book,native_ms(),false,false);
         h->showing_dashboard=false;
         finish_close(h);
         collect_journal(h,true);
+        h->background_pending=false;
         h->paused=true; cancel_contact(h);
         if (h->controls.panel==RC_FONTS) {
             fonts_close_list();
@@ -4705,6 +5021,9 @@ static bool reader_slider_pipe_preview(home_t *h) {
 void home_process(void) {
     home_t *h=home();
     if (!h || h->paused) return;
+    if (h->reopen.art && (h->view!=DASHBOARD || h->action || !h->available ||
+        mogo_available()<2u*1024*1024)) reader_engine_discard_art(&h->reopen.art);
+    if (h->view==READING) reserve_reader_space(h);
     collect_journal(h,false);
     if (h->language_en!=(!strcmp(epd_locale_get(),"en_us"))) h->dirty=true;
     if (h->view==READ_SYNC && !h->pressed && !h->action) {
@@ -4746,7 +5065,9 @@ void home_process(void) {
     }
     if (h->session!=storage_card_session() || h->revision!=storage_revision() ||
         h->available!=storage_card_io_available()) {
-        shelf_cache_clear(&h->shelf_cache);
+        discard_shelf_cache(h);
+        h->counts_volume=0;
+        h->refresh_counts=false;
         if (h->session!=storage_card_session() || !storage_card_io_available()) {
             discard_reopen(h);
             h->primed_recent=false;
@@ -4762,6 +5083,7 @@ void home_process(void) {
             journal_release(&h->journal.store);
             if (h->dashboard.panel==DASH_STATS) h->dashboard.panel=DASH_NORMAL;
             h->cover_checked=false;
+            h->wall_deferred=false;
             strcpy(h->folder,h->files?STORAGE_SD_ROOT:BOOK_ROOT);
             shelf_cancel(&h->shelf);
             shelf_store_release(&h->shelf.store);
@@ -4884,36 +5206,42 @@ void home_process(void) {
     /* A queued navigation takes priority over optional thumbnail and
      * dashboard work. Never defer an action, failed frame or reader turn. */
     if (!h->action && !h->dirty && !h->pressed && !h->display_failed &&
-        (h->view==DASHBOARD || h->view==SHELF) && native_input_pending()) return;
+        (h->view==DASHBOARD || h->view==SHELF) && native_background_busy()) return;
     if (!h->action && !h->dirty && !h->pressed && !h->display_failed) {
         {
             uint32_t t0=tab_stall_start();
-            home_wallpaper_idle();
-            if (h->available) warm_wallpaper(h,false);
+            if (!wallpaper_busy(h)) {
+                home_wallpaper_idle();
+                if (h->available && !native_background_busy()) warm_wallpaper(h,false);
+            }
             tab_stall_stop(WALLPAPER,t0);
         }
         if (h->view==DASHBOARD) {
             uint32_t t0=tab_stall_start();
             dashboard_idle(h);
             tab_stall_stop(DASH_IDLE,t0);
-            if (h->dirty && native_input_pending()) return;
         }
         else if (h->view==SHELF && (!library(h) || (!h->shelf.selecting && h->shelf.panel==SH_BOOKS)) &&
                  native_elapsed(h->clock_at)>=5000) {
             h->clock_at=native_ms();
-            if (home_status_changed(h->status,native_status_sample())) status_repaint(h);
+            if (home_status_changed(h->status,native_status_sample())) h->background_pending=true;
         }
     }
     if (library(h) && !h->action && !h->dirty && !h->pressed && h->available &&
-        !h->display_failed) {
+        !h->display_failed && !h->background_pending && !native_background_busy()) {
         uint32_t t0=tab_stall_start();
         bool warmed=shelf_warm(&h->shelf);
         tab_stall_stop(SHELF_WARM,t0);
-        if (warmed) {
-            status_repaint(h);
-            /* Input may have arrived during idle work. Keep the repaint pending. */
-            if (native_input_pending()) return;
-        }
+        if (warmed) h->background_pending=true;
+    }
+    bool background=h->background_pending && !h->action && !h->dirty && !h->display_failed;
+    if (background) {
+        /* Let a quick second tab selection replace a cosmetic shelf frame.
+         * The already displayed canvas remains authoritative while waiting. */
+        if (library(h) && h->shelf.panel==SH_BOOKS &&
+            native_elapsed(h->shelf_shown)<SHELF_SETTLE_MS) return;
+        if (h->pressed || native_background_busy()) return;
+        status_repaint(h);
     }
     if (!h->action && !h->dirty) return;
     if (h->action && !h->position_pending) {
@@ -4921,7 +5249,10 @@ void home_process(void) {
         if (h->failed) h->controls.timer=(rc_timer_t){0};
         if (h->scan) scan(h);
     }
-    if (!h->paused && h->dirty) paint(h);
+    if (!h->paused && h->dirty) {
+        h->background_pending=false;
+        paint(h,background);
+    }
 }
 mogo_canvas_t *home_create(void) {
     home_t *h=mogo_calloc(1,sizeof(*h));

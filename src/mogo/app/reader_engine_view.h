@@ -40,6 +40,8 @@ typedef enum {
     RE_NOTE_ACT_NONE,
 } reader_note_action_t;
 
+typedef enum { ART_CLEAR, ART_WAIT, ART_FULL, ART_FAILED } reader_art_block_t;
+
 /* Both directions retain their own sealed chapter and suspended work.
  * Only the selected edge is advanced. The book and image LRU are shared. */
 typedef struct {
@@ -47,18 +49,24 @@ typedef struct {
     struct reader_boundary *boundary;
     struct pending_art *art;
     uint32_t index, attempt_page;
+    size_t art_retry_free;
+    reader_art_block_t art_block;
     bool tried, art_done, returning;
 } reader_edge_t;
 
 typedef struct {
     re_chapter_t chapter;
     reader_edge_t edge, other;
+    struct pending_art *adjacent_art;
+    uint32_t art_target;
+    bool art_checked, seek_pair;
     struct re_zip_archive *warm_zip; /* validated index, never a live file */
 #ifdef MOGO_TURN_TRACE
     edge_probe_t probe;
 #endif
     struct reader_preview *preview, *recent[2];
-    re_chapter_view_t materialized;
+    re_chapter_view_t materialized, ahead, behind;
+    uint32_t ahead_index, behind_index;
     re_img_cache_t images;
     re_nav_stack_t nav_stack;
     reader_engine_decode_fn decode;
@@ -107,6 +115,11 @@ typedef struct {
 void reader_engine_init(reader_engine_t *eng, reader_engine_decode_fn decode);
 void reader_engine_reset(reader_engine_t *eng);
 void reader_engine_clear_images(reader_engine_t *eng);
+/* Same-chapter PNG work. Only the read step needs the verified card lock. */
+bool reader_engine_art_pending(reader_engine_t *eng, bool backward);
+void reader_engine_read_art(reader_engine_t *eng, const mogo_page_source_t *src,
+                            bool (*stop)(void *), void *ctx);
+bool reader_engine_art_reading(const reader_engine_t *eng);
 /* Step a sealed boundary frame without I/O. A turn can consume a partial frame. */
 bool reader_engine_warm_boundary(reader_engine_t *eng, const mogo_type_t *type,
                                  const reader_format_t *fmt, int weight);
@@ -139,10 +152,18 @@ bool reader_engine_reflow(reader_engine_t *eng, const char *path, const mogo_pag
                           mogo_position_t *pos, const mogo_type_t *type, const reader_format_t *fmt,
                           unsigned font_gen);
 
+/* Extend a verified prefix with frozen image dimensions. No open ZIP or deferred I/O callbacks. */
+bool reader_engine_paginate(reader_engine_t *eng,const mogo_type_t *type,const reader_format_t *fmt,
+                            uint32_t pages,bool (*stop)(void *),void *ctx);
+
 /* Turn page (+1 or -1) inside the chapter. Returns false if crossing chapter boundary. */
 bool reader_engine_step_page(reader_engine_t *eng, const char *path, const mogo_page_source_t *src,
                              int dir, const mogo_type_t *type, const reader_format_t *fmt,
                              mogo_position_t *out_pos);
+
+/* Seek within an already verified EPUB source. Caller holds storage_lock(). */
+bool reader_engine_seek_cached(reader_engine_t *eng,const char *path,const mogo_page_source_t *src,
+                               mogo_position_t pos,const mogo_type_t *type,const reader_format_t *fmt,unsigned font_gen);
 
 /* Jump to a 0-based page index inside the current chapter. Caller holds storage_lock(). */
 bool reader_engine_goto_page(reader_engine_t *eng, const char *path, const mogo_page_source_t *src,
@@ -159,8 +180,16 @@ mogo_position_t reader_engine_next_pos(const reader_engine_t *eng, const mogo_pa
 /* One speculative text page on the UI thread. Each step replays at most one
  * command. Blit only onto a freshly cleared portrait canvas with a live header. */
 void reader_engine_drop_preview(reader_engine_t *eng);
+/* Try to keep room for the next boundary without sacrificing UI masks. */
+bool reader_engine_reserve_space(reader_engine_t *eng);
+void reader_engine_prepare_open(reader_engine_t *eng, const mogo_type_t *type,
+                                const reader_format_t *fmt, int weight);
+/* Pass zero outside the synchronous scan. Sample after reserving preview pixels. */
 bool reader_engine_warm_adjacent(reader_engine_t *eng, const mogo_type_t *type,
-                                 const reader_format_t *fmt, int weight, bool backward);
+                                 const reader_format_t *fmt, int weight, bool backward, size_t before_scan);
+/* After a jump, finish the forward page first. Use spare idle time for the other side. */
+bool reader_engine_warm_seek_back(reader_engine_t *eng, const mogo_type_t *type,
+                                  const reader_format_t *fmt, int weight);
 bool reader_engine_use_preview(reader_engine_t *eng, mogo_canvas_t *c, int header_end,
                                const reader_format_t *fmt, int weight, mogo_page_map_t *map);
 
@@ -192,7 +221,10 @@ bool reader_engine_return_back(reader_engine_t *eng, const char *path, const mog
                                const mogo_type_t *type, const reader_format_t *fmt,
                                mogo_position_t *out_pos);
 
-/* Use an empty initialized engine, then move its images and reset it. */
+/* Move both images and edge.art out before resetting the scratch engine.
+ * Advance the detached job on the UI thread. Completion clears the slot. */
+void reader_engine_discard_art(struct pending_art **slot);
+void reader_engine_step_art(struct pending_art **slot, re_img_cache_t *images);
 void reader_engine_prime_art(reader_engine_t *scratch, const char *path,
                              const mogo_page_source_t *src, mogo_position_t pos,
                              const mogo_type_t *type, const reader_format_t *fmt,

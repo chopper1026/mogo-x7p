@@ -791,6 +791,28 @@ static void test_weather(void) {
         if (i<9) assert(gray>500);
     }
     r->forecast.days[0].code=100;
+    /* Compare the full portrait fast path with small-damage rendering.
+     * Exercise both background formats, odd origins and stencil edges. */
+    v->scene=weather_scene(100);
+    uint8_t *art=mogo_alloc(684*472/2);
+    assert(art);
+    for (int i=0;i<684*472/2;i++) art[i]=(uint8_t)(i*71+i/342);
+    for (int mode=0;mode<2;mode++) for (int j=0;j<3;j++) {
+        v->packed=mode?art:NULL;
+        mogo_rect_t area=sizes[j];
+        area.x++; area.y++;
+        memset(pixels,255,sizeof pixels);
+        for (int y=0;y<area.h;y+=11)
+            mogo_pixel(&c,area.x+(y*13)%area.w,area.y+y,4);
+        memcpy(window,pixels,sizeof pixels);
+        mogo_canvas_t ref={.bits=window};
+        c.dirty=(mogo_rect_t){0,0,MOGO_WIDTH,MOGO_HEIGHT};
+        weather_card(&ref,area,v,now,false,18);
+        weather_card(&c,area,v,now,false,18);
+        assert(!memcmp(window,pixels,sizeof pixels));
+    }
+    v->packed=NULL;
+    mogo_free(art);
     home_status_t wx_status={.face={.valid=true,.hour=8,.minute=9,.charge={.percent=86}},.wifi=true};
     for (int lang=0;lang<2;lang++) {
         memset(pixels,255,sizeof pixels);
@@ -1168,6 +1190,23 @@ static void test_files_ui(void) {
         .counts={14,3,5,2,1,8}
     };
     for (int lang=0;lang<2;lang++) {
+        fonts_trim_masks();
+        memset(pixels,255,sizeof pixels);
+        c.dirty=(mogo_rect_t){0,0,MOGO_WIDTH,MOGO_HEIGHT};
+        file_hub_draw(&c,&hub,lang!=0);
+        memcpy(window,pixels,sizeof pixels);
+        fonts_trim_masks();
+        hub_warm_t cursor={0};
+        hub_warm_t prev=cursor;
+        while (file_hub_warm_glyph(&cursor,lang!=0)) {
+            assert(cursor.line>prev.line || (cursor.line==prev.line && cursor.offset>prev.offset));
+            prev=cursor;
+        }
+        assert(!file_hub_warm_glyph(&cursor,lang!=0));
+        assert(!memcmp(window,pixels,sizeof pixels));
+        memset(pixels,255,sizeof pixels);
+        file_hub_draw(&c,&hub,lang!=0);
+        assert(!memcmp(window,pixels,sizeof pixels));
         memset(pixels,255,sizeof pixels); c.dirty=(mogo_rect_t){0};
         mogo_nav_draw(&c,2);
         file_hub_draw(&c,&hub,lang!=0);

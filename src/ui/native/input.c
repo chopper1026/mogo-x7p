@@ -33,7 +33,9 @@ void native_clear_wake(void) {
  * that record here so a synchronous LCD transfer cannot fill the 15-entry
  * device queue. Only the UI thread may dispatch, inspect pages, or draw. */
 enum { SAMPLES=512, LIFT=UINT16_MAX, GAP=LIFT-1, SLOW=100, STALE=300,
-       TAB_AGE=1500, TURN_AGE=200, SINGLE_TAP_AGE=250, TOUCH_HOLD=500 };
+       TAB_AGE=1500, TURN_AGE=200, SINGLE_TAP_AGE=250, LONG_FRAME=650, LONG_TAP_AGE=320,
+       LONG_DISPATCH_AGE=340, TOUCH_HOLD=500, STALLED_FRAME=1500, RETRY_GAP=1000,
+       RETRY_AGE=400, RETRY_DISPATCH_AGE=430, REVERSE_AGE=60 };
 typedef struct {
     uint32_t ms;
     uint16_t x,y;
@@ -263,6 +265,15 @@ static bool finish_turn_press(uint32_t end,uint32_t now) {
     return true;
 }
 
+static bool wait_turn_lift(sample_t initial,int direction,int intent,uint32_t end,uint32_t now) {
+    turn_press.first=initial;
+    turn_press.direction=intent;
+    turn_press.reverse=intent!=direction;
+    advance();
+    touch_trace_event(initial.id,"turn_wait",direction,intent,cutoff);
+    return finish_turn_press(end,now);
+}
+
 /* A turn can cross a presentation only as a direction. Never inject an old
  * coordinate into the newly rendered page. A new touch wins over this slot. */
 static bool reserved_turn(uint32_t end,uint32_t now) {
@@ -285,18 +296,17 @@ static bool reserved_turn(uint32_t end,uint32_t now) {
                 point_t p={initial.x,initial.y};
                 int intent=home_turn_intent(p,p,false);
                 if (!intent) REJECT_BATCH("batch_no_intent");
-                turn_press.first=initial;
-                turn_press.direction=intent;
-                turn_press.reverse=intent!=direction;
-                advance();
-                touch_trace_event(initial.id,"turn_wait",direction,intent,cutoff);
-                return finish_turn_press(end,now);
+                return wait_turn_lift(initial,direction,intent,end,now);
             }
         }
     }
     point_t a={0},b={0};
-    bool pressed=false,drag=false,single=true;
-    uint32_t began=0,lift=0;
+    bool pressed=false,drag=false,single=true,taps=true;
+    /* A slow image may span an initial tap and a much later retry. Only
+     * accept two independent, completed taps with the same book intent. */
+    bool stalled=reserve.end-reserve.begin>=STALLED_FRAME;
+    bool retry=false;
+    uint32_t began=0,lift=0,last_down=tail;
     for (uint32_t i=tail;i!=end;i++) {
         sample_t f=fifo[i%SAMPLES];
         if (f.x==GAP) REJECT_BATCH("batch_gap");
@@ -305,25 +315,59 @@ static bool reserved_turn(uint32_t end,uint32_t now) {
         if (f.x==LIFT) {
             if (!pressed) REJECT_BATCH("batch_no_down");
             if (drag || i+1!=end) {
-                if (reserve.mode==TURN_SINGLE_TAP) REJECT_BATCH(drag?"batch_swipe":"batch_multi");
+                if (drag && reserve.mode!=TURN_BATCH) REJECT_BATCH("batch_swipe");
+                if (reserve.mode==TURN_SINGLE_TAP && (!stalled || retry)) REJECT_BATCH("batch_multi");
+                if (drag) taps=false;
                 single=false;
             }
             if (f.ms-began>=TOUCH_HOLD) REJECT_BATCH("batch_long");
             int intent=home_turn_intent(a,b,drag);
+            /* A single deliberate reversal may end just before a normal
+             * same-chapter scan returns. Never reverse on a burst, stale
+             * release, swipe, boundary frame or ambiguous fence tick. */
+            if (intent==-direction && single && !drag && i+1==end &&
+                (reserve.mode==TURN_BATCH || reserve.mode==TURN_TAPS) &&
+                reserve.end-reserve.begin>=500 && f.ms-began>=50 &&
+                reserve.end-f.ms>0 && reserve.end-f.ms<=REVERSE_AGE && now-f.ms<=90)
+                direction=intent;
             if (intent!=direction) REJECT_BATCH(intent?"batch_reverse":"batch_no_intent");
             lift=f.ms;
             pressed=false;
         } else {
             b=(point_t){f.x,f.y};
-            if (!pressed) { a=b; began=f.ms; drag=false; pressed=true; }
+            if (!pressed) {
+                /* A replayed frame needs distinct press/release edges. */
+                if (reserve.mode==TURN_TAPS && i!=tail && f.ms==lift)
+                    REJECT_BATCH("batch_multi");
+                if (i!=tail && reserve.mode==TURN_SINGLE_TAP) {
+                    if (f.ms-lift<RETRY_GAP) REJECT_BATCH("batch_multi");
+                    retry=true;
+                }
+                a=b; began=f.ms; last_down=i; drag=false; pressed=true;
+            }
             drag|=far(a,b);
         }
     }
-    if (pressed) REJECT_BATCH("batch_pressed");
-    /* A slow full refresh can outlast a deliberate tap by over 200 ms.
-     * Keep the shorter window for swipes and merged input. */
-    if (reserve.end-lift>(single?SINGLE_TAP_AGE:TURN_AGE)) REJECT_BATCH("batch_expired");
-    if (now-lift>STALE) REJECT_BATCH("batch_stale");
+    if (pressed) {
+        /* A second finger-down may straddle the fence after one or more
+         * complete taps. Validate the prefix, then wait for the last lift.
+         * No previous contact may independently trigger another turn. */
+        sample_t last=fifo[last_down%SAMPLES];
+        if (retry || last_down==tail || !taps || drag || began==lift || lost || head!=end ||
+            now-began>=TOUCH_HOLD || home_turn_intent(a,b,false)!=direction)
+            REJECT_BATCH("batch_pressed");
+#ifdef MOGO_READER_TOUCH_TRACE
+        trace_batch(last_down,direction,"batch_merged");
+#endif
+        tail=last_down;
+        return wait_turn_lift(last,direction,direction,end,now);
+    }
+    /* Only a single tap inside a measured long frame gets extra time.
+     * Preserve the shorter window for ordinary frames, swipes and bursts. */
+    bool long_tap=single && reserve.end-reserve.begin>=LONG_FRAME;
+    unsigned age=retry?RETRY_AGE:long_tap?LONG_TAP_AGE:single?SINGLE_TAP_AGE:TURN_AGE;
+    if (reserve.end-lift>age) REJECT_BATCH("batch_expired");
+    if (now-lift>(retry?RETRY_DISPATCH_AGE:long_tap?LONG_DISPATCH_AGE:STALE)) REJECT_BATCH("batch_stale");
     if (lost) REJECT_BATCH("batch_overflow");
     if (head!=end) REJECT_BATCH("batch_new_input");
     if (!home_replay_turn(direction)) REJECT_BATCH("batch_denied");
@@ -584,6 +628,11 @@ bool native_input_init(void)
 bool native_input_pending(void) {
     return turn_press.direction || bar.active || swipe.active || tail!=head || lost || keys.entry ||
            (down && !consumed);
+}
+/* The FIFO can be empty between DOWN and UP. A consumed contact is still
+ * a reason to postpone cosmetic frames, but not foreground work. */
+bool native_background_busy(void) {
+    return contact || native_input_pending();
 }
 void native_input_clear(void)
 {

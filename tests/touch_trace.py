@@ -59,7 +59,13 @@ extern uint32_t native_ms(void);
         'shown', 'shown', 'cutoff', 'cutoff', 'batch_merged', 'shown',
         'display_error', 'no_move', 'no_scan', 'shown',
         'shown', 'shown', 'cutoff', 'cutoff', 'cancel',
-        'cancel', 'cutoff', 'cutoff', 'cutoff', 'shown', 'cancel', 'shown'], rows
+        'cancel', 'cutoff', 'cutoff', 'cutoff', 'shown', 'cancel', 'shown',
+        'shown','shown','cutoff','batch_merged','shown','cutoff','cutoff','cutoff','cutoff',
+        'shown','cutoff','cutoff','batch_merged','shown','batch_merged','shown'], rows
+    assert rows[31]['up_to_request']==41 and rows[31]['replay']==1
+    assert rows[32]['batch']==rows[33]['batch']=='batch_reverse'
+    assert rows[26]['replay']==1 and rows[26]['up_to_request']==388
+    assert rows[27]['batch']=='batch_multi' and rows[29]['batch']=='batch_expired'
     assert all(r['reader'] and r['x']==r['y']==-1 for r in rows)
     assert 'turn_wait|up|rx_up|turn_lift' in rows[0]['events'] and rows[0]['down_cut']==-50 and rows[0]['up_cut']==70
     assert rows[0]['hold']==rows[1]['hold']==120 and rows[1]['up_cut']==-10
@@ -83,6 +89,8 @@ extern uint32_t native_ms(void);
     assert 'turn_wait|up|rx_up|turn_lift' in reverse['events'] and reverse['replay']==1
     assert rows[20]['up_cut']==0 and 'turn' not in rows[20]
     assert rows[21]['up_cut']==1 and rows[21]['direction']==1 and rows[21]['window_dir']==-1
+    assert [r['up_cut'] for r in rows[22:25]]==[-265,-310,-321]
+    assert rows[24]['batch']=='batch_expired' and 'turn_lift' in rows[-1]['events']
     assert [r['id'] for r in samples(log, 'TURN')]==[r['turn'] for r in rows if r['result']=='shown']
     print('PASS reader touch cutoff across wrap, replay, expiry, reverse, merge, no move and display outcomes')
 print('PASS touch trace, cross-frame tap, session cutoff, failed display, missing up, sequence loss')

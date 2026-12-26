@@ -46,7 +46,7 @@
 
 static mogo_canvas_t *canvas;
 static native_page_t page, before_lock, before_power;
-static bool dirty, english, tracking, off_tab;
+static bool dirty, english, tracking, off_tab, background_pending;
 static char notice[96];
 static ui_power_selection_t usage;
 static bool show_diagnostic;
@@ -685,12 +685,13 @@ static bool wall_has_pending_work(bool *visible_out) {
     return false;
 }
 bool native_wallpaper_warming(void) {
-    if (page!=N_WALLPAPER || dirty || tracking || menu || toast || *notice) return false;
-    return wall_has_pending_work(NULL);
+    if (page!=N_WALLPAPER || dirty || tracking || menu || toast || *notice ||
+        native_background_busy() || storage_release_requested()) return false;
+    return background_pending || wall_has_pending_work(NULL);
 }
 static void wall_preview_step(void) {
     if (page!=N_WALLPAPER || dirty || tracking || menu || toast || *notice ||
-        wall_decode_cancelled(NULL)) return;
+        native_background_busy() || storage_release_requested()) return;
     if (choosing && album_preview>=0) {
         if ((unsigned)album_preview>=album.count || !storage_card_io_available()) return;
         const char *path=album.paths[album_preview];
@@ -720,7 +721,7 @@ static void wall_preview_step(void) {
         wall_large.crop=album_crop_pref;
         wall_large.bookmark=choosing_bookmark;
         wall_large.state=ok?WTHUMB_READY:WTHUMB_FAILED;
-        dirty=true;
+        background_pending=true;
         return;
     }
     if (choosing) {
@@ -740,14 +741,14 @@ static void wall_preview_step(void) {
                 }
                 if (all_done && wall_album_wait_redraw) {
                     wall_album_wait_redraw=false;
-                    dirty=true;
+                    background_pending=true;
                 }
                 return;
             }
         }
         if (wall_album_wait_redraw) {
             wall_album_wait_redraw=false;
-            dirty=true;
+            background_pending=true;
             return;
         }
         int pages=(int)((album.count+2u)/3u);
@@ -785,12 +786,12 @@ static void wall_preview_step(void) {
                 }
                 if (all_done && wall_ticket_cache.wait_redraw) {
                     wall_ticket_cache.wait_redraw=false;
-                    dirty=true;
+                    background_pending=true;
                 }
                 return;
             }
         }
-        if (wall_ticket_cache.wait_redraw) { wall_ticket_cache.wait_redraw=false; dirty=true; }
+        if (wall_ticket_cache.wait_redraw) { wall_ticket_cache.wait_redraw=false; background_pending=true; }
         return;
     }
     uint8_t mode=wall_browse[off_tab?1:0];
@@ -802,7 +803,7 @@ static void wall_preview_step(void) {
             uint8_t tag=wall_mode_tag(bm,!fit_wall(mode));
             if (!wall_ram_find(path,tag,sess)) {
                 (void)wall_ensure_thumb(path,bm,!fit_wall(mode),sess,false);
-                if (!wall_decode_cancelled(NULL)) dirty=true;
+                if (!wall_decode_cancelled(NULL)) background_pending=true;
             }
         }
         return;
@@ -817,7 +818,7 @@ static void wall_preview_step(void) {
             wall_ticket_cache.bits[st]=bits;
             wall_ticket_cache.state[st]=bits?WTHUMB_READY:WTHUMB_FAILED;
             wall_ticket_cache.wait_redraw=false;
-            dirty=true;
+            background_pending=true;
         }
         return;
     }
@@ -831,14 +832,14 @@ static void wall_preview_step(void) {
             wall_collage_cache.state=bits?WTHUMB_READY:WTHUMB_FAILED;
             wall_collage_cache.session=sess;
             wall_collage_cache.lang=english;
-            dirty=true;
+            background_pending=true;
         }
         return;
     }
     if (book_wall(mode) && !wall_cover_warmed) {
         home_wallpaper_preview(true);
         wall_cover_warmed=true;
-        dirty=true;
+        background_pending=true;
     }
 }
 static uint32_t toast_at;
@@ -931,6 +932,7 @@ void native_redraw(void)
     menu=toast=edge=side_deferred=root_zone=false;
     side_edge=SIDE_NONE;
     if (page==N_HOME_VIEW) home_resume();
+    background_pending=false;
     partial_redraw=false;
     dirty=true;
 }
@@ -1119,11 +1121,17 @@ static void sync_hotspot_view(void)
     }
     if (s.phase==PORTAL_ERROR) row(6,TR("热点启动失败","Hotspot failed"),NULL);
 }
-static void draw(void)
+static void draw(bool background)
 {
     tab_mark(TT_PAINT);
     english=!strcmp(epd_locale_get(),"en_us");
     if (page==N_LOCK) { dirty=!native_cover(FACE_STANDBY); return; }
+    uint8_t *saved=NULL;
+    home_status_t old_status=settings_status;
+    if (background && !canvas->dirty.w && mogo_available()>MOGO_PIXELS) {
+        saved=mogo_alloc(MOGO_PIXELS/2);
+        if (saved) memcpy(saved,canvas->bits,MOGO_PIXELS/2);
+    }
     if (page!=N_HOME_VIEW) {
         { uint32_t t0=tab_sub_start(); mogo_fill(canvas,(mogo_rect_t){0,0,WIDTH,HEIGHT},15); tab_sub_stop(CLEAR,t0); }
         if (page==N_USAGE || page==N_LOG_VIEW || page==N_UPGRADE) {
@@ -1281,7 +1289,17 @@ static void draw(void)
         mogo_fill(canvas,(mogo_rect_t){24,860,636,78},15);
         text(46,872,645,notice,1);
     }
-    bool partial=partial_redraw;
+    if (saved && !dirty && !*notice) mogo_changed_area(canvas,saved);
+    if (saved && !dirty && !*notice && native_background_busy()) {
+        memcpy(canvas->bits,saved,MOGO_PIXELS/2);
+        canvas->dirty=(mogo_rect_t){0};
+        settings_status=old_status;
+        mogo_free(saved);
+        return;
+    }
+    mogo_free(saved);
+    background_pending=false;
+    bool partial=partial_redraw || background;
     partial_redraw=false;
     dirty=!(partial?native_present_partial(canvas):native_present(canvas));
     checked=native_ms();
@@ -1390,10 +1408,14 @@ void native_select_tab(int tab) {
 static void switch_settings(unsigned tab,int dx) {
     if (tab>=PREF_TABS || tab==settings_tab || dirty || *notice) return;
     tab_settings_switch(settings_tab,tab,dx!=0);
+    /* Coalesce periodic settings updates for one polling interval after
+     * a switch. Otherwise a status repaint can immediately fence the next tap. */
+    background_pending=false;
     settings_tab=tab;
     settings_body(canvas,tab,english,pref_shelf_name(home_shelf_settings().style,english));
     tab_mark(TT_PAINTED);
     dirty=!(dx?native_present_settings_swipe(canvas,dx<0):native_present_settings_tab(canvas));
+    checked=native_ms();
     /* native_input_frame fences the new detail on successful presentation. */
     if (dirty) native_input_barrier();
 }
@@ -2203,7 +2225,7 @@ void native_pages_process(void)
         }
         if (page==N_PREF_DETAIL && settings_detail_changed()) mark_background_dirty();
         if (page==N_SETTINGS && (home_status_changed(settings_status,native_status_sample()) ||
-            settings_body_changed(settings_tab))) mark_background_dirty();
+            settings_body_changed(settings_tab))) background_pending=true;
         if (page==N_SETTINGS || page==N_WALLPAPER || page==N_LIGHT) home_wallpaper_idle();
         static uint32_t revision;
         if (file_transfer_page(page) && transfer_screen_changed()) mark_background_dirty();
@@ -2228,6 +2250,8 @@ void native_pages_process(void)
         }
         tab_stall_stop(PAGES_BG,pg_t0);
     }
-    if (dirty) draw();
-    else wall_preview_step();
+    if (dirty) draw(false);
+    else if (background_pending) {
+        if (!tracking && !native_background_busy() && !storage_release_requested()) draw(true);
+    } else wall_preview_step();
 }

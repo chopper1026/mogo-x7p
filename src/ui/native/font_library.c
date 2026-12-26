@@ -34,7 +34,14 @@ typedef struct {
     unsigned refs;
 } external_t;
 
+#ifdef MOGO_ACPU_FONT
+#include "mem_section.h"
+L2_RET_BSS_SECT_BEGIN(reader_selection)
+static selection_t saved L2_RET_BSS_SECT(reader_selection);
+L2_RET_BSS_SECT_END
+#else
 static selection_t saved;
+#endif
 static external_t *active[3];
 static const char *const folders[]={"/fonts/","/assets/fonts/"};
 static font_path_t *catalog;
@@ -86,14 +93,21 @@ typedef struct {
 static external_t *indexed;
 static font_index_t *index_data;
 
-void fonts_trim_index(void) {
+static void drop_index(void) {
     if (!indexed) return;
     crf_set_box_reader(indexed->src.context,NULL,NULL);
-    mogo_free(index_data->scratch);
-    mogo_free(index_data);
+    /* fill_index already runs under the card lock. Trim and font changes
+     * also detach the source under that lock before freeing any bytes. */
+    storage_lock();
+    font_index_t *old=index_data;
     indexed=NULL;
     index_data=NULL;
+    storage_unlock();
+    mogo_free(old->scratch);
+    mogo_free(old);
 }
+
+void fonts_trim_index(void) { drop_index(); }
 
 static uint32_t location(const font_index_t *idx,uint32_t gid) {
     unsigned width=idx->tables.entry_bytes;
@@ -104,8 +118,7 @@ static uint32_t location(const font_index_t *idx,uint32_t gid) {
 static unsigned table_bytes(const crf_font_tables *t) {
     return t->loca.length+t->hmtx.length+t->cmap.length;
 }
-static int index_read(void *user,uint32_t pos,void *dst,size_t n) {
-    font_index_t *idx=user;
+static bool copy_table(const font_index_t *idx,uint32_t pos,void *dst,size_t n) {
     const crf_font_tables *t=&idx->tables;
     const crf_range ranges[]={t->loca,t->hmtx,t->cmap};
     unsigned base=0;
@@ -117,6 +130,15 @@ static int index_read(void *user,uint32_t pos,void *dst,size_t n) {
         }
         base+=ranges[i].length;
     }
+    return false;
+}
+bool fonts_table_copy(const crf_font_identity *id,uint32_t pos,void *dst,size_t n) {
+    return indexed && !memcmp(id,&indexed->src.id,sizeof(*id)) && copy_table(index_data,pos,dst,n);
+}
+static int index_read(void *user,uint32_t pos,void *dst,size_t n) {
+    font_index_t *idx=user;
+    if (copy_table(idx,pos,dst,n)) return 1;
+    const crf_font_tables *t=&idx->tables;
     /* Rasterization of outlines should not search the index for every
      * coordinate. stb reads the four signed bounds as individual shorts. */
     if (!idx->ready || n!=2 || pos-t->glyf.offset>=t->glyf.length || pos<t->glyf.offset+2) return 0;
@@ -134,7 +156,7 @@ static int index_read(void *user,uint32_t pos,void *dst,size_t n) {
         if (key-location(idx,gid)>6 || location(idx,gid+1)-location(idx,gid)<10) return 0;
         idx->last=gid;
     }
-    memcpy(dst,idx->data+base+8*gid+(key-location(idx,gid)),n);
+    memcpy(dst,idx->data+table_bytes(t)+8*gid+(key-location(idx,gid)),n);
     return 1;
 }
 
@@ -181,13 +203,16 @@ static bool fill_index(external_t *f,font_index_t *idx) {
 bool fonts_warm_index(void) {
     external_t *f=active[FONT_READER]?active[FONT_READER]:active[FONT_SYSTEM];
     if (!f || f->skip_index || f->failed) return false;
-    if (indexed && indexed!=f) fonts_trim_index();
+    if (indexed && indexed!=f) drop_index();
     if (index_data && !index_data->scratch) return false;
     if (!index_data) {
         crf_font_tables t;
         if (!crf_get_tables(f->src.context,&t)) return false;
         size_t bytes=sizeof(font_index_t)+table_bytes(&t)+8*t.glyphs;
-        if (bytes>INDEX_LIMIT || mogo_available()<bytes+INDEX_STEP+5u*1024*1024) return false;
+        /* Keep the cold EPUB directory budget after allocating the index.
+         * A system-only face must not claim the extra reader allowance. */
+        size_t reserve=(active[FONT_READER]?4u:5u)*1024*1024;
+        if (bytes>INDEX_LIMIT || mogo_available()<bytes+INDEX_STEP+reserve) return false;
         font_index_t *idx=mogo_calloc(1,bytes);
         if (!idx || !(idx->scratch=mogo_alloc(INDEX_STEP))) {
             mogo_free(idx);
@@ -199,14 +224,18 @@ bool fonts_warm_index(void) {
         index_data=idx;
         crf_set_box_reader(f->src.context,index_read,idx);
     }
-    if (!current(f)) { fonts_trim_index(); return false; }
+    if (!current(f)) { drop_index(); return false; }
     if (!f->file) f->file=fopen(f->path,"rb");
     if (!f->file || !fill_index(f,index_data) || !current(f)) {
-        fonts_trim_index();
+        drop_index();
         f->skip_index=true;
         return false;
     }
     return index_data->scratch!=NULL;
+}
+bool fonts_resume_index(void) {
+    /* During reading only finish already allocated work for the active face. */
+    return indexed && indexed==active[FONT_READER] && index_data->scratch && fonts_warm_index();
 }
 unsigned fonts_index_percent(void) {
     return index_data && indexed==active[FONT_READER]?index_data->ready*100u/index_data->tables.glyphs:0;
@@ -214,7 +243,7 @@ unsigned fonts_index_percent(void) {
 
 static void drop(external_t *f) {
     if (!f || --f->refs) return;
-    if (indexed==f) fonts_trim_index();
+    if (indexed==f) drop_index();
     close_file(f);
     if (f->pinned) storage_path_unpin(f->path);
     if (f->src.context) crf_destroy(f->src.context);
@@ -235,10 +264,20 @@ static crf_status read_bytes(void *ctx,const crf_font_identity *id,uint32_t pos,
 #endif
     storage_lock();
     if (current(f)) {
+#ifdef MOGO_ACPU_FONT
+        if (font_block_copy(id,pos,dst,n)) {
+            *read_out=n;
+            storage_unlock();
+            return CRF_OK;
+        }
+#endif
         if (!f->file) f->file=fopen(f->path,"rb");
         if (f->file && !fseek(f->file,(long)pos,SEEK_SET)) {
             if (f==active[FONT_READER]) book_font_read();
             *read_out=fread(dst,1,n,f->file);
+#ifdef MOGO_ACPU_FONT
+            if (*read_out==n && f==active[FONT_READER]) font_block_store(id,pos,dst,n);
+#endif
         }
     }
     if (*read_out!=n) f->failed=true;
@@ -301,6 +340,16 @@ static font_result_t acquire(const char *path,external_t **out,bool large) {
     *out=f;
     return FONT_OK;
 }
+#ifdef MOGO_ACPU_FONT
+bool fonts_snapshot_reader(char path[FONT_PATH_BYTES],uint32_t *session_out,crf_font_identity *id) {
+    const external_t *f=active[FONT_READER];
+    if (!f || f->failed) return false;
+    memcpy(path,f->path,FONT_PATH_BYTES);
+    *session_out=f->session;
+    *id=f->src.id;
+    return true;
+}
+#endif
 const font_source_t *fonts_source(font_role_t role) {
     external_t *f=active[role];
     return f && !f->failed?&f->src:NULL;
@@ -314,6 +363,7 @@ void fonts_close_list(void) {
     partial=listing=false;
 }
 void fonts_release(void) {
+    font_prefetch_cancel();
     fonts_close_list();
     for (unsigned i=0;i<2;i++) { drop(active[i]); active[i]=NULL; }
     attached=false;
@@ -444,8 +494,9 @@ static font_result_t apply(font_role_t role,const char *path,bool both,int weigh
         drop(candidate);
         return FONT_SAVE_ERROR;
     }
+    if (both || role==FONT_READER) font_prefetch_cancel();
     saved=next;
-    if ((both || role==FONT_READER) && indexed!=candidate) fonts_trim_index();
+    if ((both || role==FONT_READER) && indexed!=candidate) drop_index();
     if (both && candidate) ++candidate->refs;
     for (unsigned i=0;i<2;i++) if (both || role==i) {
         drop(active[i]);

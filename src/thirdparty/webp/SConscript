@@ -6,5 +6,5 @@ src = [f for folder in ('dec', 'dsp', 'utils') for f in Glob('libwebp/src/' + fo
 objs = DefineGroup('mogo_webp', src, depend=[''],
                    LOCAL_CPPPATH=[cwd, os.path.join(cwd, 'libwebp')],
                    LOCAL_CCFLAGS=' -O2 -include webp_alloc.h',
-                   LOCAL_CPPDEFINES=['HAVE_CONFIG_H', 'WEBP_REDUCE_CSP', 'WEBP_MAX_ALLOCABLE_MEMORY=8388608'])
+                   LOCAL_CPPDEFINES=['HAVE_CONFIG_H', 'WEBP_MAX_ALLOCABLE_MEMORY=8388608'])
 Return('objs')

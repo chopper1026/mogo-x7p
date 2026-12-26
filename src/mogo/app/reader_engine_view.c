@@ -4,8 +4,10 @@
 // English: X7pro reader_engine bridge connecting re_chapter/re_layout_h/re_layout_v/re_css/re_paint/re_footnote to the native canvas.
 #include "reader_engine_view.h"
 #include "../../ui/native/tab_trace.h"
+#include "../../ui/native/font_prefetch.h"
 #include "ui_text.h"
 #include "reader_paint.h"
+#include "reader_resample.h"
 #include "book/book_epub.h"
 #include "cover/thumbnail.h"
 #include "book/book_hyphen_en.h"
@@ -731,6 +733,8 @@ typedef struct {
     bool book_fonts;
     const re_doc_t *doc;
     uint16_t fragment;
+    int image_entry_plus_one;
+    uint16_t image_w,image_h;
 } metrics_ctx_t;
 
 static int style_px(const re_style_t *s) {
@@ -823,7 +827,7 @@ static mogo_result_t collect_probe(void *ctx, const uint8_t *bytes, size_t len) 
 static bool engine_image_dims(void *ctx, uint32_t node, const re_dom_image_t *pic,
                               uint16_t *w, uint16_t *h) {
     (void)node;
-    const metrics_ctx_t *mc = ctx;
+    metrics_ctx_t *mc = ctx;
     if (!mc || !mc->doc || !pic || !pic->src || !*pic->src) return false;
     uint8_t header[4096];
     /* Only layout uses the prefix. Decoding still requires a complete, CRC-checked entry. */
@@ -831,11 +835,19 @@ static bool engine_image_dims(void *ctx, uint32_t node, const re_dom_image_t *pi
         const scoped_doc_t *sd = mc->doc->state;
         int id = epub_resource_id(sd, mc->fragment, pic->src);
         if (id < 0) return false;
+        if (mc->image_entry_plus_one==id+1) {
+            *w=mc->image_w;
+            *h=mc->image_h;
+            return true;
+        }
         size_t n = re_zip_entry_size(sd->zip, id);
         if (!n || n > RE_VIEW_IMG_BYTES) return false;
         if (n > sizeof(header)) n = sizeof(header);
-        return re_zip_extract_prefix(sd->zip, id, header, n) == MOGO_OK &&
-               probe_image_dims(header, n, w, h);
+        if (re_zip_extract_prefix(sd->zip,id,header,n)!=MOGO_OK || !probe_image_dims(header,n,w,h)) return false;
+        mc->image_entry_plus_one=id+1;
+        mc->image_w=*w;
+        mc->image_h=*h;
+        return true;
     }
     probe_buf_t pb = { header, 0, sizeof(header) };
     if (re_doc_stream_resource(mc->doc, mc->fragment, pic->src, RE_VIEW_IMG_BYTES,
@@ -960,6 +972,8 @@ typedef struct {
     void *cancel_ctx;
     size_t offset;
     reader_engine_t *defer;
+    bool recent;
+    size_t retry_free;
 } img_load_ctx_t;
 
 static mogo_result_t collect_img(void *ctx, const uint8_t *bytes, size_t len) {
@@ -983,41 +997,6 @@ static inline int fs_div16(int v) {
     return (v >= 0 ? v + 8 : v - 8) / 16;
 }
 
-static inline uint8_t sample_l8(const uint8_t *gray, unsigned sw, unsigned sh,
-                                unsigned x, unsigned y, unsigned dw, unsigned dh) {
-    if (sw == dw && sh == dh) return gray[(size_t)y * sw + x];
-    if (sw > dw * 2u || sh > dh * 2u) {
-        unsigned sx0 = (unsigned)((uint64_t)x * sw / dw);
-        unsigned sx1 = (unsigned)((uint64_t)(x + 1u) * sw / dw);
-        unsigned sy0 = (unsigned)((uint64_t)y * sh / dh);
-        unsigned sy1 = (unsigned)((uint64_t)(y + 1u) * sh / dh);
-        if (sx1 <= sx0) sx1 = sx0 + 1u;
-        if (sy1 <= sy0) sy1 = sy0 + 1u;
-        uint32_t sum = 0;
-        for (unsigned sy = sy0; sy < sy1; ++sy) {
-            const uint8_t *row = gray + (size_t)sy * sw;
-            for (unsigned sx = sx0; sx < sx1; ++sx) sum += row[sx];
-        }
-        uint32_t area = (uint32_t)(sx1 - sx0) * (uint32_t)(sy1 - sy0);
-        return (uint8_t)((sum + (area >> 1)) / area);
-    }
-    int64_t px = ((int64_t)(2u * x + 1u) * (int64_t)sw * 128) / (int64_t)dw - 128;
-    int64_t py = ((int64_t)(2u * y + 1u) * (int64_t)sh * 128) / (int64_t)dh - 128;
-    int64_t max_px = (int64_t)(sw - 1u) * 256;
-    int64_t max_py = (int64_t)(sh - 1u) * 256;
-    if (px < 0) px = 0; else if (px > max_px) px = max_px;
-    if (py < 0) py = 0; else if (py > max_py) py = max_py;
-    unsigned x0 = (unsigned)(px >> 8), fx = (unsigned)(px & 255);
-    unsigned y0 = (unsigned)(py >> 8), fy = (unsigned)(py & 255);
-    unsigned x1 = (fx && x0 + 1u < sw) ? x0 + 1u : x0;
-    unsigned y1 = (fy && y0 + 1u < sh) ? y0 + 1u : y0;
-    const uint8_t *r0 = gray + (size_t)y0 * sw;
-    const uint8_t *r1 = gray + (size_t)y1 * sw;
-    uint32_t top = (uint32_t)r0[x0] * (256u - fx) + (uint32_t)r0[x1] * fx;
-    uint32_t bot = (uint32_t)r1[x0] * (256u - fx) + (uint32_t)r1[x1] * fx;
-    return (uint8_t)((top * (256u - fy) + bot * fy + 32768u) >> 16);
-}
-
 /* Speculative reads yield on ZIP chunks and decoder input requests. The
  * decoder sees only a fully verified entry, never a partial extraction. */
 static bool read_idle_image(void *ctx, uint8_t *dst, size_t len) {
@@ -1034,6 +1013,8 @@ static void scale_rows(const uint8_t *gray, unsigned sw, unsigned sh, re_img_key
                        uint8_t *dest, unsigned stride, unsigned start, unsigned count,
                        int16_t *err_buf) {
     unsigned w = key.width, h = key.height;
+    const bool same = sw == w && sh == h;
+    const bool area = sw > 2u * w || sh > 2u * h;
     size_t row_slots = (size_t)w + 2u;
     int16_t *cur = err_buf;
     int16_t *nxt = err_buf ? err_buf + row_slots : NULL;
@@ -1041,10 +1022,12 @@ static void scale_rows(const uint8_t *gray, unsigned sw, unsigned sh, re_img_key
         uint8_t *drow = dest + (size_t)y * stride;
         memset(drow, 0xff, stride);
         if (nxt) memset(nxt, 0, row_slots * sizeof(int16_t));
+        reader_axis_t sy = reader_axis(y, sh, h, area);
         bool rev = (y & 1u) != 0u;
         for (unsigned i = 0; i < w; ++i) {
             unsigned x = rev ? (w - 1u - i) : i;
-            int v = (int)sample_l8(gray, sw, sh, x, y, w, h);
+            int v = same ? gray[y * sw + x] :
+                    reader_sample(gray, sw, reader_axis(x, sw, w, area), sy, area);
             if (cur) v = clamp_i(v + (int)cur[x + 1u], 0, 255);
             int g4 = (v * 15 + 127) / 255;
             if (cur) {
@@ -1062,7 +1045,7 @@ static void scale_rows(const uint8_t *gray, unsigned sw, unsigned sh, re_img_key
     }
 }
 
-/* A boundary owns at most one suspended PNG. No live file, canvas or
+/* Each owner keeps at most one suspended PNG. No live file, canvas or
  * borrowed ZIP data survive between steps. Only publish finished pixels. */
 struct pending_art {
     re_img_key_t key;
@@ -1075,8 +1058,8 @@ struct pending_art {
     unsigned row;
 };
 
-static void discard_art(reader_engine_t *eng) {
-    struct pending_art *a = eng->edge.art;
+void reader_engine_discard_art(struct pending_art **slot) {
+    struct pending_art *a = *slot;
     if (!a) return;
     re_zip_cursor_free(a->cursor);
     cover_png_discard(a->decoder);
@@ -1085,18 +1068,29 @@ static void discard_art(reader_engine_t *eng) {
     mogo_free(a->packed);
     mogo_free(a->err);
     mogo_free(a);
-    eng->edge.art = NULL;
+    *slot = NULL;
 }
 
 /* The read cursor is only advanced with a validated source under the card
  * lock. A stopped read still owns every byte and the inflater history. */
-static void receive_art(reader_engine_t *eng, mogo_result_t result) {
-    struct pending_art *a = eng->edge.art;
-    if (result == MOGO_ERR_NOT_FINISHED) return;
+static void receive_art(struct pending_art **slot, mogo_result_t result) {
+    struct pending_art *a = *slot;
+    if (result == MOGO_ERR_NOT_FINISHED && a->cursor) return;
     re_zip_cursor_free(a->cursor);
     a->cursor = NULL;
-    if (result != MOGO_OK || !(a->decoder = cover_png_begin(a->raw, a->size)))
-        discard_art(eng);
+    if (result != MOGO_OK || !(a->decoder = cover_png_begin(a->raw, a->size))) {
+        reader_engine_discard_art(slot);
+        return;
+    }
+}
+
+/* Dashboard jobs have no chapter cursor to resume from after input. */
+static void start_art(img_load_ctx_t *ic, mogo_result_t result) {
+    if (ic->recent && result == MOGO_ERR_NOT_FINISHED) {
+        reader_engine_discard_art(&ic->defer->edge.art);
+        return;
+    }
+    receive_art(&ic->defer->edge.art, result);
 }
 
 static bool art_fits(const re_img_cache_t *cache, re_img_key_t key) {
@@ -1114,28 +1108,32 @@ static mogo_result_t copy_art(void *ctx, re_img_key_t key, uint8_t *dest, size_t
     return MOGO_OK;
 }
 
-static void step_art(reader_engine_t *eng) {
-    struct pending_art *a = eng->edge.art;
+void reader_engine_step_art(struct pending_art **slot, re_img_cache_t *images) {
+    struct pending_art *a = *slot;
+    if (!a || a->cursor) return;
     unsigned stride = (a->key.width + 1u) / 2u;
     if (a->decoder) {
         int result = cover_png_step(a->decoder, &a->image);
-        if (!result) return;
-        cover_png_discard(a->decoder);
-        a->decoder = NULL;
-        mogo_free(a->raw);
-        a->raw = NULL;
-        if (result < 0 || !(a->packed = mogo_alloc(stride * a->key.height))) {
-            discard_art(eng);
-            return;
+        if (result) {
+            cover_png_discard(a->decoder);
+            a->decoder = NULL;
+            mogo_free(a->raw);
+            a->raw = NULL;
+            if (result < 0 || !(a->packed = mogo_alloc(stride * a->key.height))) {
+                reader_engine_discard_art(slot);
+                return;
+            }
+            a->err = mogo_calloc(2u * ((size_t)a->key.width + 2u), sizeof(int16_t));
         }
-        a->err = mogo_calloc(2u * ((size_t)a->key.width + 2u), sizeof(int16_t));
+    } else {
+        scale_rows(a->image.gray, a->image.width, a->image.height, a->key, a->packed,
+                   stride, a->row, 8, a->err);
+        a->row += 8;
     }
-    scale_rows(a->image.gray, a->image.width, a->image.height, a->key, a->packed, stride, a->row, 8, a->err);
-    a->row += 8;
     if (a->row < a->key.height) return;
-    if (art_fits(&eng->images, a->key))
-        (void)re_img_cache_prepare(&eng->images, a->key, copy_art, a->packed);
-    discard_art(eng);
+    if (art_fits(images, a->key))
+        (void)re_img_cache_prepare(images, a->key, copy_art, a->packed);
+    reader_engine_discard_art(slot);
 }
 
 static mogo_result_t load_and_scale_img(void *ctx, re_img_key_t key, uint8_t *dest,
@@ -1149,8 +1147,12 @@ static mogo_result_t load_and_scale_img(void *ctx, re_img_key_t key, uint8_t *de
         int id = epub_resource_id(sd, ic->fragment, ic->src);
         if (id < 0) return MOGO_ERR_NOT_FOUND;
         size_t n = re_zip_entry_size(sd->zip, id);
-        if (!n || n > RE_VIEW_IMG_BYTES || mogo_available() < n + 3u * 1024u * 1024u)
-            return MOGO_ERR_INVALID_SIZE;
+        if (!n || n > RE_VIEW_IMG_BYTES) return MOGO_ERR_INVALID_SIZE;
+        if (mogo_available() < n + 3u * 1024u * 1024u) {
+            /* The cache releases its temporary destination on this return. */
+            ic->retry_free = n + 3u * 1024u * 1024u + bytes;
+            return MOGO_ERR_NO_MEM;
+        }
         ic->raw = mogo_alloc(n);
         if (!ic->raw) return MOGO_ERR_NO_MEM;
         ic->cap = n;
@@ -1165,7 +1167,7 @@ static mogo_result_t load_and_scale_img(void *ctx, re_img_key_t key, uint8_t *de
                 ic->raw = NULL;
                 a->size = n;
                 err = re_zip_cursor_begin(sd->zip, id, a->raw, n, &a->cursor, ic->cancel, ic->cancel_ctx);
-                receive_art(ic->defer, err);
+                start_art(ic, err);
                 return MOGO_ERR_NOT_FINISHED;
             }
         }
@@ -1189,7 +1191,7 @@ static mogo_result_t load_and_scale_img(void *ctx, re_img_key_t key, uint8_t *de
             a->size = ic->len;
             ic->defer->edge.art = a;
             ic->raw = NULL;
-            receive_art(ic->defer, MOGO_OK);
+            start_art(ic, MOGO_OK);
             return MOGO_ERR_NOT_FINISHED;
         }
     }
@@ -1204,8 +1206,10 @@ static mogo_result_t load_and_scale_img(void *ctx, re_img_key_t key, uint8_t *de
         gray = img.gray; sw = img.width; sh = img.height;
     } else ok = ic->decode(ic->raw, ic->len, &gray, &sw, &sh);
     mogo_free(ic->raw); ic->raw = NULL;
-    if (!ok || !gray || !sw || !sh) { mogo_free(gray); return MOGO_ERR_INVALID_RESPONSE; }
-    (void)bytes;
+    if (!ok || !gray || !sw || !sh || sw > MOGO_WIDTH || sh > MOGO_HEIGHT) {
+        mogo_free(gray);
+        return MOGO_ERR_INVALID_RESPONSE;
+    }
     int16_t *err_buf = mogo_calloc(2u * ((size_t)key.width + 2u), sizeof(int16_t));
     for (unsigned y = 0; y < key.height; y += 16) {
         if (ic->cancel && ic->cancel(ic->cancel_ctx)) {
@@ -1227,6 +1231,11 @@ typedef struct {
     bool (*cancel)(void *);
     void *cancel_ctx;
     unsigned count;
+    size_t retry_free;
+    reader_art_block_t block;
+    bool recent;
+    re_img_key_t missing;
+    const char *missing_src;
 } prep_img_ctx_t;
 
 /* Keep the chapter base, never a borrowed ZIP pointer. Identical relative names
@@ -1236,6 +1245,24 @@ static uint64_t image_resource(const char *entry, uint16_t fragment, const char 
     if (entry && *entry && re_zip_path_resolve(entry, src, resolved))
         return fnv64_str(resolved);
     return fnv64_str(src) ^ ((uint64_t)fragment << 48);
+}
+
+/* A suspended PNG owns its input, then its scaled pixels. Allocate the
+ * cache destination only at publication, after releasing the input. */
+enum { PNG_READ_SPARE = 2304u * 1024u };
+
+static bool queue_png(struct pending_art **slot, re_img_key_t key, re_zip_archive_t *zip,
+                      int id, size_t n, bool (*stop)(void *), void *ctx) {
+    struct pending_art *a = mogo_calloc(1, sizeof(*a));
+    if (!a) return false;
+    *slot = a;
+    a->key = key;
+    a->size = n;
+    a->raw = mogo_alloc(n);
+    mogo_result_t rc = a->raw ? re_zip_cursor_begin(zip, id, a->raw, n, &a->cursor, stop, ctx)
+                              : MOGO_ERR_NO_MEM;
+    receive_art(slot, rc);
+    return *slot != NULL;
 }
 
 static mogo_result_t prep_one_img(void *ctx, const re_page_t *page, const re_paint_cmd_t *c) {
@@ -1252,21 +1279,54 @@ static mogo_result_t prep_one_img(void *ctx, const re_page_t *page, const re_pai
     };
     re_img_cache_t *cache = &pc->eng->images;
     re_img_view_t view;
-    if (!pc->doc) return re_img_cache_find(cache, key, &view) ? MOGO_OK : MOGO_ERR_NOT_FOUND;
+    if (!pc->doc) {
+        if (re_img_cache_find(cache, key, &view)) return MOGO_OK;
+        pc->missing=key;
+        pc->missing_src=info.src;
+        return MOGO_ERR_NOT_FOUND;
+    }
     if (pc->cancel) {
         if (pc->cancel(pc->cancel_ctx) || ++pc->count > 4) return MOGO_ERR_NOT_FINISHED;
         key.resource = image_resource(doc_path(pc->doc->state, pc->fragment), pc->fragment, info.src);
         if (re_img_cache_find(cache, key, &view)) return MOGO_OK;
         /* Speculation must not evict an illustration still on screen. */
-        if (!art_fits(cache, key)) return MOGO_OK;
+        if (!art_fits(cache, key)) {
+            pc->block = ART_FULL;
+            return MOGO_OK;
+        }
         const struct pending_art *a = pc->eng->edge.art;
+        if (pc->recent && a) return MOGO_ERR_NOT_FINISHED;
         if (a && a->key.resource == key.resource && a->key.width == key.width &&
             a->key.height == key.height) return MOGO_OK;
+        if (!a && !pc->recent && pc->eng->edge.boundary) {
+            const scoped_doc_t *sd = pc->doc->state;
+            int id = epub_resource_id(sd, pc->fragment, info.src);
+            const char *name = id < 0 ? NULL : re_zip_entry_name(sd->zip, id);
+            const char *ext = name ? strrchr(name, '.') : NULL;
+            size_t n = name ? re_zip_entry_size(sd->zip, id) : 0;
+            if (ext && !strcasecmp(ext, ".png") && n >= 16384 && n <= RE_VIEW_IMG_BYTES) {
+                if (mogo_available() < n + PNG_READ_SPARE) {
+                    pc->retry_free = n + PNG_READ_SPARE;
+                    return MOGO_ERR_NO_MEM;
+                }
+                if (!queue_png(&pc->eng->edge.art, key, sd->zip, id, n, pc->cancel, pc->cancel_ctx)
+                    && !pc->cancel(pc->cancel_ctx)) pc->block = ART_FAILED;
+                return MOGO_OK;
+            }
+        }
     }
     img_load_ctx_t ic = { .doc = pc->doc, .fragment = pc->fragment, .src = info.src,
-        .defer = pc->cancel && pc->eng->edge.boundary ? pc->eng : NULL,
+        .recent = pc->recent,
+        .defer = pc->cancel && (pc->recent || pc->eng->edge.boundary) ? pc->eng : NULL,
         .decode = pc->eng->decode, .cancel = pc->cancel, .cancel_ctx = pc->cancel_ctx };
-    (void)re_img_cache_prepare(&pc->eng->images, key, load_and_scale_img, &ic);
+    mogo_result_t rc = re_img_cache_prepare(cache, key, load_and_scale_img, &ic);
+    if (pc->cancel && !pc->recent && rc != MOGO_OK) {
+        if (ic.retry_free) {
+            pc->retry_free = ic.retry_free;
+            return MOGO_ERR_NO_MEM;
+        }
+        if (rc != MOGO_ERR_NOT_FINISHED) pc->block = ART_FAILED;
+    }
     return MOGO_OK;
 }
 
@@ -1286,16 +1346,101 @@ static const re_page_t *active_page_ptr(const reader_engine_t *eng) {
     return p ? p : eng->materialized.page;
 }
 
+/* The candidate is checked once per position. The pending job owns its
+ * compressed bytes and inflater, never a pointer into the page or archive. */
+static void drop_adjacent_art(reader_engine_t *e) {
+    reader_engine_discard_art(&e->adjacent_art);
+    e->art_checked=false;
+    e->seek_pair=false;
+}
+
+static const re_page_t *near_page(reader_engine_t *e,uint32_t index) {
+    if (index>=e->page_count) return NULL;
+    if (e->ahead.page && e->ahead_index==index) return e->ahead.page;
+    if (e->behind.page && e->behind_index==index) return e->behind.page;
+    return re_chapter_page(&e->chapter,index);
+}
+
+bool reader_engine_art_pending(reader_engine_t *e,bool backward) {
+    if (!e || !e->valid || !e->is_epub || !e->decode) return false;
+    if (e->adjacent_art) return true;
+    if (!e->warm_zip || e->art_checked || e->edge.art || e->other.art) return false;
+    for (unsigned i=0;i<2;i++) {
+        bool prev=i ? !backward : backward;
+        if (prev && !e->page_index) continue;
+        uint32_t index=prev ? e->page_index-1 : e->page_index+1;
+        const re_page_t *page=near_page(e,index);
+        if (page && re_page_has_images(page) && !page_art_ready(e,page)) {
+            e->art_target=index;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool reader_engine_art_reading(const reader_engine_t *e) {
+    return e->adjacent_art && e->adjacent_art->cursor;
+}
+
+static void resume_art(struct pending_art **slot,const char *path,bool (*stop)(void *),void *ctx) {
+    struct pending_art *a=*slot;
+    mogo_result_t rc=re_zip_cursor_resume(a->cursor,path,stop,ctx);
+    receive_art(slot,rc);
+}
+
+void reader_engine_read_art(reader_engine_t *e,const mogo_page_source_t *src,
+                            bool (*stop)(void *),void *ctx) {
+    if (!e || !e->valid || !src || !src->resident || !src->epub || !stop || stop(ctx)) return;
+    if (e->adjacent_art) {
+        if (reader_engine_art_reading(e)) resume_art(&e->adjacent_art,e->book_path,stop,ctx);
+        return;
+    }
+    if (!e->warm_zip || e->art_checked) return;
+    e->art_checked=true;
+    const re_page_t *page=near_page(e,e->art_target);
+    if (!page || !re_page_has_images(page)) return;
+    prep_img_ctx_t pc={.eng=e,.fragment=(uint16_t)e->chapter_index};
+    re_paint_cursor_t cur;
+    re_paint_begin(page,&cur);
+    bool done=false;
+    if (re_paint_replay(&cur,UINT32_MAX,prep_one_img,&pc,&done)!=MOGO_ERR_NOT_FOUND ||
+        !pc.missing_src || !art_fits(&e->images,pc.missing)) return;
+    scoped_doc_t sd={.path=e->book_path,.src=src,.is_epub=true,.zip=e->warm_zip};
+    int id=epub_resource_id(&sd,pc.fragment,pc.missing_src);
+    if (id<0) return;
+    const char *name=re_zip_entry_name(sd.zip,id);
+    const char *ext=name?strrchr(name,'.'):NULL;
+    size_t n=re_zip_entry_size(sd.zip,id);
+    if (!ext || strcasecmp(ext,".png") || n<16384 || n>RE_VIEW_IMG_BYTES) return;
+    /* Keep space for gray pixels, decoder, cursor and the reader reserve.
+     * A scan that cannot admit the resource may retry after the driver frees it. */
+    if (mogo_available()<n+PNG_READ_SPARE) {
+        e->art_checked=false;
+        return;
+    }
+    if (!epub_matches(src->epub,sd.zip) || !re_zip_resume_idle(sd.zip,e->book_path,stop,ctx)) {
+        if (stop(ctx)) e->art_checked=false;
+        return;
+    }
+    if (!queue_png(&e->adjacent_art,pc.missing,sd.zip,id,n,stop,ctx) && stop(ctx))
+        e->art_checked=false;
+    if (!re_zip_park(sd.zip)) {
+        re_zip_close(sd.zip);
+        e->warm_zip=NULL;
+    }
+}
+
+static void release_view(reader_engine_t *eng,re_chapter_view_t *view);
+
 static bool materialize_page(reader_engine_t *eng, const re_chapter_options_t *opt) {
     if (re_chapter_page(&eng->chapter, eng->page_index)) {
-        re_arena_reset(&eng->materialized.storage);
-        eng->materialized = (re_chapter_view_t){0};
+        release_view(eng,&eng->materialized);
         return true;
     }
     re_chapter_view_t next = {0};
     if (re_chapter_materialize(&eng->chapter, eng->page_index, opt, &next) != MOGO_OK || !next.page)
         return false;
-    re_arena_reset(&eng->materialized.storage);
+    release_view(eng,&eng->materialized);
     eng->materialized = next;
     return true;
 }
@@ -1323,7 +1468,15 @@ static uint32_t page_source_offset(const reader_engine_t *eng, uint32_t page_idx
         uint32_t old_off = 0;
         if (tbase != RE_DOM_NO_OFFSET && re_position_to_old(&eng->pos_map, tbase + local, &old_off))
             return old_off;
+        /* An illustration has no text byte of its own. Anchor to the end
+         * of the preceding text, never to the raw XHTML tag offset. */
+        if (tbase==RE_DOM_NO_OFFSET && eng->is_epub) {
+            uint32_t next=re_dom_next_text(dom,node);
+            uint32_t at=next?re_dom_text_offset(dom,next):re_dom_text_bytes(dom);
+            return re_position_before(&eng->pos_map,at);
+        }
     }
+    if (eng->is_epub && !eng->chapter_end) return 0;
     uint32_t base = re_dom_source(dom, node);
     if (base == RE_DOM_NO_OFFSET) base = re_dom_text_offset(dom, node);
     uint32_t raw = (base == RE_DOM_NO_OFFSET ? 0 : base) + local;
@@ -1335,15 +1488,16 @@ static uint32_t page_source_offset(const reader_engine_t *eng, uint32_t page_idx
     return raw;
 }
 
-static bool rebuild_page_offsets(reader_engine_t *eng) {
-    if (eng->page_count > eng->page_offsets_cap) {
-        uint32_t *buf = mogo_realloc(eng->page_offsets, eng->page_count * sizeof(uint32_t));
+static bool rebuild_page_offsets(reader_engine_t *eng,uint32_t first) {
+    uint32_t cap=re_chapter_pending(&eng->chapter)?RE_CHAPTER_PAGE_LIMIT:eng->page_count;
+    if (cap > eng->page_offsets_cap) {
+        uint32_t *buf = mogo_realloc(eng->page_offsets, cap * sizeof(uint32_t));
         if (!buf) return false;
         eng->page_offsets = buf;
-        eng->page_offsets_cap = eng->page_count;
+        eng->page_offsets_cap = cap;
     }
     uint32_t span = eng->chapter_end > eng->chapter_start ? eng->chapter_end - eng->chapter_start : 0;
-    for (uint32_t i = 0; i < eng->page_count; i++) {
+    for (uint32_t i = first; i < eng->page_count; i++) {
         uint32_t off = page_source_offset(eng, i);
         if (!eng->is_txt && !eng->has_pos_map && span && eng->page_count > 1) {
             off = eng->chapter_start + (uint32_t)((uint64_t)span * i / eng->page_count);
@@ -1352,6 +1506,33 @@ static bool rebuild_page_offsets(reader_engine_t *eng) {
         eng->page_offsets[i] = off;
     }
     return true;
+}
+
+enum { FIRST_BATCH=8, RETAIN_PREFIX=96 };
+/* Estimate only the work quantum. Stop exclusively on a confirmed page
+ * start past the requested offset, including repeated offsets at images. */
+static unsigned locate_batch(const reader_engine_t *e,uint32_t offset) {
+    if (!e->has_pos_map) return RE_CHAPTER_PAGE_LIMIT;
+    uint32_t last=e->page_offsets[e->page_count-1],first=e->page_offsets[0];
+    if (last<=first || last>offset) return FIRST_BATCH;
+    uint64_t pages=(uint64_t)(offset-last)*(e->page_count-1)/(last-first);
+    return pages>=120?128:(unsigned)pages+FIRST_BATCH;
+}
+bool reader_engine_paginate(reader_engine_t *eng,const mogo_type_t *type,const reader_format_t *fmt,
+                            uint32_t pages,bool (*stop)(void *),void *ctx) {
+    if (!eng || !eng->valid || !type || !pages) return false;
+    if (!re_chapter_pending(&eng->chapter)) return true;
+    if (eng->style_sig!=reader_engine_style_sig(type,fmt,eng->font_gen) || (stop && stop(ctx))) return false;
+    scoped_doc_t sd={.is_epub=true};
+    metrics_ctx_t mc={.fragment=(uint16_t)eng->chapter_index};
+    re_chapter_options_t opt;
+    fill_options(type,fmt,&sd,&mc,&opt);
+    opt.cancelled=stop;
+    opt.cancel_ctx=ctx;
+    uint32_t old=eng->page_count;
+    if (re_chapter_extend(&eng->chapter,&opt,pages)!=MOGO_OK) return false;
+    eng->page_count=re_chapter_page_count(&eng->chapter);
+    return rebuild_page_offsets(eng,eng->has_pos_map || !eng->chapter_end?old:0);
 }
 
 static uint32_t find_page_for_offset(const reader_engine_t *eng, uint32_t offset) {
@@ -1404,7 +1585,9 @@ struct reader_boundary {
 };
 
 static void discard_boundary(reader_engine_t *eng) {
-    discard_art(eng);
+    eng->edge.art_retry_free = 0;
+    eng->edge.art_block = ART_CLEAR;
+    reader_engine_discard_art(&eng->edge.art);
     struct reader_boundary *b = eng->edge.boundary;
     if (!b) return;
     re_arena_reset(&b->view.pos_map_arena);
@@ -1450,6 +1633,7 @@ void reader_engine_select_edge(reader_engine_t *eng, uint32_t target) {
 }
 
 static void drop_warm_zip(reader_engine_t *eng) {
+    drop_adjacent_art(eng);
     re_zip_close(eng->warm_zip);
     eng->warm_zip = NULL;
 }
@@ -1471,6 +1655,8 @@ void reader_engine_reset(reader_engine_t *eng) {
     ui_text_book_fonts_clear();
     re_arena_reset(&eng->pos_map_arena);
     re_arena_reset(&eng->materialized.storage);
+    re_arena_reset(&eng->ahead.storage);
+    re_arena_reset(&eng->behind.storage);
     re_chapter_reset(&eng->chapter);
     drop_neighbor(eng);
     re_img_cache_reset(&eng->images);
@@ -1523,7 +1709,7 @@ static bool index_chapter(reader_engine_t *eng, const char *bytes, size_t len) {
         }
     }
 
-    return rebuild_page_offsets(eng);
+    return rebuild_page_offsets(eng,0);
 }
 
 /* Keep the same spare capacity as preview allocation. The mapping arena
@@ -1531,23 +1717,42 @@ static bool index_chapter(reader_engine_t *eng, const char *bytes, size_t len) {
  * and offsets. Layout is charged only for space available above this. */
 enum {
     EDGE_SPARE = 2u * 1024u * 1024u,
+    /* The driver temporarily holds part of EDGE_SPARE during draw_rect.
+     * Keep 512 KiB above the normal arena floor even in that interval. */
+    SCAN_PAGE_SPARE = RE_ARENA_READER_RESERVE + 512u * 1024u,
     EDGE_MAP_BYTES = (256u + 64u + 64u) * 1024u,
     EDGE_MIN_LAYOUT = 192u * 1024u,
     EDGE_MAX_LAYOUT = 1024u * 1024u
 };
 
+static size_t release_displayed_copy(reader_engine_t *eng, size_t need, size_t available);
+
+static bool edge_near(const reader_engine_t *e) {
+    return e->edge.index<e->chapter_index ? e->page_index<=1 :
+        !re_chapter_pending(&e->chapter) && e->page_index+2>=e->page_count;
+}
+
 static size_t edge_room(reader_engine_t *eng, size_t need) {
     size_t free_bytes = mogo_available();
     if (free_bytes >= need) return free_bytes;
-    /* Do not displace the adjacent page, newest recent page or reverse
-     * chapter. Older pixels are expendable, including the reverse preview. */
-    struct reader_preview **slots[] = { &eng->recent[1],
+    /* Preserve the immediately preceding page until the far edge yields. */
+    struct reader_preview **slots[] = { edge_near(eng) ? &eng->recent[1] : NULL,
         eng->other.boundary ? &eng->other.boundary->view.preview : NULL };
-    for (unsigned i = 0; i < 2 && free_bytes < need; ++i) {
+    for (int i = 1; i >= 0 && free_bytes < need; --i) {
         if (!slots[i] || !*slots[i]) continue;
         mogo_free(*slots[i]);
         *slots[i] = NULL;
         free_bytes = mogo_available();
+    }
+    /* Close to a turn, a speculative chapter at the far end must not
+     * block the requested boundary. Never discard a retained return
+     * chapter or the adjacent page to satisfy this gate. */
+    if (free_bytes < need && eng->page_index < eng->page_count && eng->page_count > 2 && edge_near(eng)) {
+        if (!eng->other.returning && eng->other.chapter.data) {
+            drop_other(eng);
+            free_bytes = mogo_available();
+        }
+        free_bytes = release_displayed_copy(eng, need, free_bytes);
     }
     return free_bytes;
 }
@@ -1602,6 +1807,10 @@ static void stage_boundary(reader_engine_t *eng, const mogo_page_source_t *src, 
 bool reader_engine_edge_needs_io(const reader_engine_t *eng) {
     const reader_edge_t *e = &eng->edge;
     if (e->art) return e->art->cursor != NULL;
+    if (e->art_block != ART_CLEAR) {
+        if (e->art_block != ART_WAIT || !e->art_retry_free || mogo_available() < e->art_retry_free) return false;
+        if (!eng->warm_zip && mogo_available() < 4u * 1024u * 1024u) return false;
+    }
     return !e->art_done && (e->chapter.data || !e->tried || e->attempt_page != eng->page_index);
 }
 
@@ -1610,7 +1819,7 @@ bool reader_engine_edge_needs_io(const reader_engine_t *eng) {
 void reader_engine_warm_neighbor(reader_engine_t *eng, const mogo_page_source_t *src,
                                  uint32_t target, const mogo_type_t *type, const reader_format_t *fmt,
                                  bool (*cancel)(void *), void *ctx) {
-    if (!eng || !eng->valid || !eng->is_epub || !src || !src->epub || !type || !cancel ||
+    if (!eng || eng->adjacent_art || !eng->valid || !eng->is_epub || !src || !src->epub || !type || !cancel ||
         target >= eng->chapter_count || target > UINT16_MAX ||
         (target + 1 != eng->chapter_index && target != eng->chapter_index + 1) ||
         eng->style_sig != reader_engine_style_sig(type, fmt, eng->font_gen) || cancel(ctx)) return;
@@ -1618,8 +1827,14 @@ void reader_engine_warm_neighbor(reader_engine_t *eng, const mogo_page_source_t 
     if (eng->edge.art) {
         EDGE_NOTE(eng, EDGE_ART);
         re_zip_cursor_t *cursor = eng->edge.art->cursor;
-        if (cursor && eng->edge.boundary && eng->edge.boundary->book == src->epub)
-            receive_art(eng, re_zip_cursor_resume(cursor, eng->book_path, cancel, ctx));
+        if (cursor && eng->edge.boundary && eng->edge.boundary->book == src->epub) {
+            resume_art(&eng->edge.art, eng->book_path, cancel, ctx);
+            if (!eng->edge.art) {
+                eng->edge.art_done = false;
+                eng->edge.art_retry_free = 0;
+                eng->edge.art_block = ART_FAILED;
+            }
+        }
         return;
     }
     if (!reader_engine_edge_needs_io(eng)) return;
@@ -1712,9 +1927,17 @@ void reader_engine_warm_neighbor(reader_engine_t *eng, const mogo_page_source_t 
         re_paint_begin(re_chapter_page(&eng->edge.chapter, index), &cur);
         bool done = false;
         (void)re_paint_replay(&cur, UINT32_MAX, prep_one_img, &pc, &done);
-        eng->edge.art_done = done && !cancel(ctx);
-        /* Once a sole image has its own cursor, its ZIP directory is no longer needed. */
-        if (done && eng->edge.art && pc.count == 1) eng->edge.art_done = true;
+        /* A temporary scan allocation must not turn a skipped image into
+         * a successful replay. Retry once after recovery, without polling ZIP. */
+        if (pc.retry_free) {
+            eng->edge.art_retry_free = eng->edge.art_retry_free ? 0 : pc.retry_free;
+            eng->edge.art_block = ART_WAIT;
+        } else if (done && ((eng->edge.art && pc.count == 1) || !cancel(ctx))) {
+            /* A sole image with a cursor no longer needs the ZIP directory. */
+            eng->edge.art_retry_free = 0;
+            eng->edge.art_block = pc.block;
+            eng->edge.art_done = !pc.block;
+        }
     }
 release:
     if (mogo_available() >= EDGE_SPARE && re_zip_park(sd.zip)) {
@@ -1766,7 +1989,7 @@ void reader_engine_prime_art(reader_engine_t *scratch, const char *path,
                 if (at && page && !re_page_has_images(page) && !cancel(ctx))
                     page = re_chapter_page(&scratch->chapter, 0);
                 if (page && re_page_has_images(page) && !cancel(ctx)) {
-                    prep_img_ctx_t pc = { .eng = scratch, .doc = &doc, .fragment = mc.fragment,
+                    prep_img_ctx_t pc = { .recent = true, .eng = scratch, .doc = &doc, .fragment = mc.fragment,
                         .cancel = cancel, .cancel_ctx = ctx };
                     re_paint_cursor_t cur;
                     re_paint_begin(page, &cur);
@@ -1794,7 +2017,7 @@ bool reader_engine_load(reader_engine_t *eng, const char *path, const mogo_page_
     bool adopt = same_book && eng->valid && eng->edge.chapter.data && src->epub &&
                  eng->edge.index == pos->chapter &&
                  eng->style_sig == reader_engine_style_sig(type, fmt, font_gen);
-    bool swap = adopt && eng->chapter.data && eng->chapter.storage.committed <= 1024u * 1024u &&
+    bool swap = adopt && eng->chapter.data && !re_chapter_progressive(&eng->chapter) && eng->chapter.storage.committed <= 1024u * 1024u &&
                 mogo_available() >= 4u * 1024u * 1024u && re_chapter_page(&eng->chapter, 0);
     if (!swap) reader_engine_drop_preview(eng);
     if (!adopt) drop_neighbor(eng);
@@ -1812,8 +2035,9 @@ bool reader_engine_load(reader_engine_t *eng, const char *path, const mogo_page_
     fill_options(type, fmt, &sd, &mc, &opt);
     epub_load_embedded_fonts(eng, &sd, (uint16_t)pos->chapter, mc.book_fonts);
 
-    re_arena_reset(&eng->materialized.storage);
-    eng->materialized = (re_chapter_view_t){0};
+    release_view(eng,&eng->materialized);
+    release_view(eng,&eng->ahead);
+    release_view(eng,&eng->behind);
     re_arena_reset(&eng->pos_map_arena);
     eng->pos_map = (re_position_map_t){0};
     eng->has_pos_map = false;
@@ -1837,6 +2061,12 @@ bool reader_engine_load(reader_engine_t *eng, const char *path, const mogo_page_
         eng->preview = NULL;
         turn_neighbor(1);
     } else {
+        if (sd.is_epub && src->resident) {
+            opt.first_pages=last_page?RE_CHAPTER_PAGE_LIMIT:FIRST_BATCH;
+            /* A deep restore only needs the starts and replay marks of
+             * the skipped pages. Avoid cloning their display commands. */
+            opt.keep_pages=pos->offset>64u*1024u && !last_page?FIRST_BATCH:RETAIN_PREFIX;
+        }
         err = re_chapter_load(&eng->chapter, &doc, (uint16_t)pos->chapter, RE_CHAPTER_WHOLE, &opt);
     }
     if (err != MOGO_OK || !re_chapter_page_count(&eng->chapter)) {
@@ -1869,8 +2099,19 @@ bool reader_engine_load(reader_engine_t *eng, const char *path, const mogo_page_
         eng->valid = false;
         return false;
     }
+    /* Never expose an estimated byte projection for a changing denominator.
+     * Keep one confirmed following start even when restoring near the frontier. */
+    bool artwork_only=eng->is_epub && !eng->chapter_end;
+    while (re_chapter_pending(&eng->chapter) && (last_page || (!artwork_only &&
+           (!eng->has_pos_map || eng->page_offsets[eng->page_count-1]<=pos->offset)))) {
+        if (!reader_engine_paginate(eng,type,fmt,locate_batch(eng,pos->offset),NULL,NULL)) {
+            scoped_close(&sd);
+            eng->valid=false;
+            return false;
+        }
+    }
     if (last_page) eng->page_index = eng->page_count - 1;
-    else eng->page_index = find_page_for_offset(eng, pos->offset);
+    else eng->page_index = artwork_only?0:find_page_for_offset(eng, pos->offset);
 
     turn_mark(TT_PAGE);
     if (!materialize_page(eng, &opt)) {
@@ -1882,7 +2123,7 @@ bool reader_engine_load(reader_engine_t *eng, const char *path, const mogo_page_
     prepare_page_images(eng, &doc, (uint16_t)pos->chapter);
     /* Only speculative reads borrow this index. Foreground loads always
      * reopen normally. Check the book fingerprint before first use. */
-    if (sd.zip && src->resident && src->epub && eng->chapter_count > 1 &&
+    if (sd.zip && src->resident && src->epub && (eng->chapter_count > 1 || eng->page_count > 1) &&
         mogo_available() >= 3u * 1024u * 1024u && re_zip_park(sd.zip)) {
         eng->warm_zip = sd.zip;
         sd.zip = NULL;
@@ -1913,17 +2154,91 @@ bool reader_engine_reflow(reader_engine_t *eng, const char *path, const mogo_pag
     return true;
 }
 
+/* The caller holds the storage lock and has checked the source/session.
+ * Never reuse a projection after a style change or an archive replacement. */
+bool reader_engine_seek_cached(reader_engine_t *e,const char *path,const mogo_page_source_t *src,
+                               mogo_position_t pos,const mogo_type_t *type,const reader_format_t *fmt,unsigned font_gen) {
+    if (!e || !e->valid || !e->is_epub || !e->has_pos_map || !src || !src->resident || !src->epub ||
+        !path || !type || strcmp(path,e->book_path) || pos.chapter!=e->chapter_index ||
+        src->start!=e->chapter_start || src->end!=e->chapter_end || pos.offset>=src->len ||
+        font_gen!=e->font_gen || reader_engine_style_sig(type,fmt,font_gen)!=e->style_sig) return false;
+    while (re_chapter_pending(&e->chapter) && e->page_offsets[e->page_count-1]<=pos.offset)
+        if (!reader_engine_paginate(e,type,fmt,locate_batch(e,pos.offset),NULL,NULL)) return false;
+    uint32_t target=find_page_for_offset(e,pos.offset);
+    if (target!=e->page_index && !reader_engine_goto_page(e,path,src,target,type,fmt,NULL)) return false;
+    reader_engine_note_close(e);
+    e->seek_pair=target>0 && target+1<e->page_count && re_chapter_progressive(&e->chapter);
+    return true;
+}
+
+/* Keep one previous and one speculative scratch view. Only rotate after
+ * reconstruction and any required archive open have both succeeded. */
+static bool progressive_goto(reader_engine_t *e,const char *path,const mogo_page_source_t *src,uint32_t page,
+                             const mogo_type_t *type,const reader_format_t *fmt) {
+    if (page==e->page_index) return true;
+    const re_page_t *target=re_chapter_page(&e->chapter,page);
+    re_chapter_view_t scratch={0}, *take=NULL;
+    scoped_doc_t sd={.is_epub=true};
+    re_doc_t doc={0};
+    if (!target) {
+        if (e->ahead.page && e->ahead_index==page) take=&e->ahead;
+        else if (e->behind.page && e->behind_index==page) take=&e->behind;
+        else {
+            metrics_ctx_t mc={.fragment=(uint16_t)e->chapter_index};
+            re_chapter_options_t opt;
+            fill_options(type,fmt,&sd,&mc,&opt);
+            if (re_chapter_materialize(&e->chapter,page,&opt,&scratch)!=MOGO_OK) return false;
+            take=&scratch;
+        }
+        target=take->page;
+    }
+    bool needs_art=e->decode && !page_art_ready(e,target);
+    if (needs_art && !scoped_open(&sd,path,src,NULL,&doc)) {
+        re_arena_reset(&scratch.storage);
+        return false;
+    }
+    re_chapter_view_t next={0};
+    if (take) {
+        next=*take;
+        *take=(re_chapter_view_t){0};
+    }
+    release_view(e,&e->behind);
+    e->behind=e->materialized;
+    e->behind_index=e->page_index;
+    e->materialized=next;
+    e->page_index=page;
+    if (needs_art) {
+        prepare_page_images(e,&doc,(uint16_t)e->chapter_index);
+        scoped_close(&sd);
+    }
+    return true;
+}
+
 bool reader_engine_goto_page(reader_engine_t *eng, const char *path, const mogo_page_source_t *src,
                              uint32_t page, const mogo_type_t *type, const reader_format_t *fmt,
                              mogo_position_t *out_pos) {
-    if (!eng || !eng->valid || page >= eng->page_count) return false;
+    if (!eng || !eng->valid || page>=RE_CHAPTER_PAGE_LIMIT) return false;
     turn_mark(TT_READY);
     turn_mark(TT_DATA);
+    if (re_chapter_pending(&eng->chapter) && page+1>=eng->page_count) {
+        if (!reader_engine_paginate(eng,type,fmt,page+FIRST_BATCH-eng->page_count,NULL,NULL)) return false;
+    }
+    if (page>=eng->page_count) return false;
     reader_engine_note_close(eng);
+    /* The foreground already holds the card lock. Finish a valid partial
+     * read once, then let the normal missing-image path handle any failure. */
+    if (eng->adjacent_art && page==eng->art_target && src && src->epub && src->resident &&
+        path && !strcmp(path,eng->book_path)) {
+        if (reader_engine_art_reading(eng)) resume_art(&eng->adjacent_art,path,NULL,NULL);
+        while (eng->adjacent_art) reader_engine_step_art(&eng->adjacent_art,&eng->images);
+    }
+    drop_adjacent_art(eng);
     const re_page_t *retained = re_chapter_page(&eng->chapter, page);
     /* The caller verified the card session and source. No archive is
      * needed for retained pages whose illustrations are all resident. */
-    if (retained && page_art_ready(eng, retained)) {
+    if (re_chapter_progressive(&eng->chapter)) {
+        if (!progressive_goto(eng,path,src,page,type,fmt)) return false;
+    } else if (retained && page_art_ready(eng,retained)) {
         turn_mark(TT_OPEN);
         turn_mark(TT_FONTS);
         turn_mark(TT_LAYOUT);
@@ -2597,6 +2912,81 @@ struct reader_preview {
     uint8_t bits[MOGO_PIXELS / 2];
 };
 
+/* Pointer identity is a preview key. Invalidate every borrower before
+ * the arena can recycle an address for another page of this chapter. */
+static void release_view(reader_engine_t *eng,re_chapter_view_t *view) {
+    if (view->page) {
+        struct reader_preview *slots[]={eng->preview,eng->recent[0],eng->recent[1]};
+        for (unsigned i=0;i<3;i++)
+            if (slots[i] && slots[i]->cursor.page==view->page) slots[i]->cursor.page=NULL;
+    }
+    re_arena_reset(&view->storage);
+    *view=(re_chapter_view_t){0};
+}
+
+/* A rendered page can be backed by a recent slot as well as the live
+ * canvas. Only the exact current page is replaceable without losing a turn. */
+static bool displayed_copy(const reader_engine_t *eng, const struct reader_preview *p) {
+    return p && p->done && p->owner == eng->chapter.data && p->cursor.page &&
+           p->cursor.page == active_page_ptr(eng);
+}
+
+bool reader_engine_reserve_space(reader_engine_t *eng) {
+    /* Protect both directions while paging inside a long chapter. No
+     * neighbor map is due until we actually approach a chapter edge. */
+    if ((re_chapter_progressive(&eng->chapter) || (eng->is_epub && eng->page_index>=2)) &&
+        (re_chapter_pending(&eng->chapter) || eng->page_index+2<eng->page_count) &&
+        mogo_available()>=EDGE_SPARE) {
+        /* Reserve before the display driver borrows its transient buffers.
+         * Otherwise speculative work may evict the immediate reverse page. */
+        if (!eng->preview && eng->recent[0] && eng->recent[1] &&
+            mogo_available()>=EDGE_SPARE+RE_ARENA_REPLAY_PAGE_BUDGET+sizeof(*eng->preview)) {
+            eng->preview=mogo_alloc(sizeof(*eng->preview));
+            if (eng->preview) {
+                eng->preview->cursor.page=NULL;
+                eng->preview->owner=NULL;
+                eng->preview->done=false;
+            }
+        }
+        return true;
+    }
+    size_t need = 2560u * 1024u;
+    if (eng->is_epub && eng->chapter_count > 1)
+        need = eng->warm_zip ? EDGE_SPARE + EDGE_MAP_BYTES + EDGE_MIN_LAYOUT : 4u * 1024u * 1024u;
+    if (mogo_available() >= need) return true;
+    /* Keep both chapter layouts and the immediate reverse page. The far
+     * edge can reconstruct its pixels when the reading direction changes. */
+    struct reader_boundary *far = eng->other.boundary;
+    if (far && far->view.preview && eng->page_count > 2 &&
+        (eng->other.index < eng->chapter_index ? eng->page_index > 1 :
+         eng->page_index + 2 < eng->page_count)) {
+        mogo_free(far->view.preview);
+        far->view.preview = NULL;
+        if (mogo_available() >= need) return true;
+    }
+    /* The currently displayed pixels become the reverse page on the next
+     * turn. Charge the chapter map and layout only in edge_room(), where
+     * they are actually requested, not on every poll of an open book. */
+    if (eng->warm_zip && mogo_available() >= EDGE_SPARE) return true;
+    if (displayed_copy(eng, eng->recent[0])) {
+        mogo_free(eng->recent[0]);
+        eng->recent[0] = eng->recent[1];
+        eng->recent[1] = NULL;
+    }
+    return mogo_available() >= (eng->warm_zip ? EDGE_SPARE : need);
+}
+
+/* The live canvas and hit map already own a copy of this page. A recent
+ * slot can also hold the next page on reversal, so check both identities. */
+static size_t release_displayed_copy(reader_engine_t *eng, size_t need, size_t available) {
+    struct reader_preview *p = eng->recent[0];
+    if (!p || available >= need || need - available > sizeof(*p) ||
+        !displayed_copy(eng, p)) return available;
+    eng->recent[0] = NULL;
+    mogo_free(p);
+    return mogo_available();
+}
+
 static void discard_return_pages(reader_engine_t *eng) {
     struct reader_preview **slots[] = { &eng->preview, &eng->recent[0], &eng->recent[1] };
     for (unsigned i = 0; i < 3; ++i) {
@@ -2624,6 +3014,46 @@ static bool preview_matches(const struct reader_preview *p, const re_page_t *pag
     return p && page && p->cursor.page == page && p->weight == weight;
 }
 
+#ifdef MOGO_ACPU_FONT
+typedef struct {
+    font_plan_t plan;
+    bool book_fonts;
+} preview_plan_t;
+
+static mogo_result_t plan_text(void *ctx, const re_page_t *page, const re_paint_cmd_t *cmd) {
+    preview_plan_t *p = ctx;
+    if (cmd->kind != RE_PAINT_TEXT_RUN ||
+        (cmd->flags & (RE_PAINT_CLASSIC_HEADING | RE_PAINT_COLLAPSED_SPACE |
+                       RE_PAINT_GENERATED_HYPHEN | RE_PAINT_TAB))) return MOGO_OK;
+    const re_style_t *s = re_css_style(re_page_styles(page), cmd->node);
+    if (!s || (p->book_fonts && font_family_embedded((uint32_t)s->value[RE_CSS_FONT_FAMILY])))
+        return MOGO_OK;
+    const re_node_t *n = re_dom_node(re_page_dom(page), cmd->node);
+    if (!n || cmd->offset > n->text_len || cmd->length > n->text_len - cmd->offset) return MOGO_OK;
+    const char *src = re_dom_text(re_page_dom(page), cmd->node) + cmd->offset;
+    unsigned px = style_px(s);
+    for (size_t i = 0; i < cmd->length;) {
+        uint32_t cp;
+        size_t step = re_utf8_read_scalar(src + i, cmd->length - i, &cp);
+        if (!step || step > cmd->length - i) break;
+        i += step;
+        /* Give the worker a lead while the local painter handles the first lines. */
+        if (++p->plan.seen > 32) font_prefetch_add(&p->plan, cp, px);
+        if (p->plan.seen >= 240 || p->plan.count == FONT_BATCH) return MOGO_ERR_NOT_FINISHED;
+    }
+    return MOGO_OK;
+}
+static void plan_preview(const re_page_t *page, bool book_fonts) {
+    preview_plan_t plan = { .book_fonts = book_fonts };
+    if (!font_prefetch_begin(&plan.plan)) return;
+    re_paint_cursor_t cursor;
+    re_paint_begin(page, &cursor);
+    bool done;
+    mogo_result_t rc = re_paint_replay(&cursor, 256, plan_text, &plan, &done);
+    font_prefetch_submit(&plan.plan, rc == MOGO_OK || rc == MOGO_ERR_NOT_FINISHED);
+}
+#endif
+
 static bool warm_page(reader_engine_t *eng, const re_page_t *page, const re_chapter_data_t *owner,
                       const mogo_type_t *type, const reader_format_t *fmt, int weight) {
     if (!page || (!preview_matches(eng->preview, page, weight) && !page_art_ready(eng, page))) {
@@ -2641,7 +3071,8 @@ static bool warm_page(reader_engine_t *eng, const re_page_t *page, const re_chap
         if (!p) {
             unsigned i = eng->recent[1] ? 1 : 0;
             p = eng->recent[i];
-            eng->recent[i] = NULL;
+            if (!i) eng->recent[0] = eng->recent[1];
+            eng->recent[1] = NULL;
         }
         if (!p) return false;
         eng->preview = p;
@@ -2655,6 +3086,9 @@ static bool warm_page(reader_engine_t *eng, const re_page_t *page, const re_chap
         /* Include every possible overhang above the body in the damage. */
         int top = clamp_i(p->pc.oy, 0, MOGO_HEIGHT);
         p->canvas.dirty = (mogo_rect_t){0, top, MOGO_WIDTH, MOGO_HEIGHT - top};
+#ifdef MOGO_ACPU_FONT
+        plan_preview(page, eng->book_fonts_enabled);
+#endif
         re_paint_begin(page, &p->cursor);
         p->weight = weight;
         p->done = p->stopped = false;
@@ -2668,12 +3102,92 @@ static bool warm_page(reader_engine_t *eng, const re_page_t *page, const re_chap
     return !p->done && !p->stopped;
 }
 
+/* On a cold open there is no previous speculative frame to move into
+ * recent[]. Start in the normal private buffer so the very first direction
+ * change can reuse this page too. release_view invalidates scratch keys. */
+void reader_engine_prepare_open(reader_engine_t *eng, const mogo_type_t *type,
+                                const reader_format_t *fmt, int weight) {
+    if (!eng->valid || eng->preview || eng->recent[0] ||
+        mogo_available() < EDGE_SPARE + EDGE_MAP_BYTES + EDGE_MIN_LAYOUT +
+                           2 * sizeof(struct reader_preview)) return;
+    const re_page_t *page = active_page_ptr(eng);
+    if (page) warm_page(eng, page, eng->chapter.data, type, fmt, weight);
+}
+
 bool reader_engine_warm_adjacent(reader_engine_t *eng, const mogo_type_t *type,
-                                 const reader_format_t *fmt, int weight, bool backward) {
+                                 const reader_format_t *fmt, int weight, bool backward, size_t before_scan) {
     if (!eng || !eng->valid || !type) return false;
     uint32_t index = backward ? eng->page_index - 1 : eng->page_index + 1;
     const re_page_t *page = backward && !eng->page_index ? NULL : re_chapter_page(&eng->chapter, index);
+    if (!page && eng->behind.page && eng->behind_index==index) page=eng->behind.page;
+    if (!page && index<eng->page_count && re_chapter_progressive(&eng->chapter)) {
+        if (!eng->ahead.page || eng->ahead_index!=index) {
+            /* Only a preallocated bitmap and a bounded same-chapter view
+             * can use the pre-submit sample. Never relax idle admission. */
+            bool reserved=eng->preview && before_scan>=EDGE_SPARE+RE_ARENA_REPLAY_PAGE_BUDGET;
+            size_t spare=reserved ? SCAN_PAGE_SPARE : EDGE_SPARE;
+            if (mogo_available()<spare+RE_ARENA_REPLAY_PAGE_BUDGET) return false;
+            scoped_doc_t sd={.is_epub=true};
+            metrics_ctx_t mc={.fragment=(uint16_t)eng->chapter_index};
+            re_chapter_options_t opt;
+            fill_options(type,fmt,&sd,&mc,&opt);
+            opt.arena_budget=RE_ARENA_REPLAY_PAGE_BUDGET;
+            release_view(eng,&eng->ahead);
+            if (re_chapter_materialize(&eng->chapter,index,&opt,&eng->ahead)!=MOGO_OK) return false;
+            eng->ahead_index=index;
+        }
+        page=eng->ahead.page;
+    }
     return warm_page(eng, page, eng->chapter.data, type, fmt, weight);
+}
+
+/* Before a normal turn, behind holds the immediate return page. A seek
+ * leaves the old, usually distant position there. Reuse that single arena
+ * without invalidating ahead, and never displace the forward bitmap. */
+bool reader_engine_warm_seek_back(reader_engine_t *e,const mogo_type_t *type,
+                                  const reader_format_t *fmt,int weight) {
+    if (!e || !type || !e->valid || !e->seek_pair || !e->page_index ||
+        e->page_index+1>=e->page_count || e->adjacent_art || mogo_available()<EDGE_SPARE)
+        return false;
+    const re_page_t *forward=near_page(e,e->page_index+1);
+    if (!preview_matches(e->preview,forward,weight) || !e->preview->done) return false;
+    uint32_t index=e->page_index-1;
+    const re_page_t *page=near_page(e,index);
+    if (!page) {
+        if (mogo_available()<EDGE_SPARE+RE_ARENA_REPLAY_PAGE_BUDGET) return false;
+        scoped_doc_t sd={.is_epub=true};
+        metrics_ctx_t mc={.fragment=(uint16_t)e->chapter_index};
+        re_chapter_options_t opt;
+        fill_options(type,fmt,&sd,&mc,&opt);
+        opt.arena_budget=RE_ARENA_REPLAY_PAGE_BUDGET;
+        release_view(e,&e->behind);
+        if (re_chapter_materialize(&e->chapter,index,&opt,&e->behind)!=MOGO_OK) {
+            e->seek_pair=false;
+            return false;
+        }
+        e->behind_index=index;
+        page=e->behind.page;
+    }
+    if (!page || !page_art_ready(e,page)) return false;
+    unsigned slot=preview_matches(e->recent[0],page,weight) || !e->recent[0]?0:1;
+    struct reader_preview *back=e->recent[slot];
+    if (back && displayed_copy(e,back)) return false;
+    if (!back) {
+        if (mogo_available()<EDGE_SPARE+sizeof(*back)) return false;
+        back=mogo_alloc(sizeof(*back));
+        if (!back) return false;
+        back->cursor.page=NULL;
+    }
+    /* warm_page must always have a private slot, even under pressure.
+     * A partial cursor remains usable through reader_engine_use_preview. */
+    struct reader_preview *saved=e->preview;
+    e->recent[slot]=NULL;
+    e->preview=back;
+    bool more=warm_page(e,page,e->chapter.data,type,fmt,weight);
+    e->recent[slot]=e->preview;
+    e->preview=saved;
+    if (!more) e->seek_pair=false;
+    return more;
 }
 
 unsigned reader_engine_edge_stage(const reader_engine_t *eng) {
@@ -2689,7 +3203,14 @@ bool reader_engine_warm_boundary(reader_engine_t *eng, const mogo_type_t *type,
     if (!eng || !eng->valid || !eng->edge.boundary || !type) return false;
     if (eng->edge.art) {
         if (eng->edge.art->cursor) return false;
-        step_art(eng);
+        re_img_key_t key = eng->edge.art->key;
+        reader_engine_step_art(&eng->edge.art, &eng->images);
+        re_img_view_t view;
+        if (!eng->edge.art && !re_img_cache_find(&eng->images, key, &view)) {
+            eng->edge.art_done = false;
+            eng->edge.art_retry_free = 0;
+            eng->edge.art_block = art_fits(&eng->images, key) ? ART_FAILED : ART_FULL;
+        }
         return true;
     }
     if (!eng->edge.art_done) return false;
@@ -2707,13 +3228,15 @@ bool reader_engine_warm_boundary(reader_engine_t *eng, const mogo_type_t *type,
         v->preview = NULL;
     }
     eng->edge.boundary->image_generation = eng->images.counter;
-    /* The detached view cannot see the parent's recent pages. Reuse the
-     * oldest buffer instead of allocating into the display reserve. */
-    if (!v->preview && eng->recent[1] && page_art_ready(v, page) &&
-        mogo_available() < EDGE_SPARE + sizeof(*v->preview)) {
-        v->preview = eng->recent[1];
-        eng->recent[1] = NULL;
-        v->preview->cursor.page = NULL;
+    /* A speculative boundary may use spare space above the hard reserve.
+     * Do not steal the displayed copy just to reserve a second map. */
+    if (!v->preview && page_art_ready(v, page)) {
+        size_t free_bytes = mogo_available();
+        if (free_bytes < EDGE_SPARE + sizeof(*v->preview) && eng->recent[1] && edge_near(eng)) {
+            v->preview = eng->recent[1];
+            eng->recent[1] = NULL;
+        }
+        if (v->preview) v->preview->cursor.page = NULL;
     }
     bool more = warm_page(v, page, eng->edge.chapter.data, type, fmt, weight);
     v->images = (re_img_cache_t){0};
@@ -2739,6 +3262,7 @@ bool reader_engine_cross(reader_engine_t *eng, const char *path, mogo_page_sourc
     if (last ? (eng->page_index || pos->chapter + 1 != eng->chapter_index) :
                (eng->page_index + 1 != eng->page_count || pos->chapter != eng->chapter_index + 1))
         return false;
+    drop_adjacent_art(eng);
     if (eng->other.chapter.data && eng->other.index == pos->chapter) swap_edges(eng);
     struct reader_boundary *b = eng->edge.boundary;
     if (!b || !eng->edge.chapter.data || b->book != src->epub || eng->edge.index != pos->chapter)
@@ -2751,8 +3275,8 @@ bool reader_engine_cross(reader_engine_t *eng, const char *path, mogo_page_sourc
         turn_mark(TT_DATA);
         turn_mark(TT_IMAGES);
         if (eng->edge.art->cursor)
-            receive_art(eng, re_zip_cursor_resume(eng->edge.art->cursor, path, NULL, NULL));
-        while (eng->edge.art) step_art(eng);
+            resume_art(&eng->edge.art, path, NULL, NULL);
+        while (eng->edge.art) reader_engine_step_art(&eng->edge.art, &eng->images);
     }
     v->images = eng->images;
     bool ready = page_art_ready(v, page);
@@ -2765,11 +3289,26 @@ bool reader_engine_cross(reader_engine_t *eng, const char *path, mogo_page_sourc
     reader_engine_note_close(eng);
     /* The far side of the old chapter is no longer adjacent. */
     drop_other(eng);
-    bool retain = eng->chapter.storage.committed <= 1024u * 1024u &&
-                  eng->chapter_end <= 64u * 1024u && mogo_available() >= 3u * 1024u * 1024u &&
-                  re_chapter_page(&eng->chapter, eng->page_index);
-    re_arena_reset(&eng->materialized.storage);
-    eng->materialized = (re_chapter_view_t){0};
+    /* Count scratch space before deciding whether a reverse turn can
+     * reuse the chapter. Prefer its text and layout over an older frame. */
+    mogo_free(eng->preview);
+    eng->preview = NULL;
+    const size_t return_space = 3u * 1024u * 1024u;
+    bool eligible = eng->chapter.storage.committed <= 1024u * 1024u &&
+                    eng->chapter_end <= 64u * 1024u &&
+                    re_chapter_page(&eng->chapter, eng->page_index);
+    size_t available = mogo_available();
+    if (eligible && available < return_space && eng->recent[1] &&
+        return_space - available <= sizeof(*eng->recent[1]) &&
+        eng->recent[1]->cursor.page != page) {
+        mogo_free(eng->recent[1]);
+        eng->recent[1] = NULL;
+        available = mogo_available();
+    }
+    bool retain = eligible && available >= return_space;
+    release_view(eng,&eng->materialized);
+    release_view(eng,&eng->ahead);
+    release_view(eng,&eng->behind);
     exchange_bytes(&eng->chapter, &eng->edge.chapter, sizeof eng->chapter);
     exchange_bytes(&src->bytes, &b->bytes, sizeof src->bytes);
 #define SWAP_FIELD(field) exchange_bytes(&eng->field, &v->field, sizeof eng->field)
@@ -2786,10 +3325,11 @@ bool reader_engine_cross(reader_engine_t *eng, const char *path, mogo_page_sourc
 #undef SWAP_FIELD
     src->len = src->source_size = src->end = eng->chapter_end;
     eng->edge.index = v->chapter_index;
+    eng->edge.art_retry_free = 0;
+    eng->edge.art_block = ART_CLEAR;
     eng->edge.returning = eng->edge.art_done = true;
     eng->edge.tried = false;
     ++eng->generation;
-    mogo_free(eng->preview);
     eng->preview = v->preview;
     v->preview = NULL;
     if (eng->preview) eng->preview->pc.eng = eng;
@@ -2866,6 +3406,12 @@ bool reader_engine_paint(reader_engine_t *eng, mogo_canvas_t *c, const mogo_type
                          const reader_format_t *fmt, bool dark, mogo_page_map_t *map) {
     const re_page_t *page = active_page_ptr(eng);
     if (!page || !c || !type) return false;
+#ifdef MOGO_ACPU_FONT
+    /* A cold foreground miss can overlap later glyphs with the first lines.
+     * The local renderer never waits for the worker. */
+    if (map && (!eng->preview || eng->preview->cursor.page != page))
+        plan_preview(page, eng->book_fonts_enabled);
+#endif
     paint_ctx_t pc = paint_context(eng, c, type, fmt, dark, map);
     re_paint_cursor_t cur;
     re_paint_begin(page, &cur);
@@ -3139,6 +3685,7 @@ bool reader_engine_note_jump(reader_engine_t *eng, const char *path, const mogo_
     reader_engine_note_close(eng);
     mogo_position_t p = { landing.fragment, 0 };
     if (!reader_engine_load(eng, path, src, &p, type, fmt, eng->font_gen, false)) return false;
+    if (!reader_engine_paginate(eng,type,fmt,RE_CHAPTER_PAGE_LIMIT,NULL,NULL)) return false;
     uint32_t located = 0;
     if (re_chapter_locate(&eng->chapter, &landing, &located) && located < eng->page_count)
         (void)reader_engine_goto_page(eng, path, src, located, type, fmt, &p);
@@ -3178,6 +3725,7 @@ bool reader_engine_return_back(reader_engine_t *eng, const char *path, const mog
     if (!eng || !re_nav_peek(&eng->nav_stack, &origin)) return false;
     mogo_position_t p = { origin.fragment, 0 };
     if (!reader_engine_load(eng, path, src, &p, type, fmt, eng->font_gen, false)) return false;
+    if (!reader_engine_paginate(eng,type,fmt,RE_CHAPTER_PAGE_LIMIT,NULL,NULL)) return false;
     uint32_t located = 0;
     if (re_chapter_locate(&eng->chapter, &origin, &located) && located < eng->page_count)
         (void)reader_engine_goto_page(eng, path, src, located, type, fmt, &p);

@@ -25,6 +25,8 @@
 #include "ui_settings_internal.h"
 #include "ui_scale.h"
 #include "font_source.h"
+#include "font_metadata.h"
+#include "mogo_memory.h"
 #include "font_download.h"
 #include "net/wlan_service.h"
 #include "services/device_log.h"
@@ -219,6 +221,31 @@ static uint64_t measure_index(crf_glyph *out,unsigned count,uint8_t *pixels) {
     }
     return after.read_calls-before.read_calls;
 }
+static void check_table_blocks(bool ready) {
+    const font_source_t *src=fonts_source(FONT_READER);
+    crf_font_tables t;
+    assert(crf_get_tables(src->context,&t));
+    reader_face_t face;
+    fonts_snapshot(&face);
+    FILE *f=fopen(face.path,"rb");
+    assert(f);
+    unsigned char data[CRF_CACHE_BLOCK_BYTES],expected[CRF_CACHE_BLOCK_BYTES];
+    crf_font_identity stale=src->id;
+    ++stale.generation;
+    unsigned hits=0;
+    for (uint32_t pos=0;pos+sizeof data<=src->id.file_size;pos+=sizeof data) {
+        if (!fonts_table_copy(&src->id,pos,data,sizeof data)) continue;
+        assert(ready && !fonts_table_copy(&stale,pos,data,sizeof data));
+        assert(!fseek(f,pos,SEEK_SET) && fread(expected,1,sizeof data,f)==sizeof data);
+        assert(!memcmp(data,expected,sizeof data));
+        ++hits;
+    }
+    assert(!fonts_table_copy(&src->id,t.loca.offset+t.loca.length-1,data,2));
+    assert(!fonts_table_copy(&src->id,t.glyf.offset,data,sizeof data));
+    assert(ready ? hits>0 : !hits);
+    fclose(f);
+}
+
 static void test_index(void) {
     enum { COUNT=1024 };
     static crf_glyph cold[COUNT],hot[COUNT];
@@ -227,14 +254,29 @@ static void test_index(void) {
     for (unsigned pass=0;pass<2;pass++) {
         fonts_init();
         assert(!fonts_index_percent());
+        /* Reproduce the dashboard free-space band where the old 5 MiB
+         * reserve prevented the reader from getting a measurement index. */
+        mogo_host_available=4u*1024*1024;
+        assert(!fonts_warm_index() && !fonts_resume_index());
+        mogo_host_available=5143u*1024;
+        assert(fonts_warm_index());
+        const font_source_t *src=fonts_source(FONT_READER);
+        crf_font_tables t;
+        uint8_t chunk[4];
+        assert(crf_get_tables(src->context,&t));
+        assert(!fonts_table_copy(&src->id,t.cmap.offset,chunk,sizeof chunk));
+        fonts_end_frame();
+        if (pass) mogo_host_available=3u*1024*1024;
         unsigned limit=1500;
-        while (fonts_warm_index()) {
+        while (pass?fonts_resume_index():fonts_warm_index()) {
             assert(--limit);
             fonts_end_frame();
             if (pass==0 && fonts_index_percent()>=35) break;
         }
         unsigned percent=fonts_index_percent();
+        mogo_host_available=SIZE_MAX;
         assert(pass?percent==100:(percent>=35 && percent<100));
+        check_table_blocks(true);
         memset(b,0,sizeof b);
         uint64_t reads=measure_index(hot,COUNT,b);
         assert(!memcmp(cold,hot,sizeof cold) && !memcmp(a,b,sizeof a));
@@ -243,6 +285,7 @@ static void test_index(void) {
                percent,(unsigned long long)baseline,(unsigned long long)reads);
     }
     fonts_trim_index();
+    check_table_blocks(false);
     assert(!fonts_index_percent() && fonts_warm_index());
     fonts_end_frame();
     fonts_init();

@@ -15,6 +15,7 @@ void fonts_end_frame(void);
 void fonts_trim_masks(void);
 void fonts_trim_index(void);
 bool fonts_warm_index(void); /* UI idle only, under the storage lock. */
+bool fonts_resume_index(void); /* Same lock, no new index allocation. */
 unsigned fonts_index_percent(void);
 bool fonts_poll(void);
 void fonts_scan(void);

@@ -5,6 +5,25 @@
 | 目标硬件、模块边界、工具链和构建入口 | [项目架构](ARCHITECTURE.md) |
 | 当前能力、实现状态和验收证据 | [功能全景](FEATURES.md) |
 | 提交标题、分类顺序和验证要求 | [提交规范](COMMIT_CONVENTION.md) |
+| X7pro 阅读与切页优化收尾 | [诊断清理](changes/20261226-x7p-reader-clean.md) · [无诊断构建与回归](validation/20261226-x7p-reader-clean.md) |
+| X7pro 跨章大图预读、字体表复用和长章跳转 | [变更](changes/20261226-x7p-reader-retry.md) · [验证](validation/20261226-x7p-reader-retry.md) · [预绘](ARCHITECTURE.md#阅读翻页优化) |
+| X7pro 进度跳转后双向预绘与恢复定位 | [变更](changes/20261226-x7p-reader-seek.md) · [验证](validation/20261226-x7p-reader-seek.md) · [排版](ARCHITECTURE.md#长章渐进排版) |
+| X7pro 同章 PNG 预读、回翻和慢帧输入 | [变更](changes/20261226-x7p-reader-art.md) · [验证](validation/20261226-x7p-reader-art.md) · [预绘](ARCHITECTURE.md#阅读翻页优化) |
+| X7pro 图文与竖排渐进分页、同章跳转 | [变更](changes/20261226-x7p-reader-mixed.md) · [验证](validation/20261226-x7p-reader-mixed.md) · [排版边界](ARCHITECTURE.md#长章渐进排版) |
+| X7pro 合集目录与长章渐进排版 | [变更](changes/20261226-x7p-reader-large.md) · [验证](validation/20261226-x7p-reader-large.md) · [排版边界](ARCHITECTURE.md#长章渐进排版) |
+| X7pro 冷绘、换向和连续点击 | [变更](changes/20261226-x7p-reader-first.md) · [验证](validation/20261226-x7p-reader-first.md) |
+| X7pro 阅读缓存与字形调度 | [变更](changes/20261226-x7p-reader-balance.md) · [验证](validation/20261226-x7p-reader-balance.md) · [调度](ARCHITECTURE.md#副核字形预热) |
+| X7pro 首页大图分段预热 | [变更](changes/20261226-x7p-png-idle.md) · [验证](validation/20261226-x7p-png-idle.md) · [分段预热](ARCHITECTURE.md#首页大图分段预热) |
+| X7pro 副核字形预热 | [变更](changes/20261226-x7p-acpu.md) · [验证](validation/20261226-x7p-acpu.md) · [调度](ARCHITECTURE.md#副核字形预热) |
+| X7pro 主核扩容与副核分工 | [变更](changes/20261226-x7p-heap-plus.md) · [实机容量](validation/20261226-x7p-heap-plus.md) · [原厂对照及方案](plans/20261226-x7p-acpu.md) |
+| X7pro 的 16 MiB PSRAM 去向 | [排查结论](changes/20261226-x7p-psram.md) · [分区、休眠和离线扩容对照](validation/20261226-x7p-psram.md) |
+| X7pro 章首回翻与内存诊断 | [应用堆内存诊断](ARCHITECTURE.md#应用堆内存诊断) · [验证](validation/20261226-x7p-reader-boundary.md) · [变更](changes/20261226-x7p-reader-boundary.md) |
+| X7pro 跨章预排与字体索引 | [阅读翻页优化](ARCHITECTURE.md#阅读翻页优化) · [验证](validation/20261226-x7p-reader-priority.md) · [变更](changes/20261226-x7p-reader-priority.md) |
+| X7pro 关书后切页缓存复用 | [题头保留条件](ARCHITECTURE.md#题头缓存与后台补刷) · [空闲计数](ARCHITECTURE.md#主页空闲预热与目录计数) · [验证](validation/20261226-x7p-page-return.md) · [变更](changes/20261226-x7p-page-return.md) |
+| X7pro 主页切换提速第三阶段 | [书架预热](ARCHITECTURE.md#主页空闲预热与目录计数) · [题头局部更新](ARCHITECTURE.md#题头缓存与后台补刷) · [验证](validation/20261226-x7p-page-idle.md) · [变更](changes/20261226-x7p-page-idle.md) |
+| X7pro 主页切换提速第二阶段 | [预热与计数](ARCHITECTURE.md#主页空闲预热与目录计数) · [验证](validation/20261226-x7p-page-warm.md) · [变更](changes/20261226-x7p-page-warm.md) |
+| X7pro 主页切换提速 | [题头缓存与后台补刷](ARCHITECTURE.md#题头缓存与后台补刷) · [验证](validation/20261226-x7p-page-fast.md) · [变更](changes/20261226-x7p-page-fast.md) |
+| X7pro 子页与返回耗时 | [优化方案](plans/20261226-x7p-page-latency.md) · [历史计时说明](ARCHITECTURE.md#子页及返回计时) · [诊断验证](validation/20261226-x7p-page-trace.md) · [变更](changes/20261226-x7p-page-trace.md) |
 | X7pro 官网烧录界面与公开测试通道 | [构建与核验](validation/20261225-x7p-beta.md) · [变更](changes/20261225-x7p-beta.md) |
 | X7pro 从未知固件切换（离线候选） | [迁移方案](plans/20261225-x7p-cross-flash.md) · [离线验证](validation/20261225-x7p-cross-flash.md) · [记录](changes/20261225-x7p-cross-flash.md) |
 | X7pro 移植与交付 | [阶段计划](plans/x7p.md) · [本地验证](validation/20261221-x7p.md) · [变更](changes/20261221-x7p-port.md) |

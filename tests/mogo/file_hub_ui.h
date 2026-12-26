@@ -11,7 +11,8 @@ static void touch_file(const char *path,const char *body) {
 static void file_hub_regression(void) {
     assert(!mkdir("files-hub",0700) && !chdir("files-hub") && !mkdir("card",0700));
     int counts[HUB_SHORTCUT_COUNT];
-    file_hub_scan_counts("card",counts);
+    assert(file_hub_scan_counts("card",counts));
+    assert(!file_hub_scan_counts(NULL,counts));
     file_manager_t fm={0};
     for (int i=0;i<HUB_SHORTCUT_COUNT;i++) {
         assert(counts[i]==0);
@@ -39,12 +40,48 @@ static void file_hub_regression(void) {
     has_layout=has_walls=has_recent=has_art=false;
     assert(home_create()); home_process();
     home_t *h=active;
+    bool ready=h->deck.ready;
+    h->deck.ready=true;
+    now+=600;
+    touch_bridge(false);
+    ++now;
+    touch_sample(200,1100);
+    assert(!warm_tabs(h) && !h->hub_warm.offset);
+    native_poll();
+    assert(!warm_tabs(h) && !h->hub_warm.offset);
+    touch_lift(); native_poll();
+    assert(warm_tabs(h) && h->hub_warm.offset);
+    h->deck.ready=ready;
     tap(426,1160);
     assert(h->hub && h->files_home.total==(64ull<<30));
     /* Verify E4P shortcut counts: 2 books (root + 1 subfolder), 1 font, 1 wall, 1 cover, 1 bg, 3 pictures total. */
     assert(h->files_home.counts[0]==2 && h->files_home.counts[1]==1 &&
            h->files_home.counts[2]==1 && h->files_home.counts[3]==1 &&
            h->files_home.counts[4]==1 && h->files_home.counts[5]==3);
+    assert(h->counts_volume==volume_revision && h->counts_session==session);
+    uint32_t old_volume=volume_revision;
+    tap(75,1160);
+    touch_file(BOOK_ROOT "/new.txt","extra");
+    ++volume_revision;
+    unsigned checks=0;
+    assert(!file_hub_probe_counts("card",counts,cancel_probe,&checks) && checks==8);
+    assert(h->files_home.counts[0]==2 && h->counts_volume==old_volume);
+    h->refresh_counts=true;
+    h->background_pending=true;
+    assert(!warm_file_counts(h) && h->refresh_counts);
+    h->background_pending=false;
+    idle_probe_t expired={h,now-150};
+    assert(stop_count_probe(&expired));
+    assert(warm_file_counts(h) && !h->refresh_counts);
+    assert(h->files_home.counts[0]==3 && h->counts_volume==volume_revision);
+    h->refresh_counts=true;
+    assert(!warm_file_counts(h) && !h->refresh_counts);
+    tap(426,1160);
+    assert(h->counts_volume!=old_volume && h->files_home.counts[0]==3);
+    assert(!remove(BOOK_ROOT "/new.txt"));
+    ++volume_revision;
+    tap(75,1160); tap(426,1160);
+    assert(h->files_home.counts[0]==2);
     assert(file_hub_hit(548,284)==HUB_USB && file_hub_hit(238,284)==HUB_NONE);
     tap(130,286); assert(opened_page==N_WIFI_TRANSFER);
     tap(340,286); assert(opened_page==N_HOTSPOT);

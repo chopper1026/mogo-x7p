@@ -81,15 +81,17 @@ bool ui_text_book_font_add(uint32_t family_key,const uint8_t *sfnt,size_t len) {
     return true;
 }
 
+static const book_face_t *book_family(uint32_t family_key) {
+    if (family_key)
+        for (unsigned i=0;i<book_face_count;i++)
+            if (book_faces[i].family_key==family_key) return &book_faces[i];
+    return NULL;
+}
+#ifdef MOGO_ACPU_FONT
+bool font_family_embedded(uint32_t family_key) { return book_family(family_key)!=NULL; }
+#endif
 void ui_text_book_font_select(uint32_t family_key) {
-    active_book_face=NULL;
-    if (!family_key) return;
-    for (unsigned i=0;i<book_face_count;i++) {
-        if (book_faces[i].family_key==family_key) {
-            active_book_face=&book_faces[i];
-            return;
-        }
-    }
+    active_book_face=book_family(family_key);
 }
 
 void ui_text_book_fonts_clear(void) {
@@ -207,6 +209,7 @@ typedef struct {
 static mask_cache_t *system_masks, *chrome_masks, *reader_masks;
 
 void fonts_trim_masks(void) {
+    font_prefetch_cancel();
     mogo_free(reader_masks);
     reader_masks=NULL;
     mogo_free(chrome_masks);
@@ -232,6 +235,11 @@ static mask_entry_t *lookup(mask_cache_t *cache,uint32_t cp,unsigned px,uint32_t
 bool fonts_chrome_cached(uint32_t cp,unsigned px) {
     const font_source_t *source=fonts_source(FONT_READER);
     return lookup(chrome_masks,cp,px,source?source->id.generation:0)!=NULL;
+}
+#endif
+#ifdef MOGO_ACPU_FONT
+bool fonts_reader_cached(uint32_t cp,unsigned px,uint32_t generation) {
+    return lookup(reader_masks,cp,px,generation)!=NULL;
 }
 #endif
 /* One presence byte per eight samples followed by the nonzero A8 values.
@@ -337,6 +345,21 @@ static bool resolve(const font_source_t *source,uint32_t cp,unsigned px,bool pai
     return resolve_with_book(NULL,source,cp,px,paint,g,baseline);
 }
 
+#ifdef MOGO_ACPU_FONT
+/* Check one seed glyph per idle iteration without drawing, filling the mask
+ * ring, or rerouting a missing glyph through the built-in face. */
+bool fonts_verify_glyph(const font_source_t *src,unsigned px,crf_glyph glyph,int baseline,const uint8_t *pixels) {
+    crf_codepoint code={glyph.codepoint,0};
+    crf_glyph local;
+    crf_result r;
+    glyph.bitmap_offset=0;
+    return crf_batch(src->context,&src->id,(crf_style){.size_px=px},&code,1,1,&local,1,
+                     mask,sizeof mask,&r)==CRF_OK && r.completed==1 &&
+           baseline==r.metrics.line_height-r.metrics.base_line && !memcmp(&glyph,&local,sizeof local) &&
+           !memcmp(mask,pixels,local.bitmap_size);
+}
+#endif
+
 /* Adjust the coverage at paint time in sixteenths of a pixel. The shared
  * mask and the measured advance stay unchanged when adjusting strokes. */
 static int coverage(const uint8_t *line,unsigned x,unsigned width,int weight) {
@@ -392,7 +415,12 @@ static int render_glyph_ex(font_role_t role,mogo_canvas_t *c,uint8_t *pixels,uns
 #ifdef MOGO_TAB_TRACE
     uint32_t start=hit?0:native_ms();
 #endif
-    bool resolved=hit || resolve_with_book(bf,source,cp,px,c || pixels,&g,&baseline);
+    bool resolved=hit!=NULL;
+#ifdef MOGO_ACPU_FONT
+    if (!resolved && !bf && source && pool==&reader_masks && (c || pixels))
+        resolved=font_prefetch_take(&source->id,cp,px,&g,&baseline,mask,sizeof mask);
+#endif
+    if (!resolved) resolved=resolve_with_book(bf,source,cp,px,c || pixels,&g,&baseline);
 #ifdef MOGO_TAB_TRACE
     if (!hit) tab_font(native_elapsed(start),0);
 #endif

@@ -47,6 +47,10 @@ typedef void (*shelf_path_cb_t)(const char *old_path,const char *new_path,void *
  * Caller serializes card access with the factory storage lock. */
 void shelf_store_scan(shelf_store_t *s,const char *root,const char *file,
                       const reading_recent_t recent[READING_RECENT]);
+/* Read-only cover candidates. Always release the snapshot, including on
+ * cancellation. It is never a replacement for the foreground catalog. */
+void shelf_store_probe(shelf_store_t *s,const char *root,const char *file,
+                       const reading_recent_t recent[READING_RECENT],bool (*stop)(void *),void *ctx);
 void shelf_store_release(shelf_store_t *s);
 bool shelf_store_change(shelf_store_t *s,unsigned flag,bool value);
 /* Relocate or purge entries in shelf.bin matching old_prefix (exact file or folder prefix). */

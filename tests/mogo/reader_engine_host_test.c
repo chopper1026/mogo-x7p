@@ -2132,6 +2132,60 @@ static uint16_t drift_advance(void *ctx,const re_style_t *style,uint32_t cp) {
     (void)ctx;(void)style;(void)cp;
     return 44;
 }
+static bool fixture_size(void *ctx,uint32_t node_id,const re_dom_image_t *pic,uint16_t *w,uint16_t *h) {
+    ++*(unsigned *)ctx;
+    assert(pic->src && *pic->src);
+    *w=(uint16_t)(160+node_id%30);
+    *h=(uint16_t)(220+node_id%70);
+    return true;
+}
+static void mixed_progress(void) {
+    static const re_doc_ops_t ops={.count=fake_count,.kind=fake_kind,.stream=huge_stream};
+    for (unsigned vertical=0;vertical<2;++vertical) {
+        large_book_t src={.head="<style>td{border:1px solid} figure{margin:3px}</style><body><section><div>",
+            .row="<h3>山中</h3><p>曲径穿过<ruby>杉<rt>shan</rt></ruby>树林，<a href='#lake'>向湖边走。</a></p>"
+                 "<figure><img src='lake.png'/><p>图注</p></figure>"
+                 "<table><tr><td>水位</td><td>一米</td></tr><tr><td>风力</td><td>二级</td></tr></table>"
+                 "<svg viewBox='0 0 240 180'><image href='sky.png'/></svg>"
+                 "<p style='page-break-after:always'>晚霞映在水面。</p>",
+            .tail="<p id=lake>湖边</p></div></section></body>",.count=18,.step=73};
+        re_doc_t doc={.ops=&ops,.state=&src,.format=RE_DOC_EPUB};
+        unsigned probes=0;
+        re_chapter_options_t opt={.style={.book_style=true,.font_px=22},
+            .geometry={.width=247,.height=314,.reading_guides=true},.vertical=vertical,
+            .metrics={.image=fixture_size,.ctx=&probes},.index_on_pressure=true};
+        re_chapter_t whole={0},part={0};
+        assert(re_chapter_load(&whole,&doc,0,RE_CHAPTER_WHOLE,&opt)==MOGO_OK);
+        assert(probes && re_chapter_page_count(&whole)>30);
+        opt.first_pages=3;
+        opt.keep_pages=5;
+        assert(re_chapter_load(&part,&doc,0,RE_CHAPTER_WHOLE,&opt)==MOGO_OK);
+        assert(re_chapter_pending(&part) && re_chapter_page_count(&part)==3);
+        opt.metrics=(re_layout_metrics_t){0}; /* No document access after admission. */
+        unsigned batch=0;
+        while (re_chapter_pending(&part)) {
+            assert(re_chapter_extend(&part,&opt,1+batch%5)==MOGO_OK);
+            assert(++batch<=re_chapter_page_count(&whole));
+        }
+        assert(re_chapter_page_count(&part)==re_chapter_page_count(&whole));
+        re_chapter_view_t view={0};
+        for (uint32_t n=re_chapter_page_count(&whole);n--;) {
+            const re_page_t *expected=re_chapter_page(&whole,n);
+            assert(expected && !!re_chapter_page(&part,n)==(n<5));
+            assert(re_chapter_materialize(&part,n,&opt,&view)==MOGO_OK);
+            assert(paint_digest(view.page)==paint_digest(expected));
+            assert(re_page_hit_count(view.page)==re_page_hit_count(expected));
+            uint32_t x=0,y=0;
+            assert(re_chapter_page_origin(&whole,n,&x)==re_chapter_page_origin(&part,n,&y) && x==y);
+        }
+        printf("PASS: mixed EPUB vertical=%u, %u pages, %u batches, reverse reconstruction\n",
+               vertical,re_chapter_page_count(&part),batch);
+        re_arena_reset(&view.storage);
+        re_chapter_reset(&whole);
+        re_chapter_reset(&part);
+        assert(!blocks);
+    }
+}
 static void long_justified_chapter(void) {
     static const char line[]="雨后沿着河岸散步远处的灯一盏盏亮起来";
     char row[512];
@@ -2163,6 +2217,37 @@ static void long_justified_chapter(void) {
     assert(commands*sizeof(re_paint_cmd_t)>options.arena_budget && chapter.storage.committed<=options.arena_budget);
     replay_fixture_t replay={.full=&chapter};
     assert(re_chapter_replay_index(&chapter,&options.metrics,verify_replay_page,&replay)==MOGO_OK && replay.seen==count);
+    /* The prefix must survive interruption, a failed scratch allocation and
+     * the transition to index-only pages under a smaller command budget. */
+    re_chapter_t part={0};
+    re_chapter_options_t partial=options;
+    partial.first_pages=8;
+    partial.arena_budget=512u*1024u;
+    assert(re_chapter_load(&part,&doc,0,RE_CHAPTER_WHOLE,&partial)==MOGO_OK);
+    assert(re_chapter_pending(&part) && re_chapter_page_count(&part)==8);
+    const re_page_t *first=re_chapter_page(&part,0);
+    size_t committed=part.storage.committed;
+    unsigned ticks=4;
+    partial.cancelled=cancelled_after;partial.cancel_ctx=&ticks;
+    assert(re_chapter_extend(&part,&partial,12)==MOGO_ERR_NOT_FINISHED);
+    partial.cancelled=NULL;
+    fail_after=calls;
+    assert(re_chapter_extend(&part,&partial,12)==MOGO_ERR_NO_MEM);
+    fail_after=SIZE_MAX;
+    assert(re_chapter_page_count(&part)==8 && re_chapter_page(&part,0)==first &&
+           part.storage.committed==committed && re_chapter_pending(&part));
+    while (re_chapter_pending(&part)) assert(re_chapter_extend(&part,&partial,7)==MOGO_OK);
+    assert(re_chapter_page_count(&part)==count && src.streams==2 && !re_chapter_page(&part,count-1));
+    re_chapter_view_t rebuilt={0};
+    for (uint32_t i=0;i<count;i++) {
+        const re_page_t *expected=re_chapter_page(&chapter,i);
+        const re_page_t *kept=re_chapter_page(&part,i);
+        if (kept) assert(paint_digest(kept)==paint_digest(expected));
+        assert(re_chapter_materialize(&part,i,&partial,&rebuilt)==MOGO_OK);
+        assert(paint_digest(rebuilt.page)==paint_digest(expected));
+    }
+    re_arena_reset(&rebuilt.storage);
+    re_chapter_reset(&part);
     re_chapter_reset(&chapter);assert(!blocks);
     // 限制同时在用的登记位，留出预绘和其他服务的位置。/ Limit live grants and leave slots for prefetch and services.
     block_limit=MM_TRACKED_ALLOCS-4u;
@@ -3198,5 +3283,5 @@ static void note_superscript_and_hits(void) {
 
 int main(int argc, char **argv) {
     assert(argc == 2);
-    utf8_units(); markup_lexing(); css_lexing(); css_selector_walk(); markup_buffers(); legacy_window_stream(); line_edges(); line_breaks(); native_line_breaks(); entities(argv[1]); heading_prefix(); fixtures(); failures(); fuzz(); pointers(); large_fragments(); cascade(); reader_margins(); prose_ink(); typographic_em_lengths(); css_shorthands_and_borders(); css_torture(); css_slices(); woff(); notes_and_history(); commands(); small_cache(); classic_headings(); horizontal_boxes(); prose_indent(); compact_punctuation(); body_closers(); body_last_line(); justify_mixed_without_spaces(); inline_bg_auto_margin_and_mixed_justify(); table_grid(); narrow_dividers(); authored_rows(); flex_rows(); vertical_columns(); vertical_decorated_heading(); chapter_transactions(); projected_chapter(); index_pressure_keeps_source(); long_justified_chapter(); bounded_page_index(); replay_bank_transactions(); full_page_index_limit(); extended_page_origin(); borrowed_dom_text(); positioned_slices(); legacy_coordinates(); legacy_fragment_parts(); legacy_sliced_coordinates(); position_map_pages(); note_superscript_and_hits();
+    utf8_units(); markup_lexing(); css_lexing(); css_selector_walk(); markup_buffers(); legacy_window_stream(); line_edges(); line_breaks(); native_line_breaks(); entities(argv[1]); heading_prefix(); fixtures(); failures(); fuzz(); pointers(); large_fragments(); cascade(); reader_margins(); prose_ink(); typographic_em_lengths(); css_shorthands_and_borders(); css_torture(); css_slices(); woff(); notes_and_history(); commands(); small_cache(); classic_headings(); horizontal_boxes(); prose_indent(); compact_punctuation(); body_closers(); body_last_line(); justify_mixed_without_spaces(); inline_bg_auto_margin_and_mixed_justify(); table_grid(); narrow_dividers(); authored_rows(); flex_rows(); vertical_columns(); vertical_decorated_heading(); chapter_transactions(); projected_chapter(); index_pressure_keeps_source(); long_justified_chapter(); mixed_progress(); bounded_page_index(); replay_bank_transactions(); full_page_index_limit(); extended_page_origin(); borrowed_dom_text(); positioned_slices(); legacy_coordinates(); legacy_fragment_parts(); legacy_sliced_coordinates(); position_map_pages(); note_superscript_and_hits();
 }
