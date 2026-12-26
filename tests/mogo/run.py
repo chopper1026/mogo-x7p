@@ -90,7 +90,7 @@ def main():
                 '-Isrc/services','-Isrc',f'tests/mogo/{suite}.c',*extras,'-o',out/suite)
             subprocess.run([out/suite],cwd=out,check=True)
         (out/'mbedtls').mkdir()
-        for name in ('rtdevice.h','drv_lcd.h','rtm.h','rthw.h','drv_touch.h','epd_memory.h','wlan_service.h','mbedtls/sha256.h'):
+        for name in ('rtconfig.h','board.h','log.h','rtdevice.h','drv_lcd.h','rtm.h','rthw.h','drv_touch.h','epd_memory.h','wlan_service.h','mbedtls/sha256.h'):
             (out/name).write_text('')
         (out/'bf0_hal.h').write_text('')
         run('cc',*flags,'-Wall','-Wextra','-Werror','-I'+str(out),'-Isrc','-Isrc/ui/native',
@@ -158,7 +158,7 @@ def main():
             'src/mogo/services/shelf_art_load.c','src/mogo/app/book_cover_auto.c',
             'src/mogo/app/shelf_art.c', *cover_objects,
             'src/ui/native/quick.c','src/ui/native/light_drag.c','src/mogo/services/screenshot.c',
-            '-Isrc/boards','tests/mogo/frontlight_cases.c',
+            '-Isrc/boards','tests/mogo/frontlight_cases.c','tests/mogo/aw99703.c',
             'src/ui/native/lock_view.c','src/ui/native/wallpaper.c','src/mogo/services/book_wallpaper.c','src/mogo/services/gallery.c','src/mogo/services/wall_art.c','src/mogo/app/gallery_input.c','src/mogo/services/dashboard_books.c','src/mogo/services/dashboard_excerpt.c','src/mogo/services/calendar.c','src/mogo/app/lock_calendar.c','src/mogo/app/lock_clock.c','src/mogo/app/gallery_draw.c','src/mogo/app/wallpaper_render.c','src/mogo/app/book_ticket_styles.c','src/mogo/app/book_lock_collage.c','src/mogo/app/wallpaper_picker.c',
             'src/mogo/services/reading_journal_model.c','src/mogo/app/journal_draw.c','src/mogo/app/power_usage.c','src/mogo/app/log_view.c','src/mogo/app/upgrade_view.c','tests/mogo/energy.c','src/mogo/app/dashboard.c','src/mogo/app/home_header.c',
             '-ISiFli-SDK/external/cJSON-1.7.17','-Drt_memcpy=memcpy','-Drt_memset=memset','SiFli-SDK/external/cJSON-1.7.17/cJSON.c',

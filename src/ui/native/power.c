@@ -119,6 +119,19 @@ void native_power_lock_changed(bool locked)
     reading = false;
 }
 
+void native_power_lock_release(uint32_t released)
+{
+    diagnostic.lock_key = true;
+    diagnostic.lock_queue_ms = locked_at - released;
+}
+
+void native_power_lock_frame(uint32_t painted, bool success)
+{
+    diagnostic.lock_paint_ms = painted - locked_at;
+    diagnostic.lock_present_ms = native_elapsed(painted);
+    diagnostic.lock_frame_ok = success;
+}
+
 static volatile bool wake_pending_clear;
 static uint32_t wake_release_at;
 static uint32_t prepare_started, last_activity, standby_quiet_since;

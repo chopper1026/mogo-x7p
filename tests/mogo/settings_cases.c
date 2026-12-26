@@ -301,7 +301,7 @@ uint32_t storage_path_revision(const char *path) { assert(path); return revision
 uint32_t storage_file_writers(const char *path) { assert(path); return 0; }
 bool storage_path_pin(const char *path) { assert(path); ++pins; return true; }
 void storage_path_unpin(const char *path) { assert(path && pins); --pins; }
-void test_font_download(void);
+void test_font_download(void (*get_from_setup)(void));
 uint32_t storage_volume_revision(storage_volume_t v) { assert(v==STORAGE_SD); return revision; }
 bool storage_record_load(const char *p,uint32_t m,uint32_t v,void *data,size_t n) {
     (void)m; assert(v==1 || (v==2 && strstr(p,"avatar")));
@@ -495,6 +495,17 @@ static void test_scaling(mogo_canvas_t *c) {
     scale=UI_SCALE_STANDARD;
     ui_scale_apply(scale);
     puts("PASS 100/150/200% system text, bounded UTF-8 names, tabs, Wi-Fi and contents");
+}
+static void get_from_setup(void) {
+    connected=false;
+    settings_select(PREF_GUIDE);
+    touch(480,1070);
+    touch(140,1070);
+    touch(480,1070);
+    assert(page==N_WIFI && !settings_guide_connected());
+    connected=true;
+    assert(settings_guide_connected() && page==N_PREF_DETAIL);
+    assert(settings_detail_changed() && fonts_same() && fonts_source(FONT_SYSTEM) && fonts_source(FONT_READER));
 }
 static void test_fonts(mogo_canvas_t *c) {
     en=false; scale=2; ui_scale_apply(scale);
@@ -764,7 +775,7 @@ void test_settings(mogo_canvas_t *c) {
         touch(480,1070); assert(page==N_WIFI);
         native_open(N_PREF_DETAIL);
         touch(140,1070); detail_preview(c,16);
-        touch(480,1070); detail_preview(c,17);
+        touch(342,1166); detail_preview(c,17);
         touch(480,1070); assert(page==N_SETTINGS && preset==-1);
         connected=true;
     }
@@ -916,10 +927,10 @@ void test_settings(mogo_canvas_t *c) {
     settings_body(c,3,en,"Acrylic");
     settings_select(PREF_GUIDE); settings_detail_draw(c,true);
     touch(480,1070); settings_detail_draw(c,en);
-    touch(480,1070); touch(578,390); assert(scale==6);
-    touch(330,390); assert(scale==5);
-    touch(454,390); assert(scale==UI_SCALE_STANDARD);
-    touch(480,1070); touch(100,813);
+    touch(480,1070);
+    unsigned old_scale=scale;
+    touch(578,390); assert(scale==old_scale);
+    touch(342,1166); touch(100,813);
     fail=true; touch(400,1070);
     assert(page==N_PREF_DETAIL && preset<0 && errors==5);
     fail=false; touch(400,1070); assert(page==N_SETTINGS && preset==3);
@@ -933,13 +944,41 @@ void test_settings(mogo_canvas_t *c) {
     touch(480,1070); assert(page==N_WIFI);
     native_open(N_PREF_DETAIL);
     touch(140,1070); /* skip Wi-Fi -> SETUP_FONT */
+    card_present=false;
+    touch(480,1070);
+    assert(page==N_PREF_DETAIL && !oobe_done);
+    card_present=true;
+    touch(480,1070); /* existing file works offline */
+    assert(fonts_same() && fonts_source(FONT_SYSTEM) && fonts_source(FONT_READER));
+    detail_preview(c,80);
+    pref_setup_t half={.step=SETUP_FONT,.downloading=true,.progress=48,.notice="下载源 1   /   3594 KiB"};
+    mogo_fill(c,(mogo_rect_t){0,0,684,1216},15);
+    pref_setup(c,&half,true,true);
+    preview(c,82);
+    assert(!mogo_gray(c,210,817) && mogo_gray(c,420,817)==15);
+    c->dirty=(mogo_rect_t){0};
+    half.progress=88;
+    pref_setup_meter(c,&half);
+    assert(c->dirty.y>=790 && c->dirty.y+c->dirty.h<=1012 && !mogo_gray(c,420,817));
     touch(480,1070); /* -> SETUP_HOME */
     fail=true; touch(400,1070); assert(page==N_PREF_DETAIL && oobe_done==0);
     fail=false; touch(400,1070); assert(page==N_HOME_VIEW && oobe_done==1);
     connected=true;
     settings_init(); assert(settings_shot_key()==3 && home_full_refresh());
     home_identity(NULL,NULL,false);
-    test_font_download();
+    assert(fonts_choose(FONT_SYSTEM,0,true)==FONT_OK);
+    fonts_release();
+    clock_settings.automatic=true;
+    test_font_download(get_from_setup);
+    detail_preview(c,81);
+    fonts_init();
+    assert(fonts_recommended()==FONT_OK && fonts_same() && fonts_source(FONT_SYSTEM));
+    ui_scale_apply(UI_SCALE_STANDARD);
+    assert(ink_sample(c,true,0x9605)==ink_sample(c,false,0x9605));
+    assert(fonts_choose(FONT_SYSTEM,0,true)==FONT_OK);
+    fonts_release();
+    /* Glyph/weight tests compare against the built-in font byte for byte. */
+    if (getenv("MOGO_FONT_FIXTURE")) assert(!rename("card/fonts/source","card/fonts/" RECOMMENDED_FONT));
     test_fonts(c);
     puts("PASS settings: four tabs, gestures, hit bounds, partial GRAY4 frames, profile, time and preference actions");
 }

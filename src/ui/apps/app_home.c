@@ -145,6 +145,8 @@ typedef struct {
     bool cover_checked,wall_deferred;
     uint32_t wall_frame;
     uint32_t cover_at;
+    size_t cover_free;
+    unsigned cover_retries;
     settings_t settings;
     char book_title[STORAGE_PATH_MAX];
     reading_state_t *book,*retry;
@@ -395,6 +397,36 @@ static bool wants_book_cover(const wallpaper_settings_t *p) {
     return book_wall(p->standby) || book_wall(p->shutdown) ||
            ticket_wall(p->standby) || ticket_wall(p->shutdown);
 }
+static const char *wallpaper_book(home_t *h,bool ticket) {
+    if (h->view==READING && h->book && *h->book->progress.owner.path)
+        return h->book->progress.owner.path;
+    if (*h->settings.books->path) return h->settings.books->path;
+    return ticket && h->shelf.store.count?h->shelf.store.items[0].path:"";
+}
+static void prepare_cover(home_t *h,const char *path,bool force) {
+    if (!*path || !storage_card_io_available() || storage_file_writers(path)) return;
+    bool ready=book_wallpaper_ready(&h->cover,path);
+    bool same=!strcmp(path,h->cover.path) && h->cover.session==storage_card_session() &&
+              h->cover.revision==storage_path_revision(path);
+    if (ready && !h->cover.retryable) return;
+    if (!same || !h->cover_checked) h->cover_retries=0;
+    size_t free_bytes=mogo_available();
+    if (!force && same && h->cover_checked) {
+        uint32_t age=native_elapsed(h->cover_at);
+        if (!ready && age<30000) return;
+        if (ready) {
+            /* One idle retry for transient I/O, then only on memory recovery.
+             * No recurring archive scans for books with no usable picture. */
+            bool recovered=free_bytes>h->cover_free && free_bytes-h->cover_free>=128u*1024u;
+            if (age<1500 || (h->cover_retries && !recovered)) return;
+            ++h->cover_retries;
+        }
+    }
+    h->cover_free=free_bytes;
+    h->cover_at=native_ms();
+    h->cover_checked=true;
+    book_wallpaper_prepare(&h->cover,path,STORAGE_SD_ROOT);
+}
 static bool wallpaper_busy(home_t *h) {
     if (native_background_busy() || h->pressed) return true;
     if (h->wall_deferred && native_elapsed(h->wall_frame)<1500) return true;
@@ -402,23 +434,23 @@ static bool wallpaper_busy(home_t *h) {
     return false;
 }
 static void warm_wallpaper(home_t *h,bool preview) {
-    const char *path=h->settings.books->path;
-    if ((!preview && !wants_book_cover(&h->art.saved.prefs)) || !*path) {
+    const wallpaper_settings_t *p=&h->art.saved.prefs;
+    const char *path=wallpaper_book(h,preview || ticket_wall(p->standby) || ticket_wall(p->shutdown));
+    if ((!preview && !wants_book_cover(p)) || !*path) {
         if (h->cover.image.gray) book_wallpaper_clear(&h->cover);
         h->cover_checked=false;
         return;
     }
-    if (h->opening || h->position_pending || h->display_failed || !storage_card_io_available()) return;
-    if (h->cover_checked) {
-        uint32_t age=native_elapsed(h->cover_at);
-        if (age<1500) return;
-        // Avoid repeatedly opening a missing recent book while idle.
-        if (!h->cover.image.gray && age<30000 && h->cover.session==storage_card_session() &&
-            !strcmp(path,h->cover.path) && storage_path_revision(path)==h->cover.revision) return;
-    }
-    h->cover_at=native_ms();
-    h->cover_checked=true;
-    if (!book_wallpaper_ready(&h->cover,path)) book_wallpaper_prepare(&h->cover,path);
+    if (h->opening || h->position_pending || h->display_failed) return;
+    prepare_cover(h,path,preview);
+}
+bool home_wallpaper_retry_cover(void) {
+    home_t *h=active;
+    if (!h || !h->cover.retryable || h->opening || h->position_pending ||
+        h->display_failed || wallpaper_busy(h)) return false;
+    int old=h->cover.source;
+    prepare_cover(h,wallpaper_book(h,true),false);
+    return h->cover.image.gray && (int)h->cover.source!=old;
 }
 void home_wallpaper_preview(bool enter) {
     if (!active) return;
@@ -508,11 +540,8 @@ static void build_ticket_data(home_t *h,book_ticket_data_t *d,bool cover_bg) {
     d->cover_background=cover_bg;
     d->contrast=100;
 
-    const char *path="";
+    const char *path=wallpaper_book(h,true);
     bool live_reader=h->view==READING && h->book && h->book->progress.owner.path[0];
-    if (live_reader) path=h->book->progress.owner.path;
-    else if (h->settings.books[0].path[0]) path=h->settings.books[0].path;
-    else if (h->shelf.store.count) path=h->shelf.store.items[0].path;
 
     if (*path) {
         /* Look up metadata in shelf items first for clean title & author. */
@@ -548,8 +577,8 @@ static void build_ticket_data(home_t *h,book_ticket_data_t *d,bool cover_bg) {
         if (h->last.value.excerpt[0] && !strcmp(h->last.value.owner.path,path))
             snprintf(d->excerpt,sizeof d->excerpt,"%s",h->last.value.excerpt);
 
-        if (!book_wallpaper_ready(&h->cover,path) && storage_card_io_available())
-            book_wallpaper_prepare(&h->cover,path);
+        if (!book_wallpaper_ready(&h->cover,path))
+            prepare_cover(h,path,true);
         if (book_wallpaper_ready(&h->cover,path) && h->cover.image.gray) {
             d->cover_gray=h->cover.image.gray;
             d->cover_w=h->cover.image.width;
@@ -786,7 +815,7 @@ bool home_wallpaper_draw_face(mogo_canvas_t *canvas,mogo_rect_t area,uint8_t mod
         return true;
     }
     if (h->opening || !book_wall(mode)) return false;
-    const char *path=h->settings.books->path;
+    const char *path=wallpaper_book(h,false);
     return book_wallpaper_ready(&h->cover,path) &&
         book_wallpaper_draw(&h->cover.image,canvas,area,mode==WALL_CROP) &&
         book_wallpaper_ready(&h->cover,path);
@@ -1847,7 +1876,8 @@ static void submit(home_t *h) {
         bool opened=h->opening;
         if (opened) {
             h->cover_checked=false;
-            book_wallpaper_clear(&h->cover);
+            if (!book_wallpaper_ready(&h->cover,book->progress.owner.path))
+                book_wallpaper_clear(&h->cover);
             h->unsaved=true;
             h->opening=false;
             book_start(RECENT);
@@ -4968,7 +4998,7 @@ void home_navigate(bool dashboard_requested) {
     h->action=dashboard_requested?HOME:BACK;
 }
 void home_layout_invalidate(void) { home_t *h=home(); if (h) h->scan=true; }
-void home_pause(void) {
+bool home_pause_begin(void) {
     font_prefetch_cancel();
     home_t *h=home();
     if (h && !h->paused) {
@@ -4978,8 +5008,6 @@ void home_pause(void) {
         h->controls.timer=(rc_timer_t){0};
         reading_tick(h->book,native_ms(),false,false);
         h->showing_dashboard=false;
-        finish_close(h);
-        collect_journal(h,true);
         h->background_pending=false;
         h->paused=true; cancel_contact(h);
         if (h->controls.panel==RC_FONTS) {
@@ -4997,11 +5025,24 @@ void home_pause(void) {
         if (h->view==READ_SYNC) sync_screen_close(&h->sync);
         if (h->show_entry) reader_selection_cancel(&h->selection);
         h->show_entry=false; h->action=0; h->replay_turn=h->admit_turn=false;
-        retry_checkpoint(h,true);
-        checkpoint(h);
-        save(h);
         tab_sub_stop(PAUSE,t0);
+        return true;
     }
+    return false;
+}
+void home_pause_finish(void) {
+    home_t *h=home();
+    if (!h || !h->paused) return;
+    uint32_t t0=tab_sub_start();
+    finish_close(h);
+    collect_journal(h,true);
+    retry_checkpoint(h,true);
+    checkpoint(h);
+    save(h);
+    tab_sub_stop(PAUSE,t0);
+}
+void home_pause(void) {
+    if (home_pause_begin()) home_pause_finish();
 }
 void home_resume(void) {
     home_t *h=home();

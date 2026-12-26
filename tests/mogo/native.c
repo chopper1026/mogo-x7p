@@ -545,6 +545,17 @@ static void test_gallery(void) {
         if (!lang) shelf_preview("wall_rotation");
     }
     assert(!gallery_render(&landscape,&c,(mogo_rect_t){0,0,685,1216},false,false));
+    /* Rotation 2 takes the per-pixel path, with identical logical coordinates. */
+    mogo_canvas_t ref={.bits=window,.rotation=2};
+    mogo_rect_t full={0,0,WIDTH,HEIGHT};
+    for (int book=0;book<2;book++) for (int crop=0;crop<2;crop++) {
+        c.dirty=(mogo_rect_t){0};
+        assert(book?book_wallpaper_draw(&landscape,&c,full,crop):gallery_render(&landscape,&c,full,crop,true));
+        assert(book?book_wallpaper_draw(&landscape,&ref,full,crop):gallery_render(&landscape,&ref,full,crop,true));
+        assert(c.dirty.w==WIDTH && c.dirty.h==HEIGHT);
+        for (int x=0;x<WIDTH;x++) for (int y=0;y<HEIGHT;y++)
+            assert(mogo_gray(&c,x,y)==mogo_gray(&ref,x,y));
+    }
     puts("PASS photo viewer, wallpaper selection, crop, fit and rotation in both languages");
 }
 static void test_wallpaper(void) {
@@ -1309,7 +1320,8 @@ static void test_energy(void) {
         d=(power_diagnostic_t){.ready=true,.read_s=184,.read_idle_s=126,.read_returns=460,
             .read_pct=99,.read_mv=4130,.lock_pct=98,.lock_mv=4120,.lock_s=301,.timeout_s=60,
             .before_mv=4119,.wake_mv=4121,.attempts=1,.delay_s=61,.sleep_s=239,.tf_off=true,
-            .entered=true,.deep_returns=3,.timer_wakes=2};
+            .entered=true,.deep_returns=3,.timer_wakes=2,
+            .lock_key=true,.lock_frame_ok=true,.lock_queue_ms=15,.lock_paint_ms=98,.lock_present_ms=782};
         c.dirty=(mogo_rect_t){0};
         ui_power_diagnostic_draw(&c,&d,98,4114,en);
         assert(c.dirty.h && c.dirty.y>=UI_POWER_USAGE_CONTENT_TOP &&

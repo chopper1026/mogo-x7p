@@ -79,6 +79,9 @@ void home_settings_art(mogo_canvas_t *);
 void home_select_tab(int tab);
 void home_fonts_changed(void);
 void home_pause(void);
+/* Only lock entry splits the synchronous pause around its first frame. */
+bool home_pause_begin(void);
+void home_pause_finish(void);
 void home_resume(void);
 void home_process(void);
 bool home_frame_ready(void);
@@ -118,7 +121,7 @@ static inline uint32_t native_elapsed(uint32_t t) { return native_ms()-t; }
 bool native_input_init(void);
 void native_poll(void);
 uint32_t native_input_delay(uint32_t);
-void native_key(int key,unsigned gesture);
+void native_key(int key,unsigned gesture,uint32_t released);
 bool native_input_pending(void);
 bool native_background_busy(void);
 void native_touch(touch_event_t event,point_t p);

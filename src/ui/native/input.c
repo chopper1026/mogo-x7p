@@ -690,7 +690,7 @@ void native_poll(void)
         epd_power_activity();
         int gesture=rc_click_event(event,reader,has_hold);
         turn_input(TURN_KEY,event.at-event.duration,event.at);
-        native_key((int)event.key,gesture);
+        native_key((int)event.key,gesture,event.at);
         return;
     }
     poll_touch();

@@ -90,6 +90,13 @@ def nav_tiles():
     return data
 
 
+def lock_columns(logo):
+    """Pack the lossless E4P row pairs directly in the native GRAY4 canvas layout."""
+    def pixel(x, y):
+        return (logo[y*342 + x//2] >> (4*(x & 1))) & 15
+    return bytes(pixel(x,y) | pixel(x,y+1) << 4 for x in range(684) for y in range(0,1216,2))
+
+
 def resources():
     icons = dict(masks())
     logo = (SOURCE / "lock_4bpp.bin").read_bytes()
@@ -100,7 +107,7 @@ def resources():
         raise ValueError("avatar dimensions")
     scenes = weather_masks()
     return (array("mogo_tabs", b"".join(tab_mask(icons[n]) for n in TABS)),
-            array("mogo_lock_z", zlib.compress(logo, 9)),
+            array("mogo_lock_z", zlib.compress(lock_columns(logo), 9)),
             array("mogo_reader_icons", b"".join(toolbar_mask(icons[n]) for n in READER)),
             array("mogo_shelf_icons", b"".join(tab_mask(icons[n], 34) for n in SHELF)),
             array("mogo_wallpaper_icons", b"".join(tab_mask(icons[n], 34) for n in WALLPAPER)

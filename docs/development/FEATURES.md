@@ -9,13 +9,13 @@
 | ID | 用户能力 | 实现状态 | 入口或缺口 | 当前证据 |
 | --- | --- | --- | --- | --- |
 | F-READ-SYNC | 文件 → 阅读同步 / Reading sync | 部分实现 | X7P 同网或手动热点配对，按书籍内容合并较远书位 | [双进程回环](validation/20261222-x7p-reading-sync.md)已测，双实板待验 |
-| F-SETUP | 三语界面与首次设置 / UI locales and first-run setup | 部分实现 | 首启、恢复出厂与设置页均使用已移植的四步引导（语言 → Wi-Fi → 字体 → 首页组件），支持[字体选择和推荐下载](validation/20261222-x7p-fonts.md)，繁中待补 | [引导预览与回归](validation/20261222-x7p-settings-clean.md) · 2026-12-25 实机首启验收 |
+| F-SETUP | 三语界面与首次设置 / UI locales and first-run setup | 部分实现 | 首启、恢复出厂与设置页均使用已移植的四步引导（语言 → Wi-Fi → 字体 → 首页组件），直接展示字样，可下载并应用或跳过，繁中待补 | [引导预览与回归](validation/20261222-x7p-settings-clean.md) · 2026-12-25 旧版实机首启验收 · [引导字样和下载](validation/20261226-x7p-light-lock-font.md) |
 | F-MEMORY | 内存清理与实时状态 / Memory cleanup and live status | 原厂能力待对齐 | 内存与资源服务，待核对交互与覆盖范围 | 仅平台构建 |
 | F-LOCK-CHARGE | 浅睡充电提示 / Standby charging | 部分实现 | 活动锁屏使用原厂电量快照，插拔、满电、节流和底图恢复已接。实际睡眠行为与功耗待验 | [时钟验证](validation/20261222-x7p-clock.md) |
 | F-LOCK-CLOCK | 简约时钟锁屏 / Minimal clock lock | 部分实现 | 横竖屏预览、原版字模、日期和活动锁屏分钟更新。深睡定时刷新未接 | [时钟验证](validation/20261222-x7p-clock.md) |
 | F-LOCK-PICKER | 壁纸统一入口 / Unified wallpaper picker | 部分实现 | 分待机和关机两栏，支持默认、书封、自选图和两种日历。待机另有横竖屏时钟。缩略图和其余样式待补 | [图片验证](validation/20261222-x7p-images.md) |
 | F-WALLPAPER-ROTATION | 自定义待机壁纸轮换 / Standby image rotation | 部分实现 | 五档锁屏次数、顺序和随机、面板确认后计数。连续锁屏按时轮换未接 | [图片验证](validation/20261222-x7p-images.md) |
-| F-BOOK-COVER-WALLPAPER | 书籍封面壁纸 / Book cover wallpaper | 部分实现 | 已接最近书目、自动和嵌入书封、预览、完整与裁剪。更多格式、刷新模式及实板待验 | [壁纸验证](validation/20261221-x7p-wallpaper.md) |
+| F-BOOK-COVER-WALLPAPER | 书籍封面壁纸 / Book cover wallpaper | 部分实现 | 已接最近书目、自动和嵌入书封、预览、完整与裁剪。票根复用书架封面并重试原图。更多格式、刷新模式及实板待验 | [壁纸验证](validation/20261221-x7p-wallpaper.md) · [票根封面恢复](validation/20261226-x7p-fade-cover.md) |
 | F-SHUTDOWN-ART | 独立关机壁纸 / Independent shutdown art | 部分实现 | 独立关机默认、书封、自选图、日历、适配方式和提示开关。实板待验 | [图片验证](validation/20261222-x7p-images.md) |
 | F-ORIENTATION | 阅读重力四向旋转与当前方向锁定 / Four-way reader rotation and lock | 部分实现 | 画布及坐标四向变换，重力输入未接 | 主机局部回归、交叉编译 |
 | F-NIGHT | 夜间阅读 / Night reading | 部分实现 | 日夜反色，未做全界面灰度比对 | [状态栏反色与构建](validation/20261223-x7p-status.md) |
@@ -59,17 +59,17 @@
 | F-CLOUDZAO | CloudZao 文件接收 / CloudZao file reception | 明确排除 | 两种工程固件均移除收件入口和接收任务 | [移除检查](validation/20261222-x7p-transfer.md) · [历史回环](validation/20261222-x7p-inbox.md) |
 | F-USB | USB 存储共享与收回 / USB storage | 部分实现 | 挂载前建立存储锁，等待插线、启用读卡、显示连接与容量、安全弹出指引和退出，实板待验 | [存储锁](validation/20261226-x7p-adaptive.md) · [USB 页面与模拟交接](validation/20261222-x7p-transfer.md) |
 | F-IMAGES | JPG/PNG、灰阶图、头像与壁纸 / Images and artwork | 部分实现 | 文件直接打开、内置灰阶图、相册、左右切图及壁纸已接。[自选阅读背景](validation/20261223-x7p-paper.md)已接，头像和大目录待补 | [图片验证](validation/20261222-x7p-images.md) |
-| F-SETTINGS | 设备资料、签名、系统显示与阅读背景 / Preferences | 部分实现 | 20 行和资料卡，支持[双向字号、编辑名称与头像列表](validation/20261224-x7p-reader-ui.md)，新增[手势操作](validation/20261224-x7p-gestures.md)与[主页刷新切换](validation/20261222-x7p-ripple.md)。已接[系统字体、字号及阅读同步](validation/20261222-x7p-fonts.md)，[设置子页和阅读工具随字号调整](validation/20261222-x7p-font-scope.md)。已接[无线网络、蓝牙翻页器与日期时间](validation/20261224-x7p-connect.md)，待机、壁纸及实板验收见记录 | [设置预览与回归](validation/20261222-x7p-settings-clean.md) |
-| F-LIGHT | 冷暖前光与触摸震动 / Frontlight and haptics | 部分实现 | 快捷栏亮度、三档色温和独立亮度页已接拖动预览与松手保存。震动未接，实板跟手程度待验 | [前光拖动](validation/20261222-x7p-light-drag.md) · [快捷栏](validation/20261222-x7p-home-bars.md) |
+| F-SETTINGS | 设备资料、签名、系统显示与阅读背景 / Preferences | 部分实现 | 20 行和资料卡，支持[双向字号、编辑名称与头像列表](validation/20261224-x7p-reader-ui.md)，新增[手势操作](validation/20261224-x7p-gestures.md)与[主页刷新切换](validation/20261222-x7p-ripple.md)。已接[系统字体、字号及阅读同步](validation/20261222-x7p-fonts.md)，[设置子页和阅读工具随字号调整](validation/20261222-x7p-font-scope.md)。已接[无线网络、蓝牙翻页器与日期时间](validation/20261224-x7p-connect.md)，待机、壁纸及实板验收见记录 | [设置预览与回归](validation/20261222-x7p-settings-clean.md) · [镜像和真字体加载](validation/20261226-x7p-light-lock-font.md) |
+| F-LIGHT | 冷暖前光与触摸震动 / Frontlight and haptics | 部分实现 | 快捷栏亮度、三档色温和独立亮度页已接拖动预览与松手保存。开关、跨零和电源切换统一约 0.3 秒渐变。震动未接，实板渐变与跟手程度待验 | [前光拖动](validation/20261222-x7p-light-drag.md) · [快捷栏](validation/20261222-x7p-home-bars.md) · [渐变回归](validation/20261226-x7p-light-lock-font.md) · [全路径和灯控寄存器回归](validation/20261226-x7p-fade-cover.md) |
 | F-TIME | 时区、手动设置、联网校时及 RTC / Time zone, clock and sync | 部分实现 | 城市时区、夏令时、自定义偏移、12/24 小时制、手动设置、自动和立即网络对时已接入，RTC 与联网待实测 | [连接与时间回归](validation/20261224-x7p-connect.md) |
 | F-NETWORK | Wi-Fi/4G 统一网络承载 / Unified Wi-Fi and cellular bearers | 部分实现 | Wi-Fi 大包按次释放 SRAM，Wi-Fi 支持附近与已保存网络、密码编辑和断开管理，联网待实测，4G 未验收 | [SDIO 缓冲](validation/20261226-x7p-adaptive.md) · [连接与时间回归](validation/20261224-x7p-connect.md) |
-| F-LOCK | 自动锁屏、PIN 与多种锁屏图 / Locking and PIN | 原厂能力待对齐 | 自绘锁屏与原厂休眠策略，未实现 PIN | 策略主机测试 |
+| F-LOCK | 自动锁屏、PIN 与多种锁屏图 / Locking and PIN | 原厂能力待对齐 | 优先提交灰阶全刷，诊断记录松键等待、绘制和刷屏。实板延迟待测，未实现 PIN | 策略主机测试 · [首帧顺序与像素核对](validation/20261226-x7p-light-lock-font.md) · [残影分析](validation/20261226-x7p-fade-cover.md) |
 | F-CALENDAR | 老黄历与万年历锁屏 / Calendar lock faces | 部分实现 | 两套离线日历，待机与关机独立选择。活动锁屏跨日更新。待实板、深睡和旧配置核验 | [日历验证](validation/20261222-x7p-calendar.md) |
 | F-SLEEP | 浅睡、拿起唤醒及 10/30/60 分钟关机 / Sleep and shutdown | 原厂能力待对齐 | 锁屏后连续空闲计时，加入[最近一次锁屏诊断](validation/20261225-x7p-power.md)，实际功耗待测 | 策略主机测试、[单次锁屏短测](validation/20261225-x7p-power.md#首次实机短测) |
 | F-BATTERY | 电量显示、充满确认与重启恢复 / Battery display and restore | 原厂能力待对齐 | 原厂电池及充满锁存，待核对交互与覆盖范围 | 充满锁存主机测试 |
 | F-GLOBAL-KEYS | 普通页面全局按键 / Global key shortcuts | 部分实现 | 兼容旧版长按截屏映射，设置中已移除改键入口。保留电源键，手感待验 | [截屏回归](validation/20261222-x7p-screenshot.md) |
 | F-CHARGE-PROFILE | 充电档位与适配器充电 / Charge profiles and adapter charging | 待核实硬件 | 核实实板及原厂公开接口后决定等价方案 | 待验证 |
-| F-POWER-USAGE | 电源使用情况 / Battery usage | 部分实现 | 原厂电池快照、24 小时与 7 日图表、分时明细和本机记录，[实板打开与切换已确认](validation/20261222-x7p-board.md#实屏与触摸)，[修正拔线采样断点](validation/20261225-x7p-power.md)，长期采样待验 | [电源统计验证](validation/20261222-x7p-energy.md) |
+| F-POWER-USAGE | 电源使用情况 / Battery usage | 部分实现 | 原厂电池快照、24 小时与 7 日图表、分时明细和本机记录，[实板打开与切换已确认](validation/20261222-x7p-board.md#实屏与触摸)，[修正拔线采样断点](validation/20261225-x7p-power.md)，新增锁屏分段耗时，实板时延与长期采样待验 | [锁屏诊断预览](validation/20261226-x7p-light-lock-font.md) · [电源统计验证](validation/20261222-x7p-energy.md) |
 | F-BATTERY-CAL | 本机自动电量校准 / Local automatic battery calibration | 待核实硬件 | 核实实板及原厂公开接口后决定等价方案 | 待验证 |
 | F-BACKUP | 设置中的保存与恢复入口 / Backup and restore entry | 明确排除 | 按用户决定取消，不计入首版验收 | [本机数据边界](ARCHITECTURE.md#本机数据边界) |
 | F-OTA | 联网升级、12 小时检查及 TF 升级底层 / OTA and card updates | 部分实现 | [清装卷与 OTA 隔离](validation/20261225-x7p-cross-flash.md)已接入候选打包。[官网 beta 和 CNB 签名 OTA](validation/20261225-x7p-beta.md)已实现，官网 beta 与镜像已回读，官网与 E4P 共用烧录界面，普通安装已通过模拟串口验证，烧录及 OTA 实机待验。四镜像配套检查、旧记录隔离、空间估算已接。已接[本机签名服务和系统升级页](validation/20261222-x7p-lab.md)、12 小时检查、下载与重启确认。[实板续传升级和补报](validation/20261222-x7p-themes.md)通过。[10104 显示故障修复与实板恢复启动](validation/20261222-x7p-dfu-resume.md)，[10106 仅写入主程序](validation/20261222-x7p-theme-retry.md)，[10108 限次补报](validation/20261222-x7p-receipt.md)，断电恢复待验 | [配套](validation/20261221-x7p-paired-dfu.md) · [签名包版本](validation/20261222-x7p-version.md) |

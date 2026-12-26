@@ -937,8 +937,11 @@ void native_redraw(void)
     dirty=true;
 }
 
+static bool present_cover(native_face_t face,bool first_lock);
+
 void native_open(native_page_t next)
 {
+    bool entering_lock=next==N_LOCK && page!=N_LOCK;
     if (page==N_PREF_DETAIL && next!=page) settings_detail_close();
     if (next==N_HOME_VIEW) in_settings=false;
     if (next==N_SETTINGS) {
@@ -957,8 +960,6 @@ void native_open(native_page_t next)
         usage=(ui_power_selection_t){false,23};
         show_diagnostic=false;
     }
-    if (next==N_LOCK && page!=N_LOCK && !system_reset_blocks_apps() && !battery_low_shutdown_requested())
-        power_history_flush(native_ms());
     if (next==N_UPGRADE) confirm_install=false;
     if (page==N_LOG_VIEW && next!=N_LOG_VIEW && log_send_busy()) log_send_cancel();
     if (next==N_LOG_VIEW) {
@@ -975,7 +976,8 @@ void native_open(native_page_t next)
         before_power=page==N_PASSWORD?N_WIFI:page==N_PREF_DETAIL?(oobe_blocks_apps()?N_PREF_DETAIL:N_SETTINGS):page;
         if (before_power!=N_LOCK) before_lock=before_power;
     }
-    if (next!=N_HOME_VIEW) home_pause();
+    bool finish_pause=entering_lock && home_pause_begin();
+    if (!entering_lock && next!=N_HOME_VIEW) home_pause();
     if (page==N_WALLPAPER && next!=page) {
         gallery_close(&album); wall_all_cache_clear(); album_preview=-1;
         choosing=choosing_bookmark=false; wall_rot_open=false; ticket_gallery_open=false;
@@ -1017,12 +1019,22 @@ void native_open(native_page_t next)
     side_edge=SIDE_NONE;
     side_deferred=root_zone=false;
     device_log_event(LOG_PAGE_CHANGE,next,page,0);
-    if (next==N_LOCK && !system_reset_blocks_apps() && !battery_low_shutdown_requested()) device_log_flush();
     page=next;
     activity=native_ms();
     notice[0]=0;
     native_redraw();
     native_input_barrier();
+    if (entering_lock) {
+        /* Keep saves on the UI thread, before any sleep/storage handoff.
+         * Even a failed first scan must drain them, then retry normally. */
+        english=!strcmp(epd_locale_get(),"en_us");
+        dirty=!present_cover(FACE_STANDBY,true);
+        if (finish_pause) home_pause_finish();
+        if (!system_reset_blocks_apps() && !battery_low_shutdown_requested()) {
+            power_history_flush(native_ms());
+            device_log_flush();
+        }
+    }
 }
 bool native_oobe_complete(void) { return oobe_mark_complete()==RT_EOK; }
 void native_start(mogo_canvas_t *c)
@@ -1093,12 +1105,15 @@ lock_face_t native_lock_sample(bool need_time)
     }
     return face;
 }
-bool native_cover(native_face_t face)
+bool native_cover(native_face_t face) { return present_cover(face,false); }
+static bool present_cover(native_face_t face,bool first_lock)
 {
     if (!canvas) return false;
     bool rotated=native_wallpaper_render(canvas,face,!strcmp(epd_locale_get(),"en_us"));
     epd_wave_request_full();
+    uint32_t painted=native_ms();
     bool presented=native_present(canvas);
+    if (first_lock) native_power_lock_frame(painted,presented);
     if (face==FACE_STANDBY) native_lock_confirm(presented);
     if (!presented) return false;
     if (rotated) home_wallpaper_presented();
@@ -1803,10 +1818,15 @@ static void quick_action(quick_action_t item,bool hold)
         redraw_menu(memory);
         return;
     }
+    /* The overlay already restored the canvas in memory. The lock frame
+     * replaces it on glass, so don't scan the underlying page first. */
+    if (item==Q_LOCK) {
+        if (!epd_lock_enter()) dismiss();
+        return;
+    }
     if (!dismiss()) return;
     switch (item) {
     case Q_CAPTURE: native_capture(); break;
-    case Q_LOCK: epd_lock_enter(); break;
     case Q_REFRESH:
         epd_wave_request_full();
         canvas->dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
@@ -1890,12 +1910,17 @@ static void menu_touch(touch_event_t event,point_t p) {
         }
     }
 }
-void native_key(int key,unsigned gesture)
+void native_key(int key,unsigned gesture,uint32_t released)
 {
     bool held=gesture==RC_HOLD;
     activity=native_ms();
     bool was_menu=menu;
     if (tracking) native_touch(N_CANCEL,origin);
+    if (key==1 && !held && page!=N_LOCK) {
+        if (epd_lock_enter()) native_power_lock_release(released);
+        else dismiss();
+        return;
+    }
     bool restored=dismiss();
     if (key==1) {
         if (held && page!=N_POWER) native_open(N_POWER);
@@ -2223,10 +2248,19 @@ void native_pages_process(void)
         if (page==N_WALLPAPER && choosing && !gallery_current(&album)) {
             gallery_close(&album); choosing=false; dirty=true;
         }
-        if (page==N_PREF_DETAIL && settings_detail_changed()) mark_background_dirty();
+        if (page==N_PREF_DETAIL && settings_detail_changed()) {
+            if (!dirty && !*notice && settings_guide_meter(canvas)) dirty=!native_present_partial(canvas);
+            else mark_background_dirty();
+        }
         if (page==N_SETTINGS && (home_status_changed(settings_status,native_status_sample()) ||
             settings_body_changed(settings_tab))) background_pending=true;
-        if (page==N_SETTINGS || page==N_WALLPAPER || page==N_LIGHT) home_wallpaper_idle();
+        if (page==N_SETTINGS || page==N_WALLPAPER || page==N_LIGHT) {
+            home_wallpaper_idle();
+            if (home_wallpaper_retry_cover() && page==N_WALLPAPER) {
+                wall_ticket_cache_clear();
+                background_pending=true;
+            }
+        }
         static uint32_t revision;
         if (file_transfer_page(page) && transfer_screen_changed()) mark_background_dirty();
         if (page==N_TRANSFER) {
@@ -2237,6 +2271,11 @@ void native_pages_process(void)
         } else if (page==N_WIFI) {
             wlan_snapshot_t s={0};
             if (wlan_service_snapshot(&s)==RT_EOK) {
+                if (wifi_from_guide && s.ready && settings_guide_connected()) {
+                    wlan_service_snapshot_free(&s);
+                    tab_stall_stop(PAGES_BG,pg_t0);
+                    return;
+                }
                 if (wifi_from_files && s.connected) {
                     wlan_service_snapshot_free(&s);
                     tab_stall_stop(PAGES_BG,pg_t0);

@@ -74,9 +74,8 @@ static bool cached_art(const char *card,const reading_owner_t *owner,uint32_t re
 }
 bool shelf_load_cached_art(const char *card,const reading_owner_t *owner,uint32_t revision,
                            book_shelf_entry_t *item,shelf_cover_t *slot) {
-    if (!item) return false;
-    bool hit=cached_art(card,owner,revision,item->author,slot,true);
-    if (hit) item->author_checked=true;
+    bool hit=cached_art(card,owner,revision,item?item->author:NULL,slot,true);
+    if (hit && item) item->author_checked=true;
     return hit;
 }
 void shelf_load_art(shelf_store_t *store,book_shelf_entry_t *item,shelf_cover_t *slot) {

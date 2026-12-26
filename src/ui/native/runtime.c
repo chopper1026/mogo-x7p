@@ -107,7 +107,8 @@ int mogo_main(void)
     if (!canvas || !native_input_init()) { rt_kprintf("mogo: canvas/input failed\n"); return -RT_ERROR; }
     native_start(canvas);
     epd_power_activity();
-    bool light=false,reminders=false,stopping=false;
+    bool light=false,reminders=false,stopping=false,restart_dim=false;
+    uint32_t restart_at=0;
     for (;;) {
         uint32_t svc_t0=tab_stall_start();
         epd_power_process();
@@ -116,7 +117,10 @@ int mogo_main(void)
         speech_process();
         ui_settings_process();
         if (light) frontlight_process();
-        if (!board_power_pending()) stopping=false;
+        if (!board_power_pending()) {
+            if (restart_dim) frontlight_set_suspended(false);
+            stopping=restart_dim=false;
+        }
         if (board_power_pending()) {
             if (!stopping && !epd_power_transitioning() && !board_power_shutdown_skip_display() &&
                 !system_reset_blocks_apps() && !battery_low_shutdown_requested()) {
@@ -128,7 +132,21 @@ int mogo_main(void)
             home_pause();
             app_service_maintenance_process();
             if (storage_release_requested()) storage_ready();
-            if (board_pm_display_idle()) board_power_process();
+            /* A restart skips the board shutdown wallpaper/light barrier.
+             * Give a normal reset the same fade, without delaying low power. */
+            bool wait_light=false;
+            if (light && !board_power_shutdown_pending()) {
+                if (!restart_dim) {
+                    restart_at=native_ms();
+                    restart_dim=true;
+                    frontlight_set_suspended(true);
+                }
+                frontlight_snapshot_t fl;
+                frontlight_get(&fl);
+                wait_light=fl.available && (fl.output_pending || fl.output_percent) &&
+                           native_elapsed(restart_at)<1000;
+            }
+            if (!wait_light && board_pm_display_idle()) board_power_process();
             if (!board_power_pending()) native_redraw();
             tab_stall_stop(SERVICES,svc_t0);
         } else if (epd_power_sleeping() || !storage_ready()) {

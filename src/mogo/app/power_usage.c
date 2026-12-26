@@ -696,8 +696,12 @@ void ui_power_diagnostic_draw(mogo_canvas_t *fb,const power_diagnostic_t *d,int 
     if (d->wake_mv) snprintf(buf,sizeof buf,"%u mV",d->wake_mv);
     else snprintf(buf,sizeof buf,"--");
     diagnostic_row(fb,867,"按键唤醒时","Wake probe",buf);
-    ui_fill_rect_fast((mogo_rect_t){60,928,564,1},GRAY_DIVIDER,fb);
+    ui_fill_rect_fast((mogo_rect_t){60,918,564,1},GRAY_DIVIDER,fb);
+    if (!d->lock_frame_ok) snprintf(buf,sizeof buf,"%s",en?"First frame failed":"首次刷新失败");
+    else if (d->lock_key) snprintf(buf,sizeof buf,"%u / %u / %u ms",d->lock_queue_ms,d->lock_paint_ms,d->lock_present_ms);
+    else snprintf(buf,sizeof buf,"-- / %u / %u ms",d->lock_paint_ms,d->lock_present_ms);
+    diagnostic_row(fb,920,"松键等待 / 绘制 / 刷屏","Queue / draw / refresh",buf);
     battery_text(buf,sizeof buf,level,mv);
-    diagnostic_row(fb,946,"当前读数","Current reading",buf);
+    diagnostic_row(fb,965,"当前读数","Current reading",buf);
     ui_text_box(fb,(mogo_rect_t){40,1030,604,45},18,en?"Cleared on restart. Policy time includes brief wakes.":"重启后清除。休眠时长包含中途短暂唤醒。",ALIGN_CENTER,false);
 }

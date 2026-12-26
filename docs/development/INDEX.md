@@ -25,6 +25,8 @@
 | X7pro 主页切换提速第二阶段 | [预热与计数](ARCHITECTURE.md#主页空闲预热与目录计数) · [验证](validation/20261226-x7p-page-warm.md) · [变更](changes/20261226-x7p-page-warm.md) |
 | X7pro 主页切换提速 | [题头缓存与后台补刷](ARCHITECTURE.md#题头缓存与后台补刷) · [验证](validation/20261226-x7p-page-fast.md) · [变更](changes/20261226-x7p-page-fast.md) |
 | X7pro 子页与返回耗时 | [优化方案](plans/20261226-x7p-page-latency.md) · [历史计时说明](ARCHITECTURE.md#子页及返回计时) · [诊断验证](validation/20261226-x7p-page-trace.md) · [变更](changes/20261226-x7p-page-trace.md) |
+| X7pro 前光 0.3 秒渐变、票根封面恢复与残影排查 | [刷新分析、主机验证与实机首帧](validation/20261226-x7p-fade-cover.md) · [变更](changes/20261226-x7p-fade-cover.md) |
+| X7pro 前光渐变、锁屏首帧与引导字体下载 | [主机验证、预览与实机首帧](validation/20261226-x7p-light-lock-font.md) · [变更](changes/20261226-x7p-light-lock-font.md) |
 | X7pro 官网烧录界面与公开测试通道 | [构建与核验](validation/20261225-x7p-beta.md) · [变更](changes/20261225-x7p-beta.md) |
 | X7pro 从未知固件切换（离线候选） | [迁移方案](plans/20261225-x7p-cross-flash.md) · [离线验证](validation/20261225-x7p-cross-flash.md) · [记录](changes/20261225-x7p-cross-flash.md) |
 | X7pro 移植与交付 | [阶段计划](plans/x7p.md) · [本地验证](validation/20261221-x7p.md) · [变更](changes/20261221-x7p-port.md) |

@@ -37,10 +37,13 @@ typedef struct {
     char path[STORAGE_PATH_MAX];
     uint32_t session,revision;
     cover_image_t image;
+    /* Runtime only, never written to the wallpaper preferences. */
+    enum { COVER_ORIGINAL, COVER_CACHED, COVER_TITLE } source;
+    bool retryable;
 } book_wallpaper_t;
 
 void book_wallpaper_clear(book_wallpaper_t *wall);
-void book_wallpaper_prepare(book_wallpaper_t *wall,const char *path);
+void book_wallpaper_prepare(book_wallpaper_t *wall,const char *path,const char *card);
 bool book_wallpaper_ready(const book_wallpaper_t *wall,const char *path);
 bool book_wallpaper_draw(const cover_image_t *image,mogo_canvas_t *canvas,mogo_rect_t area,bool crop);
 bool bookmark_cover_draw(const uint8_t *gray,const uint8_t *alpha,unsigned w,unsigned h,
@@ -49,3 +52,4 @@ wallpaper_settings_t home_wallpaper_settings(void);
 bool home_wallpaper_apply(wallpaper_settings_t prefs);
 bool home_wallpaper_draw(mogo_canvas_t *canvas,mogo_rect_t area,uint8_t mode);
 void home_wallpaper_preview(bool enter);
+bool home_wallpaper_retry_cover(void);

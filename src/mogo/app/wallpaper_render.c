@@ -98,6 +98,29 @@ static bool render(const cover_image_t *im,mogo_canvas_t *c,mogo_rect_t area,boo
     }
     const uint8_t *origin=im->gray+src.y*w+src.x;
     image_gray_axis_t xs=image_gray_axis(src.width,r.w),ys=image_gray_axis(src.height,r.h);
+    /* An opaque full page already owns the entire damage rectangle. Pack
+     * adjacent rows together and reuse the exact same tone and dither. */
+    if (!c->rotation && mode!=PHOTO && area.w==MOGO_WIDTH && area.h==MOGO_HEIGHT) {
+        uint8_t tones[256];
+        for (int i=0;i<256;i++) tones[i]=mode==ART?ui_image_wallpaper_tone(i):ui_image_cover_tone(i,100);
+        c->dirty=area;
+        for (int y=0;y<r.h;) {
+            int py=r.y+y;
+            bool pair=!(py&1) && y+1<r.h;
+            image_gray_row_t a=image_gray_row(origin,w,ys,y);
+            image_gray_row_t b=pair?image_gray_row(origin,w,ys,y+1):a;
+            for (int x=0;x<r.w;x++) {
+                int px=r.x+x;
+                uint8_t lo=ui_image_dither_gray(tones[image_gray_sample(a,xs,x)],px,py)>>4;
+                if (pair) {
+                    uint8_t hi=ui_image_dither_gray(tones[image_gray_sample(b,xs,x)],px,py+1)>>4;
+                    c->bits[(px*MOGO_HEIGHT+py)/2]=lo|(hi<<4);
+                } else mogo_pixel(c,px,py,lo);
+            }
+            y+=pair?2:1;
+        }
+        return true;
+    }
     for (int y=0;y<r.h;y++) {
         image_gray_row_t row=image_gray_row(origin,w,ys,y);
         for (int x=0;x<r.w;x++) {

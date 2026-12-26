@@ -525,7 +525,13 @@ static void timing(void) {
     tap(300,380); home_process();
     for (unsigned i=0;i<31;i++) { now+=1000; home_process(); }
     assert(s->progress.read_ms==ms+31000 && writes==before+2);
-    home_pause(); unsigned saves=writes;
+    tap(530,420);
+    unsigned queued=writes;
+    assert(home_pause_begin() && active->paused && writes==queued);
+    assert(!home_pause_begin());
+    home_pause_finish();
+    assert(writes>queued);
+    unsigned saves=writes;
     home_pause(); assert(writes==saves);
     now+=200000; home_resume(); home_process();
     assert(s->progress.read_ms==ms+31000);
@@ -535,7 +541,7 @@ static void timing(void) {
     home_pause(); ++session; fail_display=false; home_resume(); home_process();
     assert(active->view==SHELF);
     open_at(BOOK_ROOT "/store-1.txt");
-    assert(active->book->progress.pos.offset==confirmed && active->book->progress.turns==8);
+    assert(active->book->progress.pos.offset==confirmed && active->book->progress.turns==9);
     close_home();
 }
 
@@ -1572,6 +1578,27 @@ static void wallpaper_regression(void) {
     home_process();
     cover_image_t *im=&active->cover.image;
     assert(im->gray && im->width==16 && im->height==8);
+    /* A constrained first lock used to keep the generated title forever. */
+    book_wallpaper_clear(&active->cover);
+    mogo_host_available=2u*1024u*1024u;
+    assert(home_wallpaper_draw_face(c,full,WALL_TICKET_COVER,false,false,0,false));
+    assert(im->gray && active->cover.retryable && active->cover.source!=COVER_ORIGINAL);
+    now+=1600;
+    (void)home_wallpaper_retry_cover();
+    now+=30000;
+    assert(!home_wallpaper_retry_cover() && active->cover_retries==1);
+    mogo_host_available=SIZE_MAX;
+    assert(home_wallpaper_retry_cover());
+    assert(im->gray && !active->cover.retryable && im->width==16 && im->height==8);
+    assert(home_wallpaper_draw_face(c,full,WALL_TICKET_COVER,false,false,0,false));
+    uint8_t *original=im->gray;
+    uint32_t ticket=storage_crc32(c->bits,MOGO_PIXELS/2);
+    mogo_host_available=2u*1024u*1024u;
+    home_wallpaper_preview(true);
+    assert(im->gray==original && !home_wallpaper_retry_cover());
+    assert(home_wallpaper_draw_face(c,full,WALL_TICKET_COVER,false,false,0,false));
+    assert(storage_crc32(c->bits,MOGO_PIXELS/2)==ticket);
+    mogo_host_available=SIZE_MAX;
     assert(!home_wallpaper_draw(c,full,WALL_DEFAULT));
     native_wallpaper_render(c,FACE_STANDBY,false);
     assert(mogo_gray(c,54,440)<6 && mogo_gray(c,0,0)==15);
@@ -1757,6 +1784,22 @@ static void cover_regression(void) {
     snprintf(cache,sizeof cache,"card/.mogo-x7p/covers/%08lx.bin",
              (unsigned long)storage_crc32(BOOK_ROOT "/A.epub",strlen(BOOK_ROOT "/A.epub")));
     assert(!access(cache,F_OK));
+    book_wallpaper_t fallback={0};
+    mogo_host_available=2u*1024u*1024u;
+    book_wallpaper_prepare(&fallback,BOOK_ROOT "/A.epub",STORAGE_SD_ROOT);
+    assert(fallback.image.gray && fallback.image.width==COVER_W &&
+           fallback.source==COVER_CACHED && fallback.retryable &&
+           fallback.image.gray[0]==4*17 && fallback.image.gray[1]==4*17);
+    uint8_t *prior=fallback.image.gray;
+    assert(!rename(cache,"saved-thumbnail"));
+    book_wallpaper_prepare(&fallback,BOOK_ROOT "/A.epub",STORAGE_SD_ROOT);
+    assert(fallback.image.gray==prior && fallback.source==COVER_CACHED);
+    assert(!rename("saved-thumbnail",cache));
+    mogo_host_available=SIZE_MAX;
+    book_wallpaper_prepare(&fallback,BOOK_ROOT "/A.epub",STORAGE_SD_ROOT);
+    assert(fallback.image.gray && fallback.source==COVER_ORIGINAL && !fallback.retryable);
+    book_wallpaper_clear(&fallback);
+    puts("PASS ticket: verified shelf fallback, no downgrade and source recovery");
     tap(250,1160); home_process();
     assert(s->store.covers[0].cached && !s->store.covers[1].cached);
     corrupt(cache); tap(250,1160);

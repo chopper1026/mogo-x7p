@@ -70,7 +70,7 @@ void frontlight_init(void);
  * or failed unsaved choices cannot be overwritten by reload. No disk I/O here. */
 frontlight_store_status_t frontlight_reload(void);
 /* Pure snapshot copy. Percentages describe driver-reported brightness, not an
- * optical measurement. output_percent is meaningful only when output_valid. */
+ * optical measurement. During a ramp the last UI sample stays pending. output_percent is meaningful only when output_valid. */
 void frontlight_get(frontlight_snapshot_t *out);
 /* Values are clamped to 100 and quantized to the configured driver's levels.
  * Preview never saves; failure cancels it and restores the committed value.
@@ -80,7 +80,7 @@ bool frontlight_preview(uint8_t percent);
 /* Preview a channel selection at the committed brightness. The saved mode
  * stays visible in the snapshot until frontlight_set_mode accepts a change. */
 bool frontlight_preview_mode(frontlight_mode_t mode);
-/* Apply output immediately, then enqueue the latest percent/mode snapshot.
+/* Start an on/off ramp or apply a level, then enqueue the target snapshot.
  * True means accepted, not yet durable. The resident worker serializes and
  * merges saves, pins sleep until work finishes, and participates in the normal
  * shutdown/restart/storage flush barrier. Completed save failures retain the
@@ -103,10 +103,11 @@ frontlight_save_status_t frontlight_save_status(void);
  * when changing the saved mode on a dark lock screen. */
 bool frontlight_set_mode(frontlight_mode_t mode);
 void frontlight_cancel_preview(void);
-/* Cancels preview. Lock keeps an already-lit output for three seconds;
- * an already-dark output stays dark. Repeated calls do not extend the time. */
+/* Cancels preview. Lock fades to dark immediately. Unlock fades back to
+ * the saved brightness. Neither transition changes the saved preference. */
 void frontlight_set_locked(bool locked);
-/* UI thread: suspend cancels temporary light and forces zero. Resume restores
+/* UI thread: suspend cancels temporary light and fades to zero. Critical
+ * battery shutdown forces zero immediately. Resume restores
  * normal output when unlocked; a locked screen stays dark until wake(). */
 void frontlight_set_suspended(bool suspended);
 /* UI thread: while locked and resumed, use the nonzero committed preference

@@ -24,4 +24,6 @@ static inline void power_record_sleep(power_diagnostic_t *d,const board_pm_stats
 
 void native_power_reading(uint32_t now,const battery_snapshot_t *b,int level);
 void native_power_lock_changed(bool locked);
+void native_power_lock_release(uint32_t released);
+void native_power_lock_frame(uint32_t painted,bool success);
 const power_diagnostic_t *native_power_diagnostic(void);

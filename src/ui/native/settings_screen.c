@@ -63,7 +63,11 @@ static unsigned avatar_page;
 static uint8_t shot_key;
 static pref_action_t detail;
 static pref_setup_t setup;
-static bool setup_connected,fonts_from_setup;
+static bool setup_connected;
+static uint32_t installed_session;
+static char transfer_text[96];
+static unsigned last_mirror;
+static font_download_stage_t last_stage;
 static pref_fonts_t picker;
 static void locate_font(void) {
     picker.count=fonts_count();
@@ -71,8 +75,7 @@ static void locate_font(void) {
     picker.page=picker.selected<picker.count?
         picker.selected/pref_font_rows(ui_scale_percent_at(ui_settings_index(UI_SETTING_UI_SCALE))):0;
 }
-static void open_fonts(bool from_setup) {
-    fonts_from_setup=from_setup;
+static void open_fonts(void) {
     detail=PREF_FONT;
     picker=(pref_fonts_t){.item=fonts_item};
     fonts_scan();
@@ -275,7 +278,7 @@ void settings_select(pref_action_t action) {
     if (action==PREF_SIGNATURE) begin_edit(true);
     if (action==PREF_PAPER) home_paper_bg_open();
     native_open(N_PREF_DETAIL);
-    if (action==PREF_FONT) open_fonts(false);
+    if (action==PREF_FONT) open_fonts();
 }
 void settings_start_oobe(void) {
     english=!strcmp(epd_locale_get(),"en_us");
@@ -284,7 +287,14 @@ void settings_start_oobe(void) {
     setup=(pref_setup_t){.english=english,.first_boot=true,.preset=-1};
     native_open(N_PREF_DETAIL);
 }
+static void cancel_setup_download(void) {
+    if (!setup.downloading) return;
+    font_download_cancel();
+    setup.downloading=false;
+    setup.notice=TR("下载已取消","Download cancelled");
+}
 void settings_detail_close(void) {
+    if (detail==PREF_GUIDE) cancel_setup_download();
     if (detail==PREF_BT) bluetooth_close();
     if (detail==PREF_FONT) {
         if (picker.modal==PREF_DOWNLOADING) font_download_cancel();
@@ -305,7 +315,10 @@ void settings_detail_scope(touch_scope_t *s) {
         s->session=storage_card_session();
         s->layout=picker.page*4+picker.modal;
     }
-    if (in_setup()) s->layout=setup.step*2+setup_connected;
+    if (in_setup()) {
+        s->layout=setup.step*4+setup_connected+2*setup.downloading+setup.installed;
+        if (setup.step==SETUP_FONT) s->session=storage_card_session();
+    }
     if (mode==NAME || mode==SIGNATURE) { s->keys_top=PREF_KEYS_Y; s->layout=ui_keyboard_layout_id(); }
     if (mode==IMAGE) { s->session=gallery.session; s->layout=avatar_page; }
 }
@@ -316,20 +329,92 @@ static void font_result(font_result_t result) {
         if (!fonts_same()) picker.modal=PREF_SYNC;
     }
 }
+static const char *download_error(void) {
+    switch (font_download_stage()) {
+    case FONT_NET_CARD: return TR("请检查 TF 卡和剩余空间","Check TF card and free space");
+    case FONT_NET_CLOCK: return TR("校时失败，请检查日期和网络","Check date and network");
+    case FONT_NET_TLS: return TR("证书校验失败，请检查日期和网络","Check date and secure connection");
+    case FONT_NET_OFFLINE: return TR("网络未就绪，请重新连接 Wi-Fi","Reconnect to Wi-Fi");
+    case FONT_NET_INVALID: return TR("字体校验失败，请重试","Invalid font. Try again");
+    case FONT_NET_CANCELLED: return TR("下载已取消","Download cancelled");
+    default: return TR("下载失败，请检查网络后重试","Check network and retry");
+    }
+}
+static bool download_progress(bool guide,bool force) {
+    unsigned mirror=font_download_mirror();
+    font_download_stage_t stage=font_download_stage();
+    unsigned percent=font_download_percent();
+    unsigned *shown=guide?&setup.progress:&picker.progress;
+    if (!force && last_stage==stage && last_mirror==mirror &&
+        (*shown!=0)==(percent!=0) && *shown/5==percent/5) return false;
+    last_stage=stage;
+    last_mirror=mirror;
+    *shown=percent;
+    const char *message=stage==FONT_NET_WAIT?TR("正在连接 Wi-Fi","Connecting to Wi-Fi"):
+        stage==FONT_NET_TIME?TR("正在校准时间","Syncing time"):
+        stage==FONT_NET_VERIFY?TR("正在校验字体","Checking font"):NULL;
+    if (message) snprintf(transfer_text,sizeof transfer_text,"%s",message);
+    else if (!percent) snprintf(transfer_text,sizeof transfer_text,
+        TR("正在连接下载源 %u","Connecting to mirror %u"),mirror);
+    else snprintf(transfer_text,sizeof transfer_text,TR("下载源 %u   /   %u KiB","Mirror %u   /   %u KiB"),
+                  mirror,font_download_kib());
+    if (guide) setup.notice=transfer_text;
+    else picker.download_status=transfer_text;
+    return true;
+}
+static void setup_font_result(font_result_t result) {
+    setup.installed=result==FONT_OK;
+    installed_session=storage_card_session();
+    setup.notice=setup.installed?TR("字体已安装","Font installed"):fonts_error(result,english);
+}
+static void setup_get_font(void) {
+    if (!storage_card_io_available()) { setup.notice=TR("请插入 TF 卡","Insert a TF card"); return; }
+    if (font_download_busy()) { setup.notice=TR("请稍后重试","Try again shortly"); return; }
+    fonts_poll();
+    font_result_t result=fonts_recommended();
+    if (result!=FONT_GONE) { setup_font_result(result); return; }
+    if (!native_wifi_connected()) { native_open(N_WIFI); return; }
+    setup.downloading=font_download_start();
+    if (setup.downloading) download_progress(true,true);
+    else setup.notice=TR("无法开始下载，请重试","Cannot start download. Retry");
+}
+bool settings_guide_connected(void) {
+    if (detail!=PREF_GUIDE || (setup.step!=SETUP_WIFI && setup.step!=SETUP_FONT) ||
+        !native_wifi_connected()) return false;
+    native_open(N_PREF_DETAIL);
+    if (setup.step==SETUP_WIFI) setup.step=SETUP_FONT;
+    else setup_get_font();
+    return true;
+}
+bool settings_guide_meter(mogo_canvas_t *c) {
+    if (detail!=PREF_GUIDE || !setup.downloading) return false;
+    pref_setup_meter(c,&setup);
+    return true;
+}
 bool settings_detail_changed(void) {
     if (detail==PREF_BT && bluetooth_changed()) return true;
     if (detail==PREF_TIME && time_screen_changed()) return true;
-    if (detail==PREF_FONT && picker.modal==PREF_DOWNLOADING) {
-        if (!font_download_busy()) {
+    bool guide=detail==PREF_GUIDE && setup.step==SETUP_FONT;
+    if (guide && setup.installed && (!storage_session_valid(STORAGE_SD,installed_session) ||
+        fonts_missing(FONT_SYSTEM) || fonts_missing(FONT_READER))) {
+        setup_font_result(FONT_GONE);
+        return true;
+    }
+    if ((guide && setup.downloading) || (detail==PREF_FONT && picker.modal==PREF_DOWNLOADING)) {
+        if (font_download_busy()) return download_progress(guide,false);
+        bool ok=font_download_success();
+        if (guide) {
+            setup.downloading=false;
+            if (ok) setup_font_result(fonts_recommended());
+            else setup.notice=download_error();
+        } else {
             picker.modal=PREF_FACES;
-            if (font_download_success()) {
+            if (ok) {
                 fonts_scan();
                 font_result(fonts_recommended());
-            } else native_notice(TR("下载失败，请检查网络和存储卡","Check Wi-Fi and storage card"));
-            return true;
+            } else native_notice(download_error());
         }
-        unsigned progress=font_download_kib();
-        if (progress/256!=picker.progress/256) { picker.progress=progress; return true; }
+        return true;
     }
     if (mode==IMAGE) {
         if (gallery_current(&gallery)) return home_status_changed(status,native_status_sample());
@@ -378,8 +463,7 @@ void settings_detail_draw(mogo_canvas_t *c,bool en) {
     painter_t p={c,glyph};
     if (in_setup()) {
         setup_connected=setup.step==SETUP_WIFI && native_wifi_connected();
-        setup.font_name=fonts_name(FONT_SYSTEM);
-        pref_setup(c,&setup,detail==PREF_GUIDE,setup_connected,ui_scale_percent_at(current(PREF_FONT)));
+        pref_setup(c,&setup,detail==PREF_GUIDE,setup_connected);
         return;
     }
     status=native_status_sample();
@@ -458,13 +542,10 @@ bool settings_detail_back(void) {
             picker.modal=PREF_FACES;
             return true;
         }
-        if (fonts_from_setup) {
-            settings_detail_close();
-            detail=PREF_GUIDE;
-            return true;
-        }
     }
     if (detail==PREF_GUIDE && setup.step>SETUP_LANG) {
+        cancel_setup_download();
+        setup.notice=NULL;
         setup.step--;
         return true;
     }
@@ -483,14 +564,24 @@ static void adjust_font(int hit) {
 }
 static void setup_tap(point_t first,point_t p) {
     if (p.y<132 && p.x<200) {
-        if (setup.step==SETUP_LANG) {
-            if (!setup.first_boot) detail_back();
-        } else setup.step--;
+        settings_detail_back();
         return;
     }
     if (p.x<40 || p.x>=644) return;
+    if (setup.step==SETUP_FONT && !setup.installed && !setup.downloading &&
+        p.y>=1136 && p.y<1196 && first.y>=1136 && first.y<1196) {
+        setup.notice=NULL;
+        setup.step=SETUP_HOME;
+        return;
+    }
     int y=p.y-PREF_SETUP_TOP;
     if (p.y>=PREF_SETUP_FOOT && p.y<PREF_SETUP_FOOT+92) {
+        if (setup.step==SETUP_FONT && !setup.installed) {
+            if (first.y<PREF_SETUP_FOOT || first.y>=PREF_SETUP_FOOT+92) return;
+            if (setup.downloading) cancel_setup_download();
+            else setup_get_font();
+            return;
+        }
         if (setup.step==SETUP_LANG && setup.english!=english &&
             !epd_locale_request(setup.english?"en_us":"zh_cn")) { failure(); return; }
         if (setup.step==SETUP_WIFI && !setup_connected) {
@@ -513,11 +604,6 @@ static void setup_tap(point_t first,point_t p) {
         else setup.step++;
     } else if (y>=0) {
         if (setup.step==SETUP_LANG && y<286) setup.english=y>=143;
-        if (setup.step==SETUP_FONT && y<PREF_SIZE_H) {
-            int hit=pref_size_hit(p.x,p.y,PREF_SETUP_TOP);
-            if (hit==pref_size_hit(first.x,first.y,PREF_SETUP_TOP)) adjust_font(hit);
-        }
-        if (setup.step==SETUP_FONT && p.y>=724 && p.y<810) open_fonts(true);
         if (setup.step==SETUP_HOME && y<138*APP_HOME_PRESET_COUNT && y%138<122)
             setup.preset=setup.preset==y/138?-1:y/138;
     }
@@ -534,9 +620,6 @@ static void font_touch(point_t first,point_t p,bool tap,int swipe) {
         if (picker.modal!=PREF_FACES) {
             if (picker.modal==PREF_DOWNLOADING) font_download_cancel();
             picker.modal=PREF_FACES;
-        } else if (fonts_from_setup) {
-            settings_detail_close();
-            detail=PREF_GUIDE;
         } else detail_back();
     } else if (hit==PF_GET) {
         if (picker.modal==PREF_SYNC) {
@@ -548,7 +631,7 @@ static void font_touch(point_t first,point_t p,bool tap,int swipe) {
             font_result_t result=fonts_recommended();
             if (result!=FONT_GONE) font_result(result);
             else if (!native_wifi_connected()) native_notice(TR("请先连接 Wi-Fi","Connect to Wi-Fi first"));
-            else if (font_download_start()) { picker.progress=0; picker.modal=PREF_DOWNLOADING; }
+            else if (font_download_start()) { picker.modal=PREF_DOWNLOADING; download_progress(false,true); }
             else failure();
         } else picker.modal=PREF_DOWNLOAD;
     } else if (hit==PF_SMALLER || hit==PF_RESET || hit==PF_LARGER) adjust_font(hit);

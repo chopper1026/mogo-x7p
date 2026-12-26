@@ -43,11 +43,6 @@ static uint8_t quantize(uint8_t percent)
     return percent;
 }
 
-static uint8_t write_percent(uint8_t percent)
-{
-    return percent;
-}
-
 static bool valid_percent(uint8_t percent)
 {
     return percent <= 100 && quantize(percent) == percent;
@@ -67,20 +62,123 @@ static bool device_read(rt_device_t device, uint8_t *percent)
     return rt_device_read(device, 0, percent, 1) == 1 && valid_percent(*percent);
 }
 
-/* An opened device is always closed before returning; the standalone lcdlight
- * device remains available to the SDK's display/PM paths between UI frames. */
-static bool access_output(bool apply)
+/* Advance by successful samples, never by wall time since the tap. A busy
+ * panel or a late first dispatch must not consume the entire transition.
+ * The board already maps the perceptual percentage through its gamma LUT. */
+enum { FADE_STEPS = 32, FADE_DURATION_MS = 300 };
+
+/* First sample is immediate. Distribute rounding across the 31 gaps so
+ * both the worker and UI fallback spend exactly 300 ms between samples. */
+static unsigned fade_delay_ms(unsigned completed)
+{
+    if (!completed || completed >= FADE_STEPS) return 0;
+    return completed * FADE_DURATION_MS / (FADE_STEPS - 1) -
+           (completed - 1) * FADE_DURATION_MS / (FADE_STEPS - 1);
+}
+
+static struct {
+    rt_device_t device;
+    bool active;
+    uint8_t from, to, step, last;
+} fade;
+
+#ifndef MOGO_HOST
+static struct rt_mutex output_lock;
+static struct rt_semaphore fade_request;
+static struct rt_thread fade_thread;
+static uint8_t fade_stack[3072] __attribute__((aligned(8)));
+static bool threaded;
+static void take_output(void) { if (threaded) rt_mutex_take(&output_lock, RT_WAITING_FOREVER); }
+static void give_output(void) { if (threaded) rt_mutex_release(&output_lock); }
+#else
+static bool threaded = true;
+static void take_output(void) {}
+static void give_output(void) {}
+#endif
+
+static unsigned fade_step(void)
+{
+    take_output();
+    if (fade.active) {
+        unsigned i = ++fade.step;
+        unsigned level = (fade.from * (FADE_STEPS - i) + fade.to * i + FADE_STEPS/2) / FADE_STEPS;
+        /* Do not cut HWEN before the final sample at moonlight levels. */
+        if (!level && i < FADE_STEPS) level = 1;
+        uint8_t value = (uint8_t)level;
+        if (value != fade.last && rt_device_write(fade.device, 0, &value, 1) != 1)
+            fade.active = false; /* The UI re-reads the driver and retries. */
+        else {
+            fade.last = value;
+            fade.active = value != fade.to;
+        }
+    }
+    unsigned delay = fade.active ? fade_delay_ms(fade.step) : 0;
+    give_output();
+    return delay;
+}
+
+#ifndef MOGO_HOST
+static void fade_worker(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        rt_sem_take(&fade_request, RT_WAITING_FOREVER);
+        unsigned delay;
+        while ((delay = fade_step()) != 0) rt_thread_mdelay(delay);
+    }
+}
+
+static void start_worker(void)
+{
+    /* Outrank the UI (10) during short I2C writes. No on-demand allocation
+     * under book/image memory pressure. If startup fails, the UI steps it. */
+    if (rt_mutex_init(&output_lock, "flout", RT_IPC_FLAG_PRIO) != RT_EOK ||
+        rt_sem_init(&fade_request, "flreq", 0, RT_IPC_FLAG_PRIO) != RT_EOK ||
+        rt_thread_init(&fade_thread, "flfade", fade_worker, RT_NULL, fade_stack,
+                       sizeof fade_stack, 8, 10) != RT_EOK) return;
+    threaded = rt_thread_startup(&fade_thread) == RT_EOK;
+}
+#endif
+
+static bool ramp_pending(rt_device_t device, uint8_t actual, uint8_t target)
+{
+    if (actual == target || (!target && board_power_shutdown_low_battery())) {
+        fade.active = false;
+        return false;
+    }
+    if (fade.active && fade.to == target && fade.last == actual) return true;
+    /* Normal slider motion while already lit remains direct. A slider that
+     * crosses zero, including a transient preview, uses the same ramp. */
+    if (actual && target && !fade.active) return false;
+    bool start = !fade.active;
+    fade.from = fade.last = actual;
+    fade.to = target;
+    fade.step = 0;
+    fade.device = device;
+    fade.active = true;
+#ifndef MOGO_HOST
+    if (start && threaded) rt_sem_release(&fade_request);
+#else
+    (void)start;
+#endif
+    return true;
+}
+
+/* Retain the standalone device across the ramp. This also excludes the
+ * SDK's display-on callback replaying a stale brightness mid-transition.
+ * Release it on the next UI sample before syncing the final LCD record. */
+static bool access_locked(bool apply)
 {
     last_access = rt_tick_get();
     process_scheduled = true;
-    rt_device_t device = rt_device_find("lcdlight");
+    rt_device_t device = fade.device ? fade.device : rt_device_find("lcdlight");
     state.available = device != RT_NULL;
     state.output_valid = false;
     state.output_pending = true;
     state.hardware_status = FRONTLIGHT_HW_NO_DEVICE;
     if (!device) return false;
     state.hardware_status = FRONTLIGHT_HW_OPEN_ERROR;
-    if (rt_device_open(device, RT_DEVICE_OFLAG_RDWR) != RT_EOK) return false;
+    if (!fade.device && rt_device_open(device, RT_DEVICE_OFLAG_RDWR) != RT_EOK) return false;
 
     uint8_t actual = 0;
     bool read_ok = device_read(device, &actual);
@@ -93,9 +191,11 @@ static bool access_output(bool apply)
     frontlight_mode_t target_mode = state.previewing ? preview_mode : state.mode;
     if (apply && mode_ok && actual_mode != target_mode)
         mode_ok = rt_device_control(device, FRONTLIGHT_CTRL_SET_MODE, &target_mode) == RT_EOK;
-    if (apply && mode_ok && (!read_ok || actual != state.desired_percent))
+    bool ramp = apply && mode_ok && read_ok && ramp_pending(device, actual, state.desired_percent);
+    if (apply && (!read_ok || !mode_ok)) fade.active = false;
+    if (apply && mode_ok && !ramp && (read_ok ? actual != state.desired_percent : state.suspended))
     {
-        uint8_t command = write_percent(state.desired_percent);
+        uint8_t command = state.desired_percent;
         if (rt_device_write(device, 0, &command, 1) != 1)
             state.hardware_status = FRONTLIGHT_HW_WRITE_ERROR;
         else if (!device_read(device, &actual))
@@ -105,13 +205,16 @@ static bool access_output(bool apply)
                 FRONTLIGHT_HW_READY : FRONTLIGHT_HW_MISMATCH;
     }
     if (!mode_ok) state.hardware_status = FRONTLIGHT_HW_WRITE_ERROR;
-    if (rt_device_close(device) != RT_EOK)
-        state.hardware_status = FRONTLIGHT_HW_CLOSE_ERROR;
+    if (!fade.active) {
+        fade.device = RT_NULL;
+        if (rt_device_close(device) != RT_EOK)
+            state.hardware_status = FRONTLIGHT_HW_CLOSE_ERROR;
+    }
     if (state.hardware_status != FRONTLIGHT_HW_READY) return false;
     /* The SDK SET_BRIGHTNESS message reopens lcdlight and wakes the LCD.
      * Do not queue stale intensities behind the finger or race a direct
      * panel scan (invisible to SDK GET_BUSY). Retry via frontlight_process. */
-    bool pending = apply && ((state.previewing && transient_preview) || !epd_panel_idle());
+    bool pending = apply && (ramp || (state.previewing && transient_preview) || !epd_panel_idle());
     if (apply && !pending)
     {
         rt_device_t lcd = rt_device_find("lcd");
@@ -144,6 +247,14 @@ static bool access_output(bool apply)
     return true;
 }
 
+static bool access_output(bool apply)
+{
+    take_output();
+    bool ok = access_locked(apply);
+    give_output();
+    return ok;
+}
+
 static void adopt_output(void)
 {
     state.committed_percent = state.output_percent;
@@ -167,6 +278,9 @@ static void adopt_startup_output(void)
 void frontlight_init(void)
 {
     if (state.initialized) return;
+#ifndef MOGO_HOST
+    start_worker();
+#endif
     state.initialized = true;
     frontlight_reload();
 }
@@ -300,7 +414,7 @@ bool frontlight_commit(uint8_t percent)
     else
     {
         if (!preview(percent, state.mode, false)) goto failed;
-        candidate = state.output_percent;
+        /* Persist the requested endpoint, never an intermediate step. */
     }
     admission_failed = !frontlight_store_save(candidate, state.mode);
     if (admission_failed) {
@@ -342,24 +456,15 @@ bool frontlight_set_mode(frontlight_mode_t mode)
 void frontlight_set_locked(bool locked)
 {
     if (state.locked == locked) return;
-    bool was_lit = false;
-    rt_tick_t entered = rt_tick_get();
-    if (locked && state.initialized && !state.suspended)
+    if (locked && state.initialized && !state.suspended && !state.preference_valid && !baseline_lost)
     {
-        if (access_output(false))
-        {
-            was_lit = state.output_percent != 0;
-            if (!state.preference_valid && !baseline_lost) adopt_startup_output();
-        }
-        else if (!state.preference_valid) baseline_lost = true;
+        if (access_output(false)) adopt_startup_output();
+        else baseline_lost = true;
     }
+    /* Start dimming with the lock frame. The three-second light window
+     * belongs only to a wake that leaves the device on the lock screen. */
     cancel_window();
     state.locked = locked;
-    if (locked && was_lit && state.preference_valid && state.committed_percent)
-    {
-        light_window = true;
-        light_started = entered;
-    }
     frontlight_cancel_preview();
 }
 
@@ -401,7 +506,8 @@ uint32_t frontlight_next_delay(uint32_t default_ms)
     }
     if (state.output_pending || light_start_pending)
     {
-        uint32_t delay = process_scheduled ? remaining_ms(last_access, FRONTLIGHT_RETRY_MS) : 0;
+        int retry = !threaded && fade.active ? fade_delay_ms(fade.step) : FRONTLIGHT_RETRY_MS;
+        uint32_t delay = process_scheduled ? remaining_ms(last_access, retry) : 0;
         if (delay < default_ms) default_ms = delay;
     }
     return default_ms;
@@ -411,7 +517,10 @@ void frontlight_process(void)
 {
     if (!state.initialized) return;
     process_storage();
-    if (!window_expired() && process_scheduled && remaining_ms(last_access, FRONTLIGHT_RETRY_MS)) return;
+    bool fallback = !threaded && fade.active;
+    if (!window_expired() && process_scheduled &&
+        remaining_ms(last_access, fallback ? fade_delay_ms(fade.step) : FRONTLIGHT_RETRY_MS)) return;
+    if (fallback) fade_step();
     update_target();
     if (state.preference_valid || state.locked || state.suspended || rollback_pending)
     {

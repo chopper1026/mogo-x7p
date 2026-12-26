@@ -76,6 +76,7 @@ file_tree_err_t shelf_plan_execute(shelf_store_t *s,shelf_plan_t *plan,
                                    shelf_path_cb_t on_move,void *ctx);
 /* The caller owns the packed slot and supplies a matching card snapshot. */
 void shelf_load_art(shelf_store_t *store,book_shelf_entry_t *item,shelf_cover_t *slot);
-/* Fast cover+author restore from the per-book TF cache; caller holds storage_lock(). */
+/* Fast cover+author restore from the per-book TF cache; caller holds storage_lock().
+ * Pass a null item for image-only consumers. */
 bool shelf_load_cached_art(const char *card,const reading_owner_t *owner,uint32_t revision,
                            book_shelf_entry_t *item,shelf_cover_t *slot);

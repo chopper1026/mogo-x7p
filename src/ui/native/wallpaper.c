@@ -19,13 +19,17 @@ bool native_wallpaper_preview_ex(mogo_canvas_t *c,mogo_rect_t r,uint8_t mode,
     if (mode)
         return home_wallpaper_draw_face(c,r,mode,off,true,ticket_style,en);
     mz_ulong n=MOGO_PIXELS/2;
+    if (!c->rotation && r.w==WIDTH && r.h==HEIGHT && c->bits) {
+        c->dirty=r;
+        return mz_uncompress(c->bits,&n,mogo_lock_z,sizeof mogo_lock_z)==MZ_OK && n==MOGO_PIXELS/2;
+    }
     uint8_t *data=mogo_alloc(n);
     if (!data) return false;
     bool valid=mz_uncompress(data,&n,mogo_lock_z,sizeof mogo_lock_z)==MZ_OK && n==MOGO_PIXELS/2;
     if (valid) for (int y=0;y<r.h;y++) {
-        int row=y*HEIGHT/r.h*WIDTH;
+        int row=y*HEIGHT/r.h;
         for (int x=0;x<r.w;x++) {
-            int pos=row+x*WIDTH/r.w;
+            int pos=(x*WIDTH/r.w)*HEIGHT+row;
             mogo_pixel(c,r.x+x,r.y+y,data[pos/2]>>((pos&1)*4));
         }
     }

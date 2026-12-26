@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix='x7p-native-') as out:
                     '-fsanitize=undefined','-fno-sanitize-recover=all',
                     '-I'+out,'-Isrc/port','-Isrc/mogo','-Isrc/services','-Isrc/ui','-Isrc/ui/native',
                     '-I'+str(lib),'-I'+str(lib/'include'),'src/ui/native/font.c','src/ui/native/font_library.c','src/ui/native/font_picker.c',
-                    '-Imodules/common/http','tests/mogo/font_download_cases.c',
+                    '-Imodules/common/http','-ISiFli-SDK/external/mbedtls_228/mbedtls/include','tests/mogo/font_download_cases.c',
                     'src/port/mogo_memory.c','src/mogo/display/canvas.c',
                     'src/mogo/services/calendar.c','src/mogo/app/lock_calendar.c','src/mogo/app/lock_clock.c','src/mogo/app/gallery_draw.c','src/mogo/app/wallpaper_render.c','src/mogo/app/book_ticket_styles.c','src/mogo/app/book_lock_collage.c','src/mogo/app/wallpaper_picker.c',
             'src/mogo/services/reading_journal_model.c','src/mogo/app/journal_draw.c','src/mogo/app/power_usage.c','src/mogo/app/dashboard.c','src/mogo/app/home_header.c',

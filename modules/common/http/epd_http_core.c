@@ -10,6 +10,7 @@
 #include <string.h>
 #if __has_include("x7p_lab_config.h")
 #include "x7p_lab_config.h"
+#include "font_mirror_ca.h"
 #endif
 #include <stdio.h>
 #include <limits.h>
@@ -986,6 +987,17 @@ bool epd_http_core_perform(http_reader_t *reader, char **body, size_t *used, boo
         connection_mark(&diag, 1, "tls-context");
 #endif
         reader->response->detail = mbedtls_client_context(reader->tls);
+#ifdef X7P_CHANNEL_ID
+        /* The SDK includes GlobalSign R1 but not R3. Extend this connection's
+         * chain only. Preserve required verification, SNI and the RTC. */
+        if (!reader->response->detail && reader->port == 443 &&
+            (!strcmp(request->host, "mirrors.huaweicloud.com") ||
+             !strcmp(request->host, "mirrors.cloud.tencent.com")))
+        {
+            reader->response->detail = mbedtls_x509_crt_parse(&reader->tls->cacert,
+                font_mirror_r3, sizeof(font_mirror_r3));
+        }
+#endif
 #ifdef X7P_LAB_HOST
         /* A lab CA is trusted only on this exact endpoint. Keep hostname and time checks. */
         if (!reader->response->detail && reader->port == X7P_LAB_PORT &&

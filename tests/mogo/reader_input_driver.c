@@ -89,7 +89,8 @@ void native_touch(touch_event_t event,point_t p) {
     if (inject_up && event==N_DOWN) emit_touch(0,0,TOUCH_EVENT_UP);
     if (forward) home_touch(event,p);
 }
-void native_key(int key,unsigned gesture) { calls++; last_key=key; last_gesture=gesture; }
+static uint32_t key_at;
+void native_key(int key,unsigned gesture,uint32_t released) { key_at=released; calls++; last_key=key; last_gesture=gesture; }
 #include "../../src/ui/native/input.c"
 
 static void release_key(uint32_t *clock,buttons_key_t key,unsigned duration) {
@@ -137,7 +138,8 @@ void input_driver_regression(uint32_t *clock) {
     assert(calls==9 && !native_input_pending());
     /* A short wake pulse released before debounce must not swallow the next press after clearing. */
     native_consume_wake(); native_clear_wake();
-    release_key(clock,BUTTONS_KEY1,60); native_poll();
+    release_key(clock,BUTTONS_KEY1,60); *clock+=240; native_poll();
+    assert(*clock-key_at==240);
     assert(calls==10 && last_key==1 && last_gesture==RC_SINGLE);
     release_key(clock,BUTTONS_KEY2,40);
     native_input_clear(); *clock+=500; native_poll();

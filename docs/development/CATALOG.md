@@ -74,6 +74,7 @@
 - [docs/development/assets/20261225-x7p-gesture-a2/frames.png](assets/20261225-x7p-gesture-a2/frames.png)
 - [docs/development/assets/20261225-x7p-official-themes/](assets/20261225-x7p-official-themes)（4 项）
 - [docs/development/assets/20261225-x7p-power/diagnostic.png](assets/20261225-x7p-power/diagnostic.png)
+- [docs/development/assets/20261226-x7p-light-lock-font/](assets/20261226-x7p-light-lock-font)（2 项）
 - [docs/development/validation/figures/20261222-x7p-energy.png](validation/figures/20261222-x7p-energy.png)
 
 ## 验证与审查
@@ -170,7 +171,9 @@
 - [docs/development/validation/20261225-x7p-tf-clean.md](validation/20261225-x7p-tf-clean.md)
 - [docs/development/validation/20261226-x7p-acpu.md](validation/20261226-x7p-acpu.md)
 - [docs/development/validation/20261226-x7p-adaptive.md](validation/20261226-x7p-adaptive.md)
+- [docs/development/validation/20261226-x7p-fade-cover.md](validation/20261226-x7p-fade-cover.md)
 - [docs/development/validation/20261226-x7p-heap-plus.md](validation/20261226-x7p-heap-plus.md)
+- [docs/development/validation/20261226-x7p-light-lock-font.md](validation/20261226-x7p-light-lock-font.md)
 - [docs/development/validation/20261226-x7p-page-fast.md](validation/20261226-x7p-page-fast.md)
 - [docs/development/validation/20261226-x7p-page-idle.md](validation/20261226-x7p-page-idle.md)
 - [docs/development/validation/20261226-x7p-page-return.md](validation/20261226-x7p-page-return.md)
@@ -284,7 +287,9 @@
 - [docs/development/changes/20261225-x7p-tf-clean.md](changes/20261225-x7p-tf-clean.md)
 - [docs/development/changes/20261226-x7p-acpu.md](changes/20261226-x7p-acpu.md)
 - [docs/development/changes/20261226-x7p-adaptive.md](changes/20261226-x7p-adaptive.md)
+- [docs/development/changes/20261226-x7p-fade-cover.md](changes/20261226-x7p-fade-cover.md)
 - [docs/development/changes/20261226-x7p-heap-plus.md](changes/20261226-x7p-heap-plus.md)
+- [docs/development/changes/20261226-x7p-light-lock-font.md](changes/20261226-x7p-light-lock-font.md)
 - [docs/development/changes/20261226-x7p-page-fast.md](changes/20261226-x7p-page-fast.md)
 - [docs/development/changes/20261226-x7p-page-idle.md](changes/20261226-x7p-page-idle.md)
 - [docs/development/changes/20261226-x7p-page-return.md](changes/20261226-x7p-page-return.md)

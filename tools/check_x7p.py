@@ -296,8 +296,16 @@ def check_product(table, units, main, base):
     require('mogo_present' not in linked, 'L8 delivery path')
     require(not any(p in main for p in (b'/api/package',b'/api/apps',b'/api/pkg/repo',
             b'/api/layout/', b'app_uninstall',b'app_install\0')), 'unexpected web installation route')
+    import ssl
+    start = linked.get('font_mirror_r3', 0) - base
+    require(start >= 0 and sha(ssl.PEM_cert_to_DER_cert(main[start:start+2048].split(b'\0',1)[0].decode())) ==
+            'cbb522d7b7f127ad6a0113865bdf1cd4102e7d0759af635a7cf4720dc963c53b',
+            'missing font mirror GlobalSign R3 root')
     lock = zlib.decompress(main[linked['mogo_lock_z']-base:])
-    require(lock == (ROOT/'assets/mogo/lock_4bpp.bin').read_bytes(), 'E4P lock screen')
+    original = (ROOT/'assets/mogo/lock_4bpp.bin').read_bytes()
+    require(len(lock) == len(original) == 684*608 and all(
+        (lock[x*608+y//2] >> (4*(y%2))) & 15 == (original[y*342+x//2] >> (4*(x%2))) & 15
+        for y in range(1216) for x in range(684)), 'E4P lock screen')
     transfer = ROOT/'assets/mogo/transfer'
     files = sorted(transfer.iterdir())
     resources = {k for k in linked if re.fullmatch(r'resource_\d+', k)}

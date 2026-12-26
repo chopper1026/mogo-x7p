@@ -5,6 +5,7 @@
 #include "reader_input.h"
 #include "reader_pattern.h"
 #include "../../../assets/mogo/settings.inc"
+#include "../../../assets/mogo/setup_font_samples.inc"
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -288,8 +289,7 @@ void pref_font(mogo_canvas_t *c,bool english,unsigned percent,const pref_fonts_t
          busy?T("正在下载","Downloading"):T("下载推荐字体？","Get recommended font?"),ALIGN_CENTER,15);
     line(c,342,516,530,28,sync?v->current:T("霞鹜新晰黑","LXGW Neo XiHei Screen"),ALIGN_CENTER,15);
     if (busy) {
-        snprintf(value,sizeof value,"%u KiB",v->progress);
-        line(c,342,592,500,27,value,ALIGN_CENTER,15);
+        line(c,342,592,520,25,v->download_status,ALIGN_CENTER,15);
         panel(c,72,683,540,74,24,0,0);
         line(c,342,720,508,25,T("取消下载","Cancel download"),ALIGN_CENTER,15);
         return;
@@ -339,15 +339,44 @@ static void preset_row(mogo_canvas_t *c,bool english,int i,bool active) {
     line(c,136,y+84,448,21,desc[i],ALIGN_LEFT,15);
     radio(c,y+61,active);
 }
-void pref_setup(mogo_canvas_t *c,const pref_setup_t *s,bool replay,bool connected,unsigned percent) {
+static void setup_specimen(mogo_canvas_t *c,bool english) {
+    const uint8_t *data=english?setup_sample_EN:setup_sample_CN;
+    enum { PAIRS=SETUP_SAMPLE_WIDTH/2 };
+    for (int pos=0;pos<PAIRS*SETUP_SAMPLE_HEIGHT;) {
+        unsigned token=*data++,count=(token&127)+1;
+        if (!(token&128)) { pos+=count; continue; }
+        while (count--) {
+            unsigned pair=*data++;
+            int x=40+2*(pos%PAIRS),y=526+pos/PAIRS;
+            if (pair>>4) mogo_pixel(c,x,y,15-(pair>>4));
+            if (pair&15) mogo_pixel(c,x+1,y,15-(pair&15));
+            ++pos;
+        }
+    }
+}
+void pref_setup_meter(mogo_canvas_t *c,const pref_setup_t *s) {
+    mogo_fill(c,(mogo_rect_t){40,790,604,222},15);
+    if (s->downloading && s->progress) {
+        char pct[12];
+        snprintf(pct,sizeof pct,"%u%%",s->progress);
+        mogo_fill(c,(mogo_rect_t){40,821,488,2},0);
+        mogo_fill(c,(mogo_rect_t){40,816,(int)(488*s->progress/100),12},0);
+        ui_line_px(c,644,822,104,64,30,pct,ALIGN_RIGHT,0,15,UI_FIT);
+    }
+    if (s->notice) ui_line_px(c,40,974,604,76,27,s->notice,ALIGN_LEFT,0,15,UI_FIT);
+}
+void pref_setup(mogo_canvas_t *c,const pref_setup_t *s,bool replay,bool connected) {
     bool english=s->english;
     int step=s->step;
     const char *titles[]={T("系统语言","Language"),"Wi-Fi",T("系统字体","System font"),T("首页组件","Home widgets")};
     const char *hints[]={T("选择你想使用的语言。","Choose your language."),
-        T("连接网络，或稍后在设置中连接。","Connect now or later in Settings."),
-        T("只更改系统字号，不更改阅读字号。","Reader text size stays the same."),
+        T("连接 Wi-Fi 下载推荐字体。","Connect to Wi-Fi to download the font."),
+        T("安装后自动设为系统字体和阅读字体。","Use this font for menus and reading."),
         T("选择首页模板，或直接完成以保留当前布局。","Choose a layout or keep the current one.")};
-    if (!(s->first_boot && step==SETUP_LANG)) page_back_icon_at(c,34,51);
+    if (step==SETUP_FONT) {
+        ui_draw_icon(c,54,75,26,UI_ICON_CHEVRON_LEFT,0);
+        ui_line_px(c,78,75,120,70,26,T("返回","Back"),ALIGN_LEFT,0,15,UI_FIT);
+    } else if (!(s->first_boot && step==SETUP_LANG)) page_back_icon_at(c,34,51);
     if (replay) {
         char count[20];
         snprintf(count,sizeof count,"%02d / 04",step+1);
@@ -368,7 +397,7 @@ void pref_setup(mogo_canvas_t *c,const pref_setup_t *s,bool replay,bool connecte
         mogo_fill(c,(mogo_rect_t){40,370,604,2},9);
         ui_line_px(c,40,520,604,76,52,connected?T("已连接","Connected"):T("尚未连接","Not connected"),ALIGN_LEFT,0,15,UI_FIT);
         line(c,40,638,604,28,connected?T("可以继续设置系统字体。","Continue to system font."):
-            T("无需网络也能完成引导。","You can finish setup offline."),ALIGN_LEFT,15);
+            T("TF 卡已有推荐字体时可直接使用。","Already on your TF card? Use that copy."),ALIGN_LEFT,15);
         mogo_fill(c,(mogo_rect_t){40,708,604,2},9);
         if (!connected) {
             setup_button(c,40,252,T("暂时跳过","Skip"),false);
@@ -376,10 +405,22 @@ void pref_setup(mogo_canvas_t *c,const pref_setup_t *s,bool replay,bool connecte
             return;
         }
     } else if (step==SETUP_FONT) {
-        size_control(c,english,PREF_SETUP_TOP,percent);
-        font_sample(c,english,490,percent);
-        pref_card(c,724,86);
-        pref_row(c,724,0,T("选择或下载字体","Choose or download"),s->font_name,false);
+        mogo_fill(c,(mogo_rect_t){40,346,604,2},9);
+        ui_line_px(c,40,380,604,45,25,T("推荐字体","Recommended font"),ALIGN_LEFT,0,15,UI_FIT);
+        ui_line_px(c,40,436,604,66,52,T("霞鹜新晰黑","LXGW Neo XiHei"),ALIGN_LEFT,0,15,UI_FIT);
+        ui_line_px(c,40,491,604,45,28,"Screen   /   7.3 MiB",ALIGN_LEFT,0,15,UI_FIT);
+        setup_specimen(c,english);
+        mogo_fill(c,(mogo_rect_t){40,708,604,2},9);
+        status_radio_icon(c,56,752,false);
+        ui_line_px(c,88,752,556,68,25,T("通过 Wi-Fi 下载到 TF 卡","Download to TF card over Wi-Fi"),ALIGN_LEFT,0,15,UI_FIT);
+        pref_setup_meter(c,s);
+        const char *action=s->installed?T("下一步","Next"):s->downloading?
+            T("取消下载","Cancel download"):T("下载并使用","Download and apply");
+        pill(c,40,PREF_SETUP_FOOT,604,92,8,0);
+        ui_line_px(c,342,PREF_SETUP_FOOT+46,576,80,30,action,ALIGN_CENTER,15,0,UI_FIT);
+        if (!s->installed && !s->downloading)
+            ui_line_px(c,342,1166,604,60,24,T("暂时跳过","Skip for now"),ALIGN_CENTER,0,15,UI_FIT);
+        return;
     } else {
         for (int i=0;i<APP_HOME_PRESET_COUNT;i++) preset_row(c,english,i,s->preset==i);
         line(c,342,940,604,22,T("进入首页后，长按组件区可随时自由拼接","Hold a widget on Home to edit your layout"),ALIGN_CENTER,15);

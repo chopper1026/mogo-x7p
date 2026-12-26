@@ -2,6 +2,7 @@
 /* Run the actual light service and native slider against a fake AW99703 and
  * busy LCD. No flash writes or display waits are allowed during preview. */
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 #include "quick.h"
 #include "frontlight_store.h"
@@ -10,36 +11,50 @@ typedef int rt_device_t,rt_err_t;
 #define RTM_EXPORT(name)
 enum {RT_NULL=0,RT_EOK=0,RT_TICK_PER_SECOND=1000,RT_DEVICE_OFLAG_RDWR=1,
       RTGRAPHIC_CTRL_GET_BUSY,RTGRAPHIC_CTRL_GET_BRIGHTNESS,RTGRAPHIC_CTRL_SET_BRIGHTNESS};
+void test_aw_init(void);
+unsigned test_aw_output(uint8_t percent,frontlight_mode_t mode);
+static unsigned current,level_changes;
 static uint8_t output,recorded;
 static frontlight_mode_t channel;
 static unsigned saves,previews,transfers,stops;
-static bool reject,blocked,cold,busy;
+static bool reject,blocked,cold,busy,owned,emergency;
 static rt_tick_t rt_tick_get(void) { return native_ms(); }
 static int rt_tick_from_millisecond(int t) { return t; }
 static int rt_device_find(const char *s) { return !strcmp(s,"lcdlight")?1:2; }
-static int rt_device_open(int dev,int flags) { assert(dev==1 && flags==1); return 0; }
-static int rt_device_close(int dev) { assert(dev==1); return 0; }
+static int rt_device_open(int dev,int flags) { assert(dev==1 && flags==1); if (owned) return -1; owned=true; return 0; }
+static int rt_device_close(int dev) { assert(dev==1 && owned); owned=false; return 0; }
 static int rt_device_read(int dev,int pos,uint8_t *v,int n) {
-    assert(dev==1 && pos==0 && n==1); *v=output; return 1;
+    assert(owned && dev==1 && pos==0 && n==1); *v=output; return 1;
 }
 static int rt_device_write(int dev,int pos,uint8_t *v,int n) {
-    assert(dev==1 && pos==0 && n==1); output=*v; previews++; return 1;
+    assert(owned && dev==1 && pos==0 && n==1);
+    unsigned next=test_aw_output(*v,channel);
+    assert(*v>output ? next>=current : next<=current);
+    level_changes+=next!=current;
+    current=next;
+    output=*v;
+    previews++;
+    return 1;
 }
 static int rt_device_control(int dev,int cmd,void *p) {
     assert(dev==(cmd>=FRONTLIGHT_CTRL_GET_MODE?1:2));
     switch(cmd) {
     case FRONTLIGHT_CTRL_GET_MODE: *(frontlight_mode_t *)p=channel; break;
-    case FRONTLIGHT_CTRL_SET_MODE: channel=*(frontlight_mode_t *)p; break;
+    case FRONTLIGHT_CTRL_SET_MODE:
+        channel=*(frontlight_mode_t *)p;
+        current=test_aw_output(output,channel);
+        break;
     case RTGRAPHIC_CTRL_GET_BUSY: *(bool *)p=busy; break;
     case RTGRAPHIC_CTRL_GET_BRIGHTNESS: *(uint8_t *)p=recorded; break;
-    case RTGRAPHIC_CTRL_SET_BRIGHTNESS: recorded=*(uint8_t *)p; break;
+    case RTGRAPHIC_CTRL_SET_BRIGHTNESS: assert(!owned); recorded=*(uint8_t *)p; break;
     default: assert(0);
     }
     return 0;
 }
 #include "../../src/services/frontlight.c"
 bool epd_panel_idle(void) { return !busy; }
-bool board_power_pending(void) { return false; }
+bool board_power_pending(void) { return emergency; }
+bool board_power_shutdown_low_battery(void) { return emergency; }
 bool system_reset_blocks_apps(void) { return false; }
 bool storage_changing(void) { return false; }
 bool storage_release_requested(void) { return blocked; }
@@ -48,7 +63,7 @@ void frontlight_store_get(frontlight_store_snapshot_t *s) {
     *s=(frontlight_store_snapshot_t){.status=FRONTLIGHT_STORE_READY,.percent=30,.revision=1,.load_revision=1};
 }
 bool frontlight_store_save(uint8_t v,frontlight_mode_t mode) {
-    assert(output==v && mode==channel);
+    assert((output==v || (fade.active && fade.to==v)) && mode==channel);
     saves++;
     return !reject;
 }
@@ -73,10 +88,34 @@ bool native_slider_send(mogo_rect_t r) {
 }
 void native_slider_stop(void) { busy=false; stops++; }
 
+static void advance_light(uint32_t *clock,unsigned count) {
+    while (count--) {
+        uint8_t prev=output;
+        *clock+=fade_delay_ms(fade.step);
+        assert(fade.active && owned);
+        bool up=fade.to>prev;
+        unsigned next=fade_step();
+        assert(next==(fade.active ? fade_delay_ms(fade.step) : 0));
+        assert(up ? output>=prev && output-prev<=4 : output<=prev && prev-output<=4);
+        if (fade.active) assert(rt_device_open(1,1)!=RT_EOK); /* LCD restore blocked */
+    }
+}
+static void finish_light(uint32_t *clock) {
+    for (unsigned n=0;fade.active;n++) { assert(n<FADE_STEPS); advance_light(clock,1); }
+    *clock+=100;
+    frontlight_process();
+    assert(!fade.active && !owned);
+}
 void frontlight_cases(uint32_t *clock) {
+    test_aw_init();
     frontlight_init();
     frontlight_process();
-    assert(output==30 && !saves);
+    assert(!output && state.output_pending && state.desired_percent==30);
+    *clock+=900; /* A blocked UI cannot consume steps before dispatch. */
+    advance_light(clock,16);
+    assert(output==15 && !recorded);
+    finish_light(clock);
+    assert(output==30 && recorded==30 && !saves && level_changes>=20);
     quick_status_t m={.layout=QUICK_DEFAULT,.frontlight=true,.light=true,.mode_available=true,.shown_height=620};
     light_drag_t drag={0};
     uint8_t previous=30;
@@ -129,10 +168,107 @@ void frontlight_cases(uint32_t *clock) {
     assert(!light_drag_finish(&drag,true,&previous) && output==1 && saves==3);
     blocked=false;
     light_drag_start(&drag,NULL,Q_BRIGHTNESS,42);
-    assert(light_drag_finish(&drag,true,&previous) && !output && saves==4);
+    assert(light_drag_finish(&drag,true,&previous) && saves==4);
+    finish_light(clock);
+    assert(!output);
     m.light=false; m.expanded=true;
     light_drag_start(&drag,&m,Q_BRIGHTNESS,342);
     assert(light_drag_process(&drag) && !output);
     assert(light_drag_finish(&drag,true,&previous) && previous==50 && !output && saves==4);
     cold=false;
+
+    *clock=UINT32_MAX-90;
+    assert(frontlight_commit(80) && state.committed_percent==80 && saves==5);
+    busy=true;
+    advance_light(clock,16);
+    assert(output==40 && frontlight_commit(0) && state.committed_percent==0);
+    advance_light(clock,16);
+    assert(output==20 && frontlight_commit(80));
+    advance_light(clock,16);
+    assert(output==50);
+    finish_light(clock);
+    assert(output==80 && state.output_pending && saves==7);
+    busy=false;
+    frontlight_set_locked(true);
+    assert(fade.active && state.desired_percent==0 && output==80);
+    advance_light(clock,16);
+    assert(output==40);
+    frontlight_set_suspended(true);
+    assert(fade.active && output==40);
+    finish_light(clock);
+    assert(!output && !recorded);
+    frontlight_set_suspended(false);
+    assert(!fade.active && !output);
+    frontlight_set_locked(false);
+    advance_light(clock,16);
+    assert(output==40);
+    finish_light(clock);
+    assert(frontlight_preview(24) && output==24);
+    assert(frontlight_preview(0) && fade.active && output==24);
+    finish_light(clock);
+    assert(!output && frontlight_preview(60) && fade.active);
+    advance_light(clock,16);
+    assert(output==30);
+    frontlight_cancel_preview();
+    finish_light(clock);
+    assert(output==80 && recorded==80 && saves==7);
+    reject=true;
+    assert(!frontlight_commit(0) && !fade_step() && output==80);
+    reject=false;
+    frontlight_set_suspended(true);
+    advance_light(clock,8);
+    assert(output==60);
+    frontlight_set_suspended(false);
+    finish_light(clock);
+    frontlight_set_locked(true);
+    finish_light(clock);
+    frontlight_wake();
+    finish_light(clock);
+    assert(output==80 && light_window);
+    *clock+=3001;
+    frontlight_process();
+    assert(fade.active && !light_window);
+    finish_light(clock);
+    frontlight_wake();
+    advance_light(clock,16);
+    assert(output==40);
+    frontlight_set_locked(false);
+    finish_light(clock);
+    assert(output==80);
+    emergency=true;
+    frontlight_set_suspended(true);
+    assert(!fade.active && !output && !owned);
+    emergency=false;
+    threaded=false; /* UI fallback must also keep the steps. */
+    frontlight_set_suspended(false);
+    uint32_t started=*clock;
+    for (unsigned n=0;n<FADE_STEPS;n++) {
+        uint32_t delay=frontlight_next_delay(1000);
+        assert(n ? (delay==9 || delay==10) : delay==0);
+        *clock+=delay;
+        frontlight_process();
+        if (n==15) assert(output==40);
+    }
+    assert(*clock-started==300);
+    assert(!owned && output==80 && !fade.active);
+    threaded=true;
+    for (unsigned mode=0;mode<FRONTLIGHT_MODE_COUNT;mode++) {
+        assert(frontlight_set_mode((frontlight_mode_t)mode));
+        level_changes=0;
+        assert(frontlight_commit(0));
+        started=*clock;
+        advance_light(clock,FADE_STEPS);
+        assert(!fade.active && *clock-started==300);
+        finish_light(clock);
+        assert(!current && level_changes>=30);
+        level_changes=0;
+        assert(frontlight_commit(80));
+        started=*clock;
+        advance_light(clock,FADE_STEPS);
+        assert(!fade.active && *clock-started==300);
+        finish_light(clock);
+        assert(level_changes>=30 && current==(mode==FRONTLIGHT_MIXED?339u:627u));
+    }
+    puts("PASS AW99703: 30+ distinct current transitions per 80% toggle in all three modes");
+    puts("PASS light: delayed dispatch, UI fallback, SDK exclusion, lock, wake, suspend, slider and reversal");
 }

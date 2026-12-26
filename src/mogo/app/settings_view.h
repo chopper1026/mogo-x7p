@@ -33,15 +33,18 @@ typedef struct {
     bool english;
     bool first_boot;
     int preset;
-    const char *font_name;
+    bool downloading,installed;
+    unsigned progress;
+    const char *notice;
 } pref_setup_t;
-void pref_setup(mogo_canvas_t *,const pref_setup_t *,bool replay,bool connected,unsigned percent);
+void pref_setup(mogo_canvas_t *,const pref_setup_t *,bool replay,bool connected);
+void pref_setup_meter(mogo_canvas_t *,const pref_setup_t *);
 typedef enum { PREF_FACES, PREF_SYNC, PREF_DOWNLOAD, PREF_DOWNLOADING } pref_font_modal_t;
 typedef struct {
     unsigned page,count,selected,progress;
     pref_font_modal_t modal;
     bool partial,missing;
-    const char *current;
+    const char *current,*download_status;
     const char *(*item)(unsigned index);
 } pref_fonts_t;
 static inline unsigned pref_font_rows(unsigned percent) { return percent>=150?2:4; }
