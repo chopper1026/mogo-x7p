@@ -1035,6 +1035,29 @@ static void shelf_regression(void) {
     assert(active->shelf_cache && !s->store.items);
     tap(250,1160);
     assert(!active->shelf_cache && s->store.covers[1].pixels==packed && s->store.items==cached_items);
+    /* Settings pauses the shelf. Its next tab is selected after resume,
+     * before home_process gets a chance to restore the parked catalog. */
+    for (int tab=0;tab<=2;tab++) {
+        home_select_tab(3);
+        assert(opened_page==N_SETTINGS && active->shelf_cache && !s->store.items);
+        assert(!shelf_cache_take(s));
+        home_pause();
+        opened_page=N_HOME_VIEW;
+        home_resume();
+        home_select_tab(tab);
+        home_process();
+        if (tab!=1) tap(250,1160);
+        assert(library(active) && s->visible==15 && s->store.folder_count==2);
+        assert(s->store.items==cached_items && s->store.covers[1].pixels==packed);
+    }
+    /* Replace a pending shelf selection before it can scan or paint. */
+    tap(450,1160);
+    home_select_tab(1);
+    home_select_tab(0);
+    home_process();
+    tap(250,1160);
+    assert(library(active) && s->visible==15 && s->store.items==cached_items);
+    assert(s->store.covers[1].pixels==packed);
     /* A volume write must discard the parked catalog and rescan, while still reusing verified covers. */
     tap(450,1160);
     assert(active->shelf_cache && !s->store.items);

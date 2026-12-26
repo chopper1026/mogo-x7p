@@ -4971,7 +4971,9 @@ void home_select_tab(int tab) {
     h->partial_frame=false;
     tab_selected(tab);
     h->background_pending=false;
-    if (tab!=1 && library(h)) {
+    /* A resumed or queued shelf tab may still be waiting for scan().
+     * Keep the parked catalog until the shelf actually owns it again. */
+    if (tab!=1 && library(h) && !h->scan) {
         discard_shelf_cache(h);
         h->shelf_cache=shelf_cache_take(&h->shelf);
         h->shelf_probed=h->shelf_cache!=NULL;

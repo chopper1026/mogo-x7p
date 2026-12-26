@@ -182,7 +182,8 @@ void shelf_cache_clear(shelf_cache_t **cache) {
 
 void shelf_cache_park_store(shelf_cache_t *cache,shelf_store_t *store,
                             const reading_recent_t recent[READING_RECENT]) {
-    if (!cache || !store || !store->root || store->incomplete || store->damaged ||
+    if (!cache || !store || !store->root || !store->items || store->count<=0 ||
+        store->incomplete || store->damaged ||
         !store->volume_revision || store->count>1024 || mogo_available()<3u*1024*1024) return;
     if (cache->has_store) shelf_store_release(&cache->store);
     cache->store=*store;
@@ -229,7 +230,8 @@ bool shelf_cache_restore_store(shelf_t *s,shelf_cache_t **cache,
 
 static bool cacheable(const shelf_t *s) {
     return s->panel==SH_BOOKS && !s->bulk && !s->selecting && s->prefs.style!=SH_NOTEPAD &&
-           s->visible && !s->store.incomplete && !s->store.damaged && storage_card_io_available() &&
+           s->store.items && s->visible>0 && s->visible<=s->store.count &&
+           !s->store.incomplete && !s->store.damaged && storage_card_io_available() &&
            storage_session_valid(STORAGE_SD,s->store.session) && s->store.revision==storage_revision();
 }
 

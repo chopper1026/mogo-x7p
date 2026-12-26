@@ -5,6 +5,9 @@
 | 目标硬件、模块边界、工具链和构建入口 | [项目架构](ARCHITECTURE.md) |
 | 当前能力、实现状态和验收证据 | [功能全景](FEATURES.md) |
 | 提交标题、分类顺序和验证要求 | [提交规范](COMMIT_CONVENTION.md) |
+| X7pro 阅读仿真翻页试验（已回滚） | [变更](changes/20261226-x7p-page-curl.md) · [主机预览、实机试验与回滚](validation/20261226-x7p-page-curl.md) |
+| X7pro 主页水波纹减闪试验（已回滚） | [变更](changes/20261226-x7p-home-ripple.md) · [试验与回滚验证](validation/20261226-x7p-home-ripple.md) · [主页水波纹](ARCHITECTURE.md#主页水波纹) |
+| X7pro 快速切页后书架误报为空 | [变更](changes/20261226-x7p-shelf-return.md) · [回归与构建](validation/20261226-x7p-shelf-return.md) · [缓存条件](ARCHITECTURE.md#书架切页优化) |
 | X7pro TXT 目录、排版、存储锁与 Wi-Fi 缓冲 | [变更](changes/20261226-x7p-adaptive.md) · [回归与构建](validation/20261226-x7p-adaptive.md) · [实现边界](ARCHITECTURE.md#阅读与平台优化) |
 | X7pro 阅读与切页优化收尾 | [诊断清理](changes/20261226-x7p-reader-clean.md) · [无诊断构建与回归](validation/20261226-x7p-reader-clean.md) |
 | X7pro 跨章大图预读、字体表复用和长章跳转 | [变更](changes/20261226-x7p-reader-retry.md) · [验证](validation/20261226-x7p-reader-retry.md) · [预绘](ARCHITECTURE.md#阅读翻页优化) |
