@@ -187,6 +187,10 @@ typedef struct {
     reader_engine_t engine;
     unsigned font_gen;
     typography_t typography;
+    reader_format_t format_draft;
+    uint32_t format_at;
+    rc_panel_t format_panel;
+    bool format_pending,format_feedback;
     reader_bg_t reader_bg;
     re_toc_view_t toc;
     view_t opened_from;
@@ -195,6 +199,11 @@ typedef struct {
 } home_t;
 static home_t *active;
 static home_t *home(void) { return active; }
+enum { FORMAT_IDLE_MS=400 };
+static void flush_format(home_t *h);
+static const reader_format_t *menu_format(const home_t *h) {
+    return h->format_pending?&h->format_draft:&h->typography.current;
+}
 static void discard_shelf_cache(home_t *h) {
     shelf_cache_clear(&h->shelf_cache);
     h->shelf_probed=false;
@@ -1132,6 +1141,7 @@ static bool can_reopen(const reopen_t *r,const reading_state_t *s) {
 // A failed internal checkpoint stays in memory after leaving the book. Drop
 // all card data before queueing so no retry can write to a different card.
 static void close_book(home_t *h) {
+    flush_format(h);
     font_prefetch_cancel();
     if (h->controls.panel==RC_FONTS) fonts_close_list();
     if (h->controls.panel==RC_PAPER) reader_bg_sheet_close(&h->reader_bg);
@@ -1622,7 +1632,7 @@ static void reader_overlay(home_t *h) {
         .progress=progress(h),.chapters=h->src.chapters,.chapter=r->pos.chapter,
         .mark_count=reading_mark_count(h->book),.selected_count=h->book->selected_count,
         .marks_error=h->book->marks_error,.days_error=h->days_error,
-        .book_title=h->book_title,.format=&h->typography.current,
+        .book_title=h->book_title,.format=menu_format(h),
         .page_cur=h->engine.valid?h->engine.page_index+1:h->shown_page,
         .page_total=h->engine.valid?(re_chapter_pending(&h->engine.chapter)?0:h->engine.page_count):(h->shown_page?h->pages.total:0),
         .can_undo=r->pos.chapter!=h->controls.origin.chapter || r->pos.offset!=h->controls.origin.offset};
@@ -1961,7 +1971,7 @@ static void paint(home_t *h,bool background) {
     { uint32_t t0=tab_sub_start(); fill(h,0,0,WIDTH,HEIGHT,dark?0:15); tab_sub_stop(CLEAR,t0); }
     if (reading && h->controls.panel==RC_CHROME) {
         chrome_data_t data=bars_data(h,true);
-        chrome_editor((painter_t){&h->c,glyph},&h->typography.current.bars,&data,h->bar_slot);
+        chrome_editor((painter_t){&h->c,glyph},&menu_format(h)->bars,&data,h->bar_slot);
     } else if (h->view==READ_SYNC) {
         sync_screen_draw(&h->c,&h->sync,h->language_en);
     } else if (h->view==PHOTOS) {
@@ -2447,6 +2457,24 @@ static bool commit_format(const reader_format_t *format) {
     if (mirror) { h->unsaved=true; save(h); }
     return true;
 }
+/* Only the open sheet sees the draft. Pagination, prepaint and book
+ * positions keep using the committed format until the reader is idle. */
+static bool queue_format(home_t *h,const reader_format_t *next) {
+    if (!reader_format_valid(next)) return false;
+    h->format_draft=*next;
+    h->format_pending=memcmp(next,&h->typography.current,sizeof *next)!=0;
+    h->format_panel=h->controls.panel;
+    h->format_feedback=true;
+    return true;
+}
+static void flush_format(home_t *h) {
+    if (!h->format_pending) return;
+    h->format_pending=false;
+    /* On save failure commit_format reports the error and leaves the
+     * prior format intact. Redraw to discard the rejected preview. */
+    commit_format(&h->format_draft);
+    h->dirty=true;
+}
 static bool save_bg_path(home_t *h,const char *path) {
     char stored[STORAGE_PATH_MAX]={0};
     if (path && *path) {
@@ -2461,7 +2489,7 @@ static bool save_bg_path(home_t *h,const char *path) {
     return ok;
 }
 static bool apply_slider(home_t *h,unsigned slider,int value) {
-    reader_format_t next=h->typography.current;
+    reader_format_t next=*menu_format(h);
     if (!next.font_px) reader_format_fill_extended(&next);
     switch (slider) {
     case 0:
@@ -2507,10 +2535,10 @@ static bool apply_slider(home_t *h,unsigned slider,int value) {
         break;
     default: return false;
     }
-    return commit_format(&next);
+    return queue_format(h,&next);
 }
 static void step_slider(home_t *h,unsigned slider,int delta) {
-    const reader_format_t *f=&h->typography.current;
+    const reader_format_t *f=menu_format(h);
     switch (slider) {
     case 0: apply_slider(h,0,(int)f->font_px+delta); break;
     case 1: apply_slider(h,1,(int)f->margin_left+delta*READER_MARGIN_STEP); break;
@@ -2676,19 +2704,19 @@ static void row_action(home_t *h,unsigned row) {
             t->panel=TYPE_GUIDE;
             s->panel=RC_TYPOGRAPHY;
         } else if (row==6 && !h->settings.dark) {
-            reader_format_t next=t->current;
+            reader_format_t next=*menu_format(h);
             next.aa=(uint8_t)((next.aa+1)%3);
-            commit_format(&next);
+            queue_format(h,&next);
         }
     } else if (s->panel==RC_TITLE_STYLE) {
         if (row<READER_TITLE_COUNT) {
-            reader_format_t next=h->typography.current;
+            reader_format_t next=*menu_format(h);
             if (!next.title_size) reader_format_fill_display(&next);
             next.title_style=(uint8_t)row;
-            commit_format(&next);
+            queue_format(h,&next);
         }
     } else if (s->panel==RC_BOOK_DISPLAY) {
-        reader_format_t next=h->typography.current;
+        reader_format_t next=*menu_format(h);
         if (!next.title_size) reader_format_fill_display(&next);
         if (row==0) next.book_styles^=1;
         else if (row==1) next.book_fonts^=1;
@@ -2696,7 +2724,7 @@ static void row_action(home_t *h,unsigned row) {
         else if (row==3) next.text_ink^=1;
         else if (row==4 && !h->settings.dark) next.hide_images^=1;
         else return;
-        commit_format(&next);
+        queue_format(h,&next);
     } else if (s->panel==RC_SETTINGS || s->panel==RC_PAGE_SETTINGS || s->panel==RC_REFRESH_SETTINGS) {
         const rc_panel_t tabs[]={RC_SETTINGS,RC_PAGE_SETTINGS,RC_REFRESH_SETTINGS};
         if (row<3) s->panel=tabs[row];
@@ -2819,8 +2847,8 @@ static void control(home_t *h,rc_action_t action) {
         if (action==RC_CLOSE || a==CH_BACK) s->panel=RC_PAGE_SETTINGS;
         else if (a>=CH_SELECT && a<CH_SET) h->bar_slot=a-CH_SELECT;
         else {
-            chrome_config_t next=h->typography.current.bars;
-            if (chrome_update(&next,a,h->bar_slot)) save_bars(h,next);
+            reader_format_t next=*menu_format(h);
+            if (chrome_update(&next.bars,a,h->bar_slot)) queue_format(h,&next);
         }
         return;
     }
@@ -2913,9 +2941,9 @@ static void control(home_t *h,rc_action_t action) {
         return;
     }
     if (action>=RC_INDENT && action<RC_INDENT+4) {
-        reader_format_t next=h->typography.current;
+        reader_format_t next=*menu_format(h);
         next.indent=(uint8_t)(action-RC_INDENT);
-        commit_format(&next);
+        queue_format(h,&next);
         return;
     }
     if (action>=RC_GRID_PICK && action<RC_GRID_PICK+10) {
@@ -2962,20 +2990,20 @@ static void control(home_t *h,rc_action_t action) {
         if (s->panel==RC_PAPER) reader_bg_sheet_page(&h->reader_bg,1);
         break;
     case RC_INDENT_MINUS: case RC_INDENT_RESET: case RC_INDENT_PLUS: {
-        reader_format_t next=h->typography.current;
+        reader_format_t next=*menu_format(h);
         if (action==RC_INDENT_RESET) next.indent_adjust=0;
         else if (action==RC_INDENT_MINUS && next.indent_adjust>READER_INDENT_ADJ_MIN) --next.indent_adjust;
         else if (action==RC_INDENT_PLUS && next.indent_adjust<READER_INDENT_ADJ_MAX) ++next.indent_adjust;
-        commit_format(&next);
+        queue_format(h,&next);
         break;
     }
     case RC_TITLE_MINUS: case RC_TITLE_RESET: case RC_TITLE_PLUS: {
-        reader_format_t next=h->typography.current;
+        reader_format_t next=*menu_format(h);
         if (!next.title_size) reader_format_fill_display(&next);
         if (action==RC_TITLE_RESET) next.title_size=READER_TITLE_SIZE_DEFAULT;
         else if (action==RC_TITLE_MINUS && next.title_size>READER_TITLE_SIZE_MIN) next.title_size-=READER_TITLE_SIZE_STEP;
         else if (action==RC_TITLE_PLUS && next.title_size<READER_TITLE_SIZE_MAX) next.title_size+=READER_TITLE_SIZE_STEP;
-        commit_format(&next);
+        queue_format(h,&next);
         break;
     }
     case RC_SHOW: s->panel=RC_TOOLS; break;
@@ -4944,6 +4972,7 @@ void home_pause(void) {
     font_prefetch_cancel();
     home_t *h=home();
     if (h && !h->paused) {
+        flush_format(h);
         reader_engine_discard_art(&h->reopen.art);
         uint32_t t0=tab_sub_start();
         h->controls.timer=(rc_timer_t){0};
@@ -5243,15 +5272,35 @@ void home_process(void) {
         if (h->pressed || native_background_busy()) return;
         status_repaint(h);
     }
+    /* The full-screen header/footer editor has no visible body preview.
+     * Commit on exit or pause instead of reflowing behind it. */
+    if (h->format_pending && s->panel!=RC_CHROME && !h->action && !h->pressed && !h->position_pending &&
+        native_elapsed(h->format_at)>=FORMAT_IDLE_MS && native_reader_clear())
+        flush_format(h);
     if (!h->action && !h->dirty) return;
+    bool sheet_only=false;
     if (h->action && !h->position_pending) {
+        bool clean=!h->dirty && !h->display_failed && !h->opening && !h->failed &&
+            !h->unsaved && !h->retry && !h->progress_failed && h->view==READING &&
+            h->last_view==READING && !h->show_entry && !h->engine.note_open;
+        h->format_feedback=false;
         int action=h->action; h->action=0; on_action(h,action);
+        if (h->format_pending && h->format_panel!=s->panel) flush_format(h);
         if (h->failed) h->controls.timer=(rc_timer_t){0};
+        sheet_only=clean && h->format_feedback && !h->scan && h->format_panel==s->panel && s->panel!=RC_CHROME;
         if (h->scan) scan(h);
     }
     if (!h->paused && h->dirty) {
         h->background_pending=false;
-        paint(h,background);
+        if (sheet_only) {
+            reader_overlay(h);
+            h->dirty=false;
+            h->partial_frame=true;
+            submit(h);
+        } else paint(h,background);
+        /* A slow panel transfer must not consume the user's idle window. */
+        if (h->format_feedback && h->format_pending) h->format_at=native_ms();
+        h->format_feedback=false;
     }
 }
 mogo_canvas_t *home_create(void) {

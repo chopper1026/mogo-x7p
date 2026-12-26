@@ -11,6 +11,7 @@
  */
 // X7pro adaptation. Use product memory and keep encoded offsets for windowed reads.
 #include "book_index.h"
+#include "txt_heading.h"
 #include "mogo_memory.h"
 #include "miniz.h"
 #include <sys/stat.h>
@@ -121,115 +122,30 @@ static bool heading(const char *s, char key[HEADING_LINE_BYTES + 1]) {
     key[used] = 0;
     return boundary || chapter;
 }
-static bool nav_delimiter(const char *s) {
-    return !*s || *s == ' ' || *s == ':' || *s == '.' || !strncmp(s, "：", 3) || !strncmp(s, "、", 3);
-}
-static bool volume_unit(uint32_t unit) {
-    return unit == 0x5377 || unit == 0x90e8 || unit == 0x7bc7 || unit == 0x8f91 || unit == 0x8f2f;
-}
-// 只接受规范罗马数字，避免将英文单词当编号。/ Accept canonical Roman numerals rather than English words.
-static const char *roman_number_end(const char *s) {
-    const char *p = s;
-    for (unsigned i = 0; i < 3 && (*p == 'M' || *p == 'm'); ++i) ++p;
-    static const char symbol[][3] = {{'C','D','M'}, {'X','L','C'}, {'I','V','X'}};
-    for (size_t i = 0; i < 3; ++i) {
-        int a = toupper((unsigned char)*p);
-        int b = a ? toupper((unsigned char)p[1]) : 0;
-        if (a == symbol[i][0] && (b == symbol[i][1] || b == symbol[i][2])) { p += 2; continue; }
-        if (a == symbol[i][1]) ++p;
-        for (unsigned j = 0; j < 3 && toupper((unsigned char)*p) == symbol[i][0]; ++j) ++p;
-    }
-    return p;
-}
-// 标点只放宽到有独立章号和短标题的行，不改变旧分段或把“第九集团军”视作题头。
-// Allow punctuation only after a distinct chapter marker in a short title, never in legacy segmentation.
-static bool numbered_title(const char *s) {
-    if (strlen(s) > 96) return false;
-    uint32_t unit;
-    size_t n = heading_marker(s, &unit);
-    while (n) {
-        if (unit == 0x7ae0 || unit == 0x56de || unit == 0x8282)
-            return s[n] == ' ' && s[n + 1];
-        if (!volume_unit(unit) && unit != 0x96c6) return false;
-        s = strstr(s + n, "第");
-        n = s ? heading_marker(s, &unit) : 0;
-    }
-    return false;
-}
-static bool nav_heading(const char *s, char key[HEADING_LINE_BYTES + 1], bool *volume) {
-    if (strstr(s, "。") || ((strstr(s, "！") || strstr(s, "？") || strstr(s, "，") ||
-        strchr(s, '!') || strchr(s, '?') || strchr(s, ';') || strchr(s, ',')) && !numbered_title(s))) return false;
-    static const struct {
-        const char *name;
-        bool volume;
-        bool numbered;
-    } names[] = {
-        {"Prologue", false, false}, {"Epilogue", false, false}, {"Preface", false, false},
-        {"Afterword", false, false}, {"Chapter", false, true}, {"Part", false, true}, {"Volume", true, true},
-        {"序", false, false}, {"序言", false, false}, {"前言", false, false}, {"序章", false, false},
-        {"楔子", false, false}, {"尾声", false, false}, {"尾聲", false, false}, {"后记", false, false},
-        {"後記", false, false}, {"番外", false, false},
-    };
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
-        size_t n = strlen(names[i].name);
-        if (strncasecmp(s, names[i].name, n)) continue;
-        const char *end = s + n;
-        if (names[i].numbered) {
-            while (*end == ' ') ++end;
-            size_t digits = strspn(end, "0123456789");
-            if (digits && digits <= 16) end += digits;
-            else {
-                const char *roman = roman_number_end(end);
-                if (roman == end) continue;
-                end = roman;
-            }
-        } else if (!strcmp(names[i].name, "番外") && !nav_delimiter(end)) {
-            size_t count = 0;
-            while (*end && count < 8) {
-                uint32_t cp; size_t width = book_txt_utf8_one((const unsigned char *)end, strlen(end), &cp);
-                if (!heading_number(cp)) break;
-                end += width; ++count;
-            }
-        }
-        if (!nav_delimiter(end)) continue;
-        // 旧 Chapter 十进制与卷首重复章沿用旧去重键。/ Reuse the old decimal Chapter deduplication key.
-        if (!names[i].numbered || names[i].volume || !heading(s, key)) {
-            for (size_t j = 0; j < (size_t)(end - s); ++j)
-                key[j] = (char)tolower((unsigned char)s[j]);
-            key[end - s] = 0;
-        }
-        *volume = names[i].volume;
-        return true;
-    }
+// Keep legacy layout segmentation independent of the stricter navigation rules.
+static bool nav_heading(char *line, char key[HEADING_LINE_BYTES + 1], bool *volume) {
+    book_txt_chapter_t match;
+    if (!book_txt_chapter_match(line, strlen(line), &match)) return false;
+    const char *s = match.title;
     uint32_t unit = 0;
     size_t n = heading_marker(s, &unit);
-    if (!n && !strncmp(s, "第", 3)) {
-        // 新识别的节、幕及卷字，不改旧排版切章规则。/ Extra units only for navigation, not old layout boundaries.
-        const char *p = s + 3; size_t digits = 0;
-        while (*p && digits <= 16) {
-            uint32_t cp; size_t k = book_txt_utf8_one((const unsigned char *)p, strlen(p), &cp);
-            if (heading_number(cp)) { p += k; ++digits; continue; }
-            if (digits && (cp == 0x7bc0 || cp == 0x5e55 || cp == 0x8f91 || cp == 0x8f2f)) {
-                unit = cp; n = (size_t)(p + k - s);
+    if (n && unit == U'章' && !strncmp(s+n, "到", 3) &&
+        (!s[n+3] || strchr("!,~", s[n+3]) || !strncmp(s+n+3,"！",3) ||
+         !strncmp(s+n+3,"，",3) || !strncmp(s+n+3,"～",3))) return false;
+    *volume = match.is_volume;
+    if (*volume && n) {
+        for (const char *p = strstr(s+n, "第"); p; p = strstr(p+3, "第")) {
+            uint32_t nested;
+            if (heading_marker(p, &nested) && book_txt_is_cn_chapter_kind(nested)) {
+                *volume = false;
+                break;
             }
-            break;
         }
     }
-    // 目录回退也要排除报更语。/ The TOC fallback must also reject update announcements.
-    if (!n || (unit == 0x7ae0 && !strncmp(s + n, "到", 3) &&
-               (!s[n + 3] || s[n + 3] == '~' || !strncmp(s + n + 3, "～", 3)))) return false;
-    bool is_volume = volume_unit(unit), compound = false;
-    if (is_volume) for (const char *p = strstr(s + n, "第"); p; p = strstr(p + 3, "第")) {
-        uint32_t nested;
-        if (heading_marker(p, &nested) && !volume_unit(nested) && nested != 0x96c6) { compound = true; break; }
-    }
-    if (!heading(s, key)) {
-        if (is_volume || unit == 0x96c6) {
-            if (!nav_delimiter(s + n)) return false;
-        } else if (!nav_delimiter(s + n) && strlen(s + n) > 40) return false;
-        memcpy(key, s, n); key[n] = 0;
-    }
-    *volume = (is_volume || unit == 0x96c6) && !compound;
+    // Use the normalized text for new forms, preserving decimal chapter suffixes.
+    if (!heading(s, key) || (!strncasecmp(s,"Chapter",7) && strchr(s,'.')))
+        strcpy(key, s);
+    strcpy(line, s);
     return true;
 }
 static void copy_title(char *dst, size_t cap, const char *title) {
@@ -270,7 +186,9 @@ static void append_heading_char(heading_line_t *line, uint32_t cp) {
     // 非题头正文不再逐字重编码；保留非空标记以结束题头去重区间。
     // Stop rebuilding prose as UTF-8, but keep it nonempty for the duplicate-heading state.
     if (!line->len && cp > 127 && cp != U'第' && cp != U'序' && cp != U'前' && cp != U'楔' &&
-        cp != U'尾' && cp != U'后' && cp != U'後' && cp != U'番') {
+        cp != U'尾' && cp != U'后' && cp != U'後' && cp != U'番' &&
+        cp != U'卷' && !book_txt_is_cn_part_word(cp) && cp != U'引' && cp != U'内' &&
+        cp != U'作' && cp != U'人' && cp != U'完' && cp != U'大' && cp != U'自' && cp != U'附') {
         line->overflow = true;
         return;
     }
@@ -285,10 +203,10 @@ static void clear_heading_line(heading_line_t *line) {
 
 // 只剥离“序号.第N章”中的外层序号；普通编号列表不是章节。
 // Strip the outer list number from “N.第N章” only; ordinary numbered lists are not chapters.
-static const char *skip_outer_number(const char *line) {
+static char *skip_outer_number(char *line) {
     size_t digits = strspn(line, "0123456789");
     if (!digits || digits > 6 || line[digits] != '.') return line;
-    const char *inner = line + digits + 1;
+    char *inner = line + digits + 1;
     if (*inner == ' ') ++inner;
     uint32_t unit;
     return heading_marker(inner, &unit) && unit == 0x7ae0 ? inner : line;
@@ -297,7 +215,7 @@ static const char *skip_outer_number(const char *line) {
 static const char *distinct_heading(heading_line_t *line, heading_state_t *state,
                                     bool *volume) {
     char key[HEADING_LINE_BYTES + 1];
-    const char *text = volume ? skip_outer_number(line->text) : line->text;
+    char *text = volume ? skip_outer_number(line->text) : line->text;
     if (!(volume ? nav_heading(text, key, volume) : heading(text, key))) {
         state->before_body = false;
         return NULL;
@@ -407,6 +325,11 @@ static mogo_result_t finish_index(index_scan_t *scan, book_txt_t *b, bool *cache
         row->part = (uint32_t)part;
         row->text_offset -= base[part];
     }
+    // A rejected prose line may still delimit an old layout part. Do not
+    // expose those old labels again when there are no accepted headings.
+    if (!b->nav_count && !scan->nav_error)
+        for (size_t i=0; i<b->count; ++i)
+            snprintf(b->entries[i].title,MOGO_TITLE_BYTES,"Part %u",(unsigned)i+1);
     if (navigation_matches_layout(b)) clear_navigation(b);
     return MOGO_OK;
 }
@@ -483,7 +406,7 @@ static mogo_result_t index_book(reader_t *r, book_txt_t *b, bool *cacheable) {
     return err;
 }
 
-enum { INDEX_MAGIC=0x3154584d, INDEX_VERSION=2 };
+enum { INDEX_MAGIC=0x3154584d, INDEX_VERSION=3 };
 static uint32_t hash_bytes(const void *p,size_t len)
 {
     return (uint32_t)mz_crc32(0,p,len);

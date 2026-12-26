@@ -99,14 +99,14 @@ static void typography_regression(void) {
     assert(fonts_weight()==1 && *test_face.path);
     assert(!memcmp(f,&original,sizeof(*f)) && t->panel==TYPE_CLOSED);
     tap(620,546);
-    assert(f->font_px!=original.font_px);
+    assert(menu_format(active)->font_px!=original.font_px && f->font_px==original.font_px);
     tap(574,445);
     fail_save=true; tap(332,677);
     assert(t->error && f->font_px!=original.font_px);
     fail_save=false; tap(332,677);
     assert(!memcmp(f,&original,sizeof(*f)) && t->panel==TYPE_CLOSED);
     tap(620,546);
-    assert(f->font_px!=original.font_px);
+    assert(menu_format(active)->font_px!=original.font_px && f->font_px==original.font_px);
     tap(574,445); tap(606,678); tap(316,660);
     assert(t->panel==TYPE_REPLACE);
     tap(431,846);

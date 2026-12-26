@@ -793,17 +793,19 @@ static void reader_engine_alignment_regression(const char *root) {
     tap(340, 822); /* Row 2: Title style */
     assert(h->controls.panel == RC_TITLE_STYLE);
     tap(588, 621); /* Title size +6 -> 54 */
-    assert(h->typography.current.title_size == 54);
+    assert(menu_format(h)->title_size == 54);
     tap(342, 1050); /* Select slot 2 (EMBLEM) */
-    assert(h->typography.current.title_style == READER_TITLE_EMBLEM);
+    assert(menu_format(h)->title_style == READER_TITLE_EMBLEM);
     tap(64, 462); /* Back to RC_LAYOUT */
     assert(h->controls.panel == RC_LAYOUT);
     tap(340, 990); /* Row 4: Book display */
     assert(h->controls.panel == RC_BOOK_DISPLAY);
     /* Toggle book_fonts (Row 1) off -> releases embedded fonts; toggle back on -> reloads. */
     tap(340, 750);
+    assert(h->format_pending); now+=FORMAT_IDLE_MS; home_process();
     assert(h->typography.current.book_fonts == 0 && ui_text_book_font_count() == 0);
     tap(340, 750);
+    assert(h->format_pending); now+=FORMAT_IDLE_MS; home_process();
     assert(h->typography.current.book_fonts == 1 && ui_text_book_font_count() == 1);
     uint8_t prev_bs = h->typography.current.book_styles;
     uint8_t prev_cp = h->typography.current.compact_punct;
@@ -811,6 +813,8 @@ static void reader_engine_alignment_regression(const char *root) {
     tap(340, 630); /* Row 0: book_styles */
     tap(340, 870); /* Row 2: compact_punct */
     tap(340, 990); /* Row 3: text_ink */
+    assert(h->format_pending && h->typography.current.book_styles == prev_bs);
+    now+=FORMAT_IDLE_MS; home_process();
     assert(h->typography.current.book_styles == !prev_bs);
     assert(h->typography.current.compact_punct == !prev_cp);
     assert(h->typography.current.text_ink == !prev_ti);

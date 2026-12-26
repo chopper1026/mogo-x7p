@@ -22,6 +22,24 @@
 
 static struct rt_mutex io_lock;
 static bool flash_mounted;
+static volatile bool io_lock_ready;
+
+/* HCPU only. A service may run before board_start_filesystem(), or hold
+ * the lock across the mount call. Never reinitialize a published mutex. */
+static int storage_lock_init(void)
+{
+    if (io_lock_ready) return RT_EOK;
+    rt_enter_critical();
+    rt_err_t result = RT_EOK;
+    if (!io_lock_ready) {
+        result = rt_mutex_init(&io_lock, "storage", RT_IPC_FLAG_PRIO);
+        io_lock_ready = result == RT_EOK;
+    }
+    rt_exit_critical();
+    return result;
+}
+INIT_PREV_EXPORT(storage_lock_init);
+
 #ifdef PKG_USING_EPD_SDCARD
 
 static void card_mounted(void)
@@ -53,10 +71,17 @@ static const struct romfs_dirent root = {
     ROMFS_DIRENT_DIR, "/", (const rt_uint8_t *)directories, sizeof(directories) / sizeof(directories[0])
 };
 
-void storage_lock(void) { rt_mutex_take(&io_lock, RT_WAITING_FOREVER); }
-bool storage_try_lock(void) { return rt_mutex_take(&io_lock, 0) == RT_EOK; }
-bool storage_lock_for(rt_tick_t timeout) { return rt_mutex_take(&io_lock, timeout) == RT_EOK; }
-void storage_unlock(void) { rt_mutex_release(&io_lock); }
+void storage_lock(void)
+{
+    /* This API cannot report failure. Early blocking callers must acquire
+     * the same static mutex as the mount and SD worker. */
+    while (storage_lock_init() != RT_EOK ||
+           rt_mutex_take(&io_lock, RT_WAITING_FOREVER) != RT_EOK)
+        rt_thread_mdelay(1);
+}
+bool storage_try_lock(void) { return io_lock_ready && rt_mutex_take(&io_lock, 0) == RT_EOK; }
+bool storage_lock_for(rt_tick_t timeout) { return io_lock_ready && rt_mutex_take(&io_lock, timeout) == RT_EOK; }
+void storage_unlock(void) { if (io_lock_ready) rt_mutex_release(&io_lock); }
 RTM_EXPORT(storage_lock);
 RTM_EXPORT(storage_try_lock);
 RTM_EXPORT(storage_unlock);
@@ -260,7 +285,7 @@ void storage_format_size(uint64_t bytes, char *text, size_t size)
 
 void storage_init(void)
 {
-    rt_mutex_init(&io_lock, "storage", RT_IPC_FLAG_PRIO);
+    if (storage_lock_init() != RT_EOK) return;
     if (dfs_mount(NULL, "/", "rom", 0, &root) != 0)
     {
         rt_kprintf("[storage] root mount failed\n");

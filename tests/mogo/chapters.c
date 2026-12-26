@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <utime.h>
+#include "txt_headings.h"
 
 static int glyph(mogo_canvas_t *c,int x,int y,uint32_t cp,unsigned size,int ink,int paper) {
     (void)c; (void)x; (void)y; (void)cp; (void)size; (void)ink; (void)paper;
@@ -91,6 +92,11 @@ static void verify_cache(void) {
     while ((e=readdir(d))) if (strstr(e->d_name,".idx")) snprintf(file,sizeof file,"index/%s",e->d_name);
     assert(!closedir(d) && file[0]);
     FILE *f=fopen(file,"r+b"); assert(f);
+    uint32_t v2=2;
+    assert(!fseek(f,4,SEEK_SET) && fwrite(&v2,sizeof v2,1,f)==1 && !fclose(f));
+    assert(mogo_read_source(&s,path,&p)==MOGO_OK && s.index->version==3 && s.chapters==3);
+    mogo_source_close(&s);
+    f=fopen(file,"r+b"); assert(f);
     assert(fseek(f,-2,SEEK_END)==0 && fputc('X',f)!=EOF && !fclose(f));
     assert(mogo_read_source(&s,path,&p)==MOGO_OK && s.chapters==3);
     mogo_source_close(&s);
@@ -164,7 +170,44 @@ static void authored(void) {
     mogo_source_close(&s);
 }
 
+static void navigation_rules(void) {
+    const char *path="headings.txt";
+    FILE *f=fopen(path,"wb");
+    assert(f);
+    enum { count=sizeof accepted/sizeof accepted[0] };
+    uint32_t offsets[count];
+    for (unsigned i=0;i<count;i++) {
+        offsets[i]=(uint32_t)ftell(f);
+        assert(fprintf(f,"%s\r\n正文。\n",accepted[i].line)>0);
+    }
+    for (unsigned i=0;i<sizeof rejected/sizeof rejected[0];i++)
+        assert(fprintf(f,"%s\n正文。\n",rejected[i])>0);
+    assert(!fclose(f));
+    mogo_page_source_t s={0};
+    mogo_position_t pos={0};
+    assert(mogo_read_source(&s,path,&pos)==MOGO_OK && s.chapters==count);
+    bool in_volume=false;
+    for (unsigned i=0;i<count;i++) {
+        assert(!strcmp(mogo_chapter_title(&s,i),accepted[i].title));
+        assert(s.index->items[i].level==(in_volume && !accepted[i].volume));
+        in_volume|=accepted[i].volume;
+        assert(mogo_read_entry(&s,path,&pos,i)==MOGO_OK);
+        assert(pos.chapter==i && pos.offset==offsets[i]);
+        assert(!strncmp(s.bytes,accepted[i].line,strlen(accepted[i].line)));
+    }
+    mogo_source_close(&s);
+    f=fopen(path,"wb");
+    assert(f && fputs("第一回合他败了\n第一章开始下雨了\n",f)>=0 && !fclose(f));
+    pos=(mogo_position_t){0};
+    assert(mogo_read_source(&s,path,&pos)==MOGO_OK);
+    for (unsigned i=0;i<s.chapters;i++) assert(!strncmp(mogo_chapter_title(&s,i),"Part ",5));
+    mogo_source_close(&s);
+    printf("PASS TXT %d normalized headings and byte seeks, %zu rejected lines and prose fallback\n",
+           count,sizeof rejected/sizeof rejected[0]);
+}
+
 int main(void) {
+    navigation_rules();
     authored();
     encoded("utf8.txt",BOOK_TXT_UTF8);
     encoded("little.txt",BOOK_TXT_UTF16LE);

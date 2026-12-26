@@ -48,19 +48,33 @@ static void chrome_regression(void) {
         tap(144+i%3*194,i<3?192:390);
         assert(h->bar_slot==(unsigned)i);
     }
+    unsigned bar_writes=format_writes;
     int choices[]={SLOT_TITLE,SLOT_CHAPTER,SLOT_PAGE,SLOT_CLOCK,SLOT_DATE,SLOT_PERCENT,
                    SLOT_BATTERY,SLOT_ICON,SLOT_BOTH,SLOT_BLANK,SLOT_COMBINED};
     for (int i=0;i<SLOT_COUNT;i++) {
         tap(95+i%3*208,575+i/3*80);
-        assert(h->typography.current.bars.items[5]==choices[i]);
+        assert(menu_format(h)->bars.items[5]==choices[i]);
     }
     tap(160,950); tap(160,1050); tap(608,950); tap(433,1050);
-    assert(h->typography.current.bars.visible[0] && h->typography.current.bars.visible[1] && h->typography.current.bars.height[0]==88 && h->typography.current.bars.height[1]==49);
-    fail_save=true; tap(550,55); assert(h->typography.current.bars.items[5]==SLOT_COMBINED);
-    fail_save=false; tap(550,55);
-    assert(!h->typography.current.bars.status && h->typography.current.bars.items[5]==SLOT_BOTH && chrome_body(&h->typography.current.bars).bottom==1126);
-    tap(340,1150); assert(!h->typography.current.bars.progress && chrome_body(&h->typography.current.bars).bottom==1145);
+    now+=FORMAT_IDLE_MS+1; home_process();
+    const chrome_config_t *draft=&menu_format(h)->bars;
+    assert(draft->visible[0] && draft->visible[1] && draft->height[0]==88 && draft->height[1]==49);
+    assert(h->format_pending && format_writes==bar_writes);
+    home_pause();
+    assert(h->paused && !h->format_pending && format_writes==bar_writes+1);
+    home_resume(); home_process();
+    assert(h->controls.panel==RC_CHROME && h->typography.current.bars.items[5]==SLOT_COMBINED);
+    tap(550,55);
+    assert(menu_format(h)->bars.items[5]==SLOT_BOTH);
+    fail_save=true; tap(62,57); fail_save=false;
+    assert(!h->format_pending && h->typography.current.bars.items[5]==SLOT_COMBINED);
+    tap(340,784); tap(550,55);
+    assert(!menu_format(h)->bars.status && menu_format(h)->bars.items[5]==SLOT_BOTH &&
+           chrome_body(&menu_format(h)->bars).bottom==1126);
+    tap(340,1150);
+    assert(!menu_format(h)->bars.progress && chrome_body(&menu_format(h)->bars).bottom==1145);
     tap(62,57); assert(h->controls.panel==RC_PAGE_SETTINGS);
+    assert(!h->format_pending && format_writes==bar_writes+3 && !h->typography.current.bars.progress);
     tap(330,259); assert(h->controls.panel==RC_BODY && h->book->progress.pos.offset==position);
     assert(h->map.body.top==80 && h->map.body.bottom==1145 &&
            h->map.cells[0].y>=80 && h->map.cells[0].y<120);

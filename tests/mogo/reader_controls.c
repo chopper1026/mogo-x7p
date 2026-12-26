@@ -39,6 +39,7 @@ bool native_present_reader_turn(mogo_canvas_t *c,bool forward) {
     return false;
 }
 static bool fail_display,fail_save,has_prefs;
+static unsigned format_writes;
 static rc_preferences_t persisted;
 static settings_t recent;
 static shelf_settings_t style;
@@ -269,6 +270,7 @@ bool storage_record_load(const char *p,uint32_t magic,uint32_t version,void *dat
     return ok;
 }
 bool storage_record_save(const char *p,uint32_t magic,uint32_t version,const void *data,size_t n) {
+    if (!strcmp(p,FORMAT_FILE)) ++format_writes;
     if (fail_save) return false;
     if (!strncmp(p,PRIVATE_ROOT "/theme-",sizeof(PRIVATE_ROOT "/theme-")-1) ||
         !strcmp(p,PRIVATE_ROOT "/weather.bin.official.ver")) {
@@ -662,7 +664,7 @@ static void stats_and_paper(void) {
         touch(N_UP,440,546);
         assert(test_slider_stops()==stopped+1 && frames>f0);
     }
-    assert(active->typography.current.font_px>50);
+    assert(active->format_pending && menu_format(active)->font_px>50);
     tap(64,445); tap(475,1150); tap(546,544); assert(active->controls.panel==RC_REFRESH_SETTINGS);
     tap(340,780); assert(active->typography.current.turn_effect==te_saved);
     /* Refresh tab no longer has row 5 ("Refresh now"). */
@@ -2386,11 +2388,26 @@ int main(void) {
     tap(100,959); assert(s->panel==RC_TOOLS);
     tap(342,1150); assert(s->panel==RC_LAYOUT);
     /* Font size slider right 'A' increments font_px; open Title Style, Spacing & Book Display. */
-    uint8_t base_px=h->typography.current.font_px;
-    tap(620,546); assert(h->typography.current.font_px==base_px+1);
-    tap(60,546); assert(h->typography.current.font_px==base_px);
+    uint8_t base_px=menu_format(h)->font_px;
+    unsigned saved_formats=format_writes;
+    uint32_t initial_style=h->engine.style_sig;
+    tap(620,546); assert(menu_format(h)->font_px==base_px+1);
+    assert(h->format_pending && h->typography.current.font_px==base_px && h->engine.style_sig==initial_style);
+    tap(60,546); assert(menu_format(h)->font_px==base_px);
+    assert(!h->format_pending && format_writes==saved_formats);
+    tap(620,546); now+=200; tap(620,546);
+    now+=FORMAT_IDLE_MS-1; home_process();
+    assert(h->format_pending && menu_format(h)->font_px==base_px+2 && format_writes==saved_formats);
+    assert(h->engine.style_sig==initial_style);
+    now++; home_process();
+    assert(!h->format_pending && h->typography.current.font_px==base_px+2 && format_writes==saved_formats+1);
+    assert(h->engine.style_sig!=initial_style);
+    tap(60,546); fail_save=true; now+=FORMAT_IDLE_MS; home_process(); fail_save=false;
+    assert(!h->format_pending && menu_format(h)->font_px==base_px+2 && format_writes==saved_formats+2);
+    tap(60,546); tap(60,546);
     /* Open Title Style (row 2 at y=784..860) and verify card bottom rounded corners are intact. */
     tap(340,822); assert(s->panel==RC_TITLE_STYLE);
+    assert(!h->format_pending && h->typography.current.font_px==base_px && format_writes==saved_formats+3);
     /* Active card (slot 1 at y=743..957): bottom-left and bottom-right rounded corner arcs must have border ink, not white. */
     {
         unsigned bl_ink=0, br_ink=0;
@@ -2400,9 +2417,9 @@ int main(void) {
         }
         assert(bl_ink>=30 && br_ink>=30);
     }
-    tap(580,620); assert(h->typography.current.title_size==READER_TITLE_SIZE_DEFAULT+READER_TITLE_SIZE_STEP);
-    tap(420,620); assert(h->typography.current.title_size==READER_TITLE_SIZE_DEFAULT);
-    tap(340,1040); assert(h->typography.current.title_style==READER_TITLE_EMBLEM);
+    tap(580,620); assert(menu_format(h)->title_size==READER_TITLE_SIZE_DEFAULT+READER_TITLE_SIZE_STEP);
+    tap(420,620); assert(menu_format(h)->title_size==READER_TITLE_SIZE_DEFAULT);
+    tap(340,1040); assert(menu_format(h)->title_style==READER_TITLE_EMBLEM);
     tap(603,462); assert(s->title_scroll==1);
     tap(64,462); assert(s->panel==RC_LAYOUT);
     /* Open Spacing (row 3 at y=868..944) and verify fast pipe slider drag. */
@@ -2416,26 +2433,28 @@ int main(void) {
         touch(N_UP,230,578);
         assert(test_slider_stops()==st0+1 && frames>f0);
     }
-    uint8_t ml0=h->typography.current.margin_left, lp0=h->typography.current.line_pct;
-    tap(305,578); assert(h->typography.current.margin_left==ml0+6);
-    tap(305,770); assert(h->typography.current.line_pct==lp0+10);
-    tap(480,992); assert(h->typography.current.indent==2);
-    tap(580,1112); assert(h->typography.current.indent_adjust==1);
-    tap(420,1112); assert(h->typography.current.indent_adjust==0);
-    assert(h->map.cells[0].x>=h->typography.current.margin_left);
+    uint8_t ml0=menu_format(h)->margin_left, lp0=menu_format(h)->line_pct;
+    tap(305,578); assert(menu_format(h)->margin_left==ml0+6);
+    tap(305,770); assert(menu_format(h)->line_pct==lp0+10);
+    tap(480,992); assert(menu_format(h)->indent==2);
+    tap(580,1112); assert(menu_format(h)->indent_adjust==1);
+    tap(420,1112); assert(menu_format(h)->indent_adjust==0);
+    assert(h->format_pending);
+    now+=FORMAT_IDLE_MS; home_process();
+    assert(!h->format_pending && h->map.cells[0].x>=h->typography.current.margin_left);
     /* Back to Layout, open Book Display (row 4 at y=952..1028), toggle switches. */
     tap(64,477); assert(s->panel==RC_LAYOUT);
     tap(340,990); assert(s->panel==RC_BOOK_DISPLAY);
-    tap(340,630); assert(h->typography.current.book_styles==0);
-    tap(340,630); assert(h->typography.current.book_styles==1);
-    tap(340,870); assert(h->typography.current.compact_punct==0);
-    tap(340,870); assert(h->typography.current.compact_punct==1);
-    tap(340,1110); assert(h->typography.current.hide_images==1);
-    tap(340,1110); assert(h->typography.current.hide_images==0);
+    tap(340,630); assert(menu_format(h)->book_styles==0);
+    tap(340,630); assert(menu_format(h)->book_styles==1);
+    tap(340,870); assert(menu_format(h)->compact_punct==0);
+    tap(340,870); assert(menu_format(h)->compact_punct==1);
+    tap(340,1110); assert(menu_format(h)->hide_images==1);
+    tap(340,1110); assert(menu_format(h)->hide_images==0);
     tap(64,525); assert(s->panel==RC_LAYOUT);
     /* Cycle AA (row 6 at y=1120..1196), back to Tools, open Settings. */
-    tap(340,1158); assert(h->typography.current.aa==READER_AA_WEAK);
-    tap(340,1158); assert(h->typography.current.aa==READER_AA_OFF);
+    tap(340,1158); assert(menu_format(h)->aa==READER_AA_WEAK);
+    tap(340,1158); assert(menu_format(h)->aa==READER_AA_OFF);
     tap(340,1158); assert(h->typography.current.aa==READER_AA_STANDARD);
     tap(64,445); tap(475,1150); assert(s->panel==RC_SETTINGS);
     /* Horizontal swipe switches Settings tabs; Page tab row 5 toggles Vertical text. */
