@@ -314,3 +314,4 @@
 - [docs/development/changes/20261226-x7p-reader-retry.md](changes/20261226-x7p-reader-retry.md)
 - [docs/development/changes/20261226-x7p-reader-seek.md](changes/20261226-x7p-reader-seek.md)
 - [docs/development/changes/20261226-x7p-shelf-return.md](changes/20261226-x7p-shelf-return.md)
+- [docs/development/changes/20261227-x7p-beta4.md](changes/20261227-x7p-beta4.md)

@@ -5,6 +5,7 @@
 | 目标硬件、模块边界、工具链和构建入口 | [项目架构](ARCHITECTURE.md) |
 | 当前能力、实现状态和验收证据 | [功能全景](FEATURES.md) |
 | 提交标题、分类顺序和验证要求 | [提交规范](COMMIT_CONVENTION.md) |
+| X7pro 0.1.1-beta.4 | [更新日志与验证范围](changes/20261227-x7p-beta4.md) · [发布流程](validation/20261225-x7p-beta.md) |
 | X7pro 阅读仿真翻页试验（已回滚） | [变更](changes/20261226-x7p-page-curl.md) · [主机预览、实机试验与回滚](validation/20261226-x7p-page-curl.md) |
 | X7pro 主页水波纹减闪试验（已回滚） | [变更](changes/20261226-x7p-home-ripple.md) · [试验与回滚验证](validation/20261226-x7p-home-ripple.md) · [主页水波纹](ARCHITECTURE.md#主页水波纹) |
 | X7pro 快速切页后书架误报为空 | [变更](changes/20261226-x7p-shelf-return.md) · [回归与构建](validation/20261226-x7p-shelf-return.md) · [缓存条件](ARCHITECTURE.md#书架切页优化) |
