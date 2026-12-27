@@ -176,7 +176,7 @@ static const struct { rc_action_t action; mogo_rect_t rect; } seek_hits[]={
     {RC_COLLAPSE,{44,RC_SEEK_Y+8,138,56}}, {RC_ORIGIN,{498,RC_SEEK_Y+13,136,46}},
     {RC_MINUS,{54,RC_SEEK_Y+88,64,48}}, {RC_PLUS,{566,RC_SEEK_Y+88,64,48}},
     {RC_TRACK,{RC_TRACK_X-16,RC_SEEK_Y+73,RC_TRACK_W+32,79}}};
-static const rc_action_t tools[]={RC_CONTENTS,RC_BOOKMARK,RC_TYPE,RC_CONFIG,RC_OPTIONS};
+static const rc_action_t tools[]={RC_CONTENTS,RC_BOOKMARK,RC_TYPE,RC_CONFIG,RC_EXIT};
 
 static rc_action_t hit_slider(unsigned slider,int x,int y) {
     mogo_rect_t r=rc_slider_rect(slider);
@@ -293,26 +293,16 @@ rc_action_t rc_hit(rc_panel_t panel,int x,int y)
         if (x>=56 && x<628 && y>=560 && y<686) return RC_TRACK;
         return RC_NONE;
     }
-    if (panel==RC_MORE || panel==RC_STATS || panel==RC_DAYS || panel==RC_PAPER) {
-        int top=panel==RC_MORE?708:panel==RC_STATS?768:panel==RC_DAYS?584:560;
-        if (y<top) return RC_DISMISS;
-        if (panel==RC_DAYS && y<top+112) return RC_CLOSE;
-        if (y<top+100 && x<130) return RC_CLOSE;
-        if (panel==RC_MORE && x>=36 && x<648 && y>=820 && y<1196 && (y-820)%96<88)
-            return (rc_action_t)(RC_ROW+(y-820)/96);
-        if (panel==RC_STATS && y>=1087 && y<1165) {
-            if (x>=36 && x<330) return RC_LIST_MARKS;
-            if (x>=354 && x<648) return RC_ROW;
-        }
-        if (panel==RC_PAPER) {
-            if (y>=664 && y<778 && x>=36 && x<648 && (x-36)%210<192)
-                return (rc_action_t)(RC_ROW+(x-36)/210);
-            if (inside((mogo_rect_t){276,795,164,46},x,y)) return RC_BG_SCOPE;
-            if (inside((mogo_rect_t){452,794,56,48},x,y)) return RC_BG_PREV;
-            if (inside((mogo_rect_t){592,794,56,48},x,y)) return RC_BG_NEXT;
-            if (y>=884 && y<1192 && x>=36 && x<648 && (x-36)%210<192)
-                return (rc_action_t)(RC_BG_ITEM+(x-36)/210);
-        }
+    if (panel==RC_PAPER) {
+        if (y<560) return RC_DISMISS;
+        if (y<660 && x<130) return RC_CLOSE;
+        if (y>=664 && y<778 && x>=36 && x<648 && (x-36)%210<192)
+            return (rc_action_t)(RC_ROW+(x-36)/210);
+        if (inside((mogo_rect_t){276,795,164,46},x,y)) return RC_BG_SCOPE;
+        if (inside((mogo_rect_t){452,794,56,48},x,y)) return RC_BG_PREV;
+        if (inside((mogo_rect_t){592,794,56,48},x,y)) return RC_BG_NEXT;
+        if (y>=884 && y<1192 && x>=36 && x<648 && (x-36)%210<192)
+            return (rc_action_t)(RC_BG_ITEM+(x-36)/210);
         return RC_NONE;
     }
     if (panel==RC_MARK_CONFIRM || panel==RC_HL_CONFIRM) {
@@ -384,13 +374,13 @@ void rc_cancel_drag(rc_state_t *s)
 static void toolbar(painter_t p,const rc_view_t *v)
 {
     const char *titles[]={T("目录","Contents"),v->marked?T("已书签","Marked"):T("书签","Mark"),
-                          T("排版","Layout"),T("设置","Settings"),T("更多","More")};
+                          T("排版","Layout"),T("设置","Settings"),T("退出","Exit")};
     _Static_assert(sizeof mogo_reader_icons==6*40*40/2,"reader icon dimensions");
     box(p,0,RC_TOOLS_Y,MOGO_WIDTH,120,15);
     box(p,0,RC_TOOLS_Y,MOGO_WIDTH,2,0);
     for (int i=0;i<5;i++) {
         mogo_rect_t r=tool(i);
-        int cx=r.x+r.w/2,index=i==1 && v->marked?5:i;
+        int cx=r.x+r.w/2,index=tools[i]==RC_BOOKMARK && v->marked?5:i;
         for (int y=0;y<40;y++) for (int x=0;x<40;x++) {
             uint8_t b=mogo_reader_icons[index*800+y*20+x/2];
             mogo_pixel(p.c,cx-20+x,r.y+22+y,x%2?b&15:b>>4);
@@ -971,153 +961,81 @@ static void draw_thumb_4bpp(mogo_canvas_t *c,mogo_rect_t dst,const uint8_t *pix,
     }
 }
 
-static void more(painter_t p,const rc_state_t *s,const rc_view_t *v)
+void rc_paper_thumb(mogo_canvas_t *c,unsigned slot,const uint8_t *pixels,unsigned w,unsigned h,bool active) {
+    if (slot>=3) return;
+    int x=36+(int)slot*210,y=884;
+    draw_thumb_4bpp(c,(mogo_rect_t){x+28,y+8,136,242},pixels,w,h);
+    if (active) rc_check_badge((painter_t){.c=c},x+150,y+22);
+}
+
+static void paper_sheet(painter_t p,const rc_view_t *v)
 {
-    bool stats=s->panel==RC_STATS,days=s->panel==RC_DAYS,paper=s->panel==RC_PAPER;
-    int top=stats?768:days?584:paper?560:708;
-    const char *title=stats?T("阅读统计","Reading stats"):days?T("最近 30 天","Last 30 days"):
-                      paper?T("阅读背景","Paper"):T("更多","More");
-    rc_sheet(p,top,title,!days);
-    if (days) rc_icon(p,RC_ICON_DOWN,64,top+57,15);
+    const int top=560;
+    rc_sheet(p,top,T("阅读背景","Paper"),true);
     char buf[80];
     const char *styles[]={T("纯白","White"),T("方格","Grid"),T("点阵","Dots")};
     const char *subs[]={T("默认白底","Plain"),T("经典方格","Grid"),T("棋盘点阵","Dots")};
-    if (paper) {
-        const char *summary=v->bg.active_name && *v->bg.active_name?v->bg.active_name:styles[v->paper<3?v->paper:0];
-        ui_line(p.c,648,top+57,154,44,20,summary,ALIGN_RIGHT,5,15);
-        bool custom_active=v->bg.active_name && *v->bg.active_name;
-        for (unsigned i=0;i<3;i++) {
-            int x=36+210*(int)i;
-            bool active=!custom_active && v->paper==i;
+    const char *summary=v->bg.active_name && *v->bg.active_name?v->bg.active_name:styles[v->paper<3?v->paper:0];
+    ui_line(p.c,648,top+57,154,44,20,summary,ALIGN_RIGHT,5,15);
+    bool custom_active=v->bg.active_name && *v->bg.active_name;
+    for (unsigned i=0;i<3;i++) {
+        int x=36+210*(int)i;
+        bool active=!custom_active && v->paper==i;
+        int b=active?3:1;
+        rounded(p,x,664,192,114,14,active?0:9);
+        rounded(p,x+b,664+b,192-2*b,114-2*b,14-b,15);
+        draw_builtin_swatch(p,(mogo_rect_t){x+14,677,60,88},i);
+        ui_line(p.c,x+84,703,96,34,24,styles[i],ALIGN_LEFT,0,15);
+        ui_line(p.c,x+84,740,96,28,17,subs[i],ALIGN_LEFT,5,15);
+        if (active) rc_check_badge(p,x+174,682);
+    }
+    if (!v->bg.offline && v->bg.count)
+        snprintf(buf,sizeof buf,T("自定义图片 · %u 张","Custom · %u"),v->bg.count);
+    else snprintf(buf,sizeof buf,"%s",T("自定义图片","Custom images"));
+    ui_line(p.c,36,818,232,36,23,buf,ALIGN_LEFT,0,15);
+    if (!v->bg.offline) {
+        int b=v->bg.show_all?2:1;
+        rounded(p,276,795,164,46,10,v->bg.show_all?0:7);
+        rounded(p,276+b,795+b,164-2*b,46-2*b,10-b,15);
+        ui_line(p.c,358,818,148,38,20,v->bg.show_all?T("全部图片","All images"):T("背景目录","Backgrounds"),ALIGN_CENTER,0,15);
+    }
+    if (!v->bg.offline && v->bg.count) {
+        unsigned pages=v->bg.pages?v->bg.pages:1;
+        rounded(p,452,794,56,48,10,10); rounded(p,453,795,54,46,9,15);
+        rounded(p,592,794,56,48,10,10); rounded(p,593,795,54,46,9,15);
+        rc_icon(p,RC_ICON_LEFT,480,818,v->bg.page?15:11);
+        rc_icon(p,RC_ICON_RIGHT,620,818,v->bg.page+1<pages?15:11);
+        snprintf(buf,sizeof buf,"%u/%u",v->bg.page+1,pages);
+        ui_line(p.c,550,818,80,38,20,buf,ALIGN_CENTER,0,15);
+    }
+    if (v->bg.notice && *v->bg.notice) {
+        rounded(p,40,859,8,8,4,0);
+        ui_line(p.c,56,863,592,26,18,v->bg.notice,ALIGN_LEFT,0,15);
+    } else {
+        const char *hint=v->bg.offline?T("请插入 TF 卡以使用自定义图片","Insert TF card for custom images"):
+            v->bg.count?T("点选即用 · 轻点上方正文收起","Tap to apply · Tap text to close"):
+            v->bg.show_all?T("可将 JPG / PNG 放入 TF 卡 pictures 文件夹","Place JPG/PNG in /pictures"):
+            T("将图片放入 pictures/backgrounds，或切全部图片","Put images in pictures/backgrounds");
+        ui_line(p.c,36,863,612,26,18,hint,ALIGN_LEFT,5,15);
+    }
+    if (v->bg.offline || !v->bg.count) {
+        rounded(p,36,892,612,224,18,9);
+        rounded(p,37,893,610,222,17,14);
+        ui_line(p.c,342,974,564,40,25,v->bg.offline?T("TF 卡未插入","No TF card"):T("暂无自定义图片","No custom images"),ALIGN_CENTER,0,14);
+        ui_line(p.c,342,1029,564,38,19,v->bg.offline?T("内置纯白、方格与点阵背景仍可正常使用","Built-in white, grid and dots remain available"):
+            v->bg.show_all?T("请将 JPG / PNG 放入 TF 卡 pictures 文件夹","Copy JPG or PNG into /pictures"):
+            T("请放入 pictures/backgrounds，或点击上方切全部图片","Copy into pictures/backgrounds or switch to All"),ALIGN_CENTER,5,14);
+    } else {
+        for (int slot=0;slot<3;slot++) {
+            if (!v->bg.items[slot].name) break;
+            int x=36+slot*210,y=884;
+            bool active=v->bg.items[slot].active;
             int b=active?3:1;
-            rounded(p,x,664,192,114,14,active?0:9);
-            rounded(p,x+b,664+b,192-2*b,114-2*b,14-b,15);
-            draw_builtin_swatch(p,(mogo_rect_t){x+14,677,60,88},i);
-            ui_line(p.c,x+84,703,96,34,24,styles[i],ALIGN_LEFT,0,15);
-            ui_line(p.c,x+84,740,96,28,17,subs[i],ALIGN_LEFT,5,15);
-            if (active) rc_check_badge(p,x+174,682);
+            rounded(p,x+24,y+4,144,250,6,active?0:9);
+            rounded(p,x+24+b,y+4+b,144-2*b,250-2*b,6-b,15);
+            rc_paper_thumb(p.c,slot,v->bg.items[slot].pixels,v->bg.items[slot].w,v->bg.items[slot].h,active);
+            ui_line_px(p.c,x+96,y+278,184,38,ui_px(20),v->bg.items[slot].name,ALIGN_CENTER,0,15,UI_VALUE);
         }
-        if (!v->bg.offline && v->bg.count)
-            snprintf(buf,sizeof buf,T("自定义图片 · %u 张","Custom · %u"),v->bg.count);
-        else snprintf(buf,sizeof buf,"%s",T("自定义图片","Custom images"));
-        ui_line(p.c,36,818,232,36,23,buf,ALIGN_LEFT,0,15);
-        if (!v->bg.offline) {
-            int b=v->bg.show_all?2:1;
-            rounded(p,276,795,164,46,10,v->bg.show_all?0:7);
-            rounded(p,276+b,795+b,164-2*b,46-2*b,10-b,15);
-            ui_line(p.c,358,818,148,38,20,v->bg.show_all?T("全部图片","All images"):T("背景目录","Backgrounds"),ALIGN_CENTER,0,15);
-        }
-        if (!v->bg.offline && v->bg.count) {
-            unsigned pages=v->bg.pages?v->bg.pages:1;
-            rounded(p,452,794,56,48,10,10); rounded(p,453,795,54,46,9,15);
-            rounded(p,592,794,56,48,10,10); rounded(p,593,795,54,46,9,15);
-            rc_icon(p,RC_ICON_LEFT,480,818,v->bg.page?15:11);
-            rc_icon(p,RC_ICON_RIGHT,620,818,v->bg.page+1<pages?15:11);
-            snprintf(buf,sizeof buf,"%u/%u",v->bg.page+1,pages);
-            ui_line(p.c,550,818,80,38,20,buf,ALIGN_CENTER,0,15);
-        }
-        if (v->bg.notice && *v->bg.notice) {
-            rounded(p,40,859,8,8,4,0);
-            ui_line(p.c,56,863,592,26,18,v->bg.notice,ALIGN_LEFT,0,15);
-        } else {
-            const char *hint=v->bg.offline?T("请插入 TF 卡以使用自定义图片","Insert TF card for custom images"):
-                v->bg.count?T("点选即用 · 轻点上方正文收起","Tap to apply · Tap text to close"):
-                v->bg.show_all?T("可将 JPG / PNG 放入 TF 卡 pictures 文件夹","Place JPG/PNG in /pictures"):
-                T("将图片放入 pictures/backgrounds，或切全部图片","Put images in pictures/backgrounds");
-            ui_line(p.c,36,863,612,26,18,hint,ALIGN_LEFT,5,15);
-        }
-        if (v->bg.offline || !v->bg.count) {
-            rounded(p,36,892,612,224,18,9);
-            rounded(p,37,893,610,222,17,14);
-            ui_line(p.c,342,974,564,40,25,v->bg.offline?T("TF 卡未插入","No TF card"):T("暂无自定义图片","No custom images"),ALIGN_CENTER,0,14);
-            ui_line(p.c,342,1029,564,38,19,v->bg.offline?T("内置纯白、方格与点阵背景仍可正常使用","Built-in white, grid and dots remain available"):
-                v->bg.show_all?T("请将 JPG / PNG 放入 TF 卡 pictures 文件夹","Copy JPG or PNG into /pictures"):
-                T("请放入 pictures/backgrounds，或点击上方切全部图片","Copy into pictures/backgrounds or switch to All"),ALIGN_CENTER,5,14);
-        } else {
-            for (int slot=0;slot<3;slot++) {
-                if (!v->bg.items[slot].name) break;
-                int x=36+slot*210,y=884;
-                bool active=v->bg.items[slot].active;
-                int b=active?3:1;
-                rounded(p,x+24,y+4,144,250,6,active?0:9);
-                rounded(p,x+24+b,y+4+b,144-2*b,250-2*b,6-b,15);
-                draw_thumb_4bpp(p.c,(mogo_rect_t){x+28,y+8,136,242},v->bg.items[slot].pixels,v->bg.items[slot].w,v->bg.items[slot].h);
-                if (active) rc_check_badge(p,x+150,y+22);
-                ui_line_px(p.c,x+96,y+278,184,38,ui_px(20),v->bg.items[slot].name,ALIGN_CENTER,0,15,UI_VALUE);
-            }
-        }
-        return;
-    }
-    if (days) {
-        if (!v->days_valid) {
-            ui_line(p.c,342,840,570,40,26,v->days_error?T("无法读取统计，原记录已保留","Cannot load statistics. Original kept."):
-                  T("请先完成日期与时间设置","Set the date and time first"),ALIGN_CENTER,0,15);
-            if (!v->days_error)
-                ui_line(p.c,342,892,570,36,20,T("完成对时后开始记录每天的阅读时长","Daily reading is recorded after time sync"),ALIGN_CENTER,5,15);
-            return;
-        }
-        uint64_t sum=0;
-        uint32_t maximum=0;
-        for (int i=0;i<30;i++) {
-            sum+=v->days[i];
-            if (v->days[i]>maximum) maximum=v->days[i];
-        }
-        snprintf(buf,sizeof buf,T("累计 %u 小时 %u 分钟","Total %u h %u min"),(unsigned)(sum/3600),(unsigned)(sum/60%60));
-        ui_line(p.c,342,696,606,44,28,buf,ALIGN_CENTER,0,15);
-        box(p,42,1022,600,1,11);
-        for (int i=0;i<30;i++) if (v->days[i]) {
-            int h=(int)((uint64_t)v->days[i]*250/maximum);
-            if (h<5) h=5;
-            rounded(p,47+i*20,1022-h,10,h,h<10?2:5,3);
-        }
-        ui_line(p.c,42,1064,170,34,19,T("30 天前","30 days ago"),ALIGN_LEFT,5,15);
-        ui_line(p.c,642,1064,140,34,19,T("今天","Today"),ALIGN_RIGHT,5,15);
-        return;
-    }
-    if (stats) {
-        const char *names[]={T("阅读进度","Progress"),T("本次阅读","Session"),T("翻页","Turns")};
-        for (unsigned i=0;i<3;i++) {
-            int x=114+(int)i*228;
-            if (i==0) snprintf(buf,sizeof buf,"%u%%",v->book_progress);
-            else if (i==1) snprintf(buf,sizeof buf,T("%u 分钟","%u min"),v->minutes);
-            else snprintf(buf,sizeof buf,T("%u 次","%u"),v->turns);
-            ui_line(p.c,x,886,200,48,33,buf,ALIGN_CENTER,0,15);
-            ui_line(p.c,x,938,200,32,20,names[i],ALIGN_CENTER,4,15);
-            if (i<2) box(p,x+114,867,1,74,12);
-        }
-        ui_line(p.c,54,983,168,34,21,T("本书进度","This book"),ALIGN_LEFT,4,15);
-        rounded(p,54,1013,576,12,6,13);
-        int fw=576*(int)v->book_progress/100;
-        if (fw>0) rounded(p,54,1013,fw,12,fw<12?0:6,4);
-        if (v->page_total && v->page_cur) {
-            snprintf(buf,sizeof buf,T("第 %u 页","Page %u"),v->page_cur);
-            ui_line(p.c,54,1052,208,32,20,buf,ALIGN_LEFT,5,15);
-            snprintf(buf,sizeof buf,T("共 %u 页","%u pages"),v->page_total);
-            ui_line(p.c,630,1052,208,32,20,buf,ALIGN_RIGHT,5,15);
-        } else {
-            snprintf(buf,sizeof buf,T("第 %u 节","Section %u"),v->chapter+1);
-            ui_line(p.c,54,1052,208,32,20,buf,ALIGN_LEFT,5,15);
-            snprintf(buf,sizeof buf,T("共 %u 节","%u sections"),v->chapters);
-            ui_line(p.c,630,1052,208,32,20,buf,ALIGN_RIGHT,5,15);
-        }
-        snprintf(buf,sizeof buf,T("查看书签 · %u","Bookmarks · %u"),v->mark_count);
-        rounded(p,36,1087,294,78,20,6); rounded(p,38,1089,290,74,18,13);
-        ui_line(p.c,183,1126,274,44,24,buf,ALIGN_CENTER,0,13);
-        rounded(p,354,1087,294,78,20,6); rounded(p,356,1089,290,74,18,13);
-        ui_line(p.c,501,1126,274,44,24,T("最近 30 天","Last 30 days"),ALIGN_CENTER,0,13);
-        return;
-    }
-    const char *bg_name=v->bg.active_name && *v->bg.active_name?v->bg.active_name:styles[v->paper<3?v->paper:0];
-    const char *items[]={T("阅读统计","Reading stats"),T("阅读背景","Paper"),T("夜间模式","Night mode"),T("退出阅读","Exit book")};
-    const char *values[]={T("时长与翻页","Time and turns"),v->dark?T("夜间暂停","Paused"):bg_name,
-                          v->dark?T("开启","On"):T("关闭","Off"),""};
-    for (int i=0;i<4;i++) {
-        int y=820+96*i,cy=y+44;
-        ui_line(p.c,56,cy,244,44,27,items[i],ALIGN_LEFT,0,15);
-        if (*values[i]) ui_line(p.c,592,cy,280,44,24,values[i],ALIGN_RIGHT,i==1 && v->dark?6:4,15);
-        if (i==1 && v->dark) rc_lock_icon(p,620,cy,3,15);
-        else rc_icon(p,RC_ICON_RIGHT,620,cy,15);
-        box(p,56,y+87,572,1,10);
     }
 }
 
@@ -1394,7 +1312,7 @@ void rc_paint(mogo_canvas_t *c,const rc_state_t *s,const rc_view_t *v,mogo_glyph
     if (rc_input_panel(s->panel)) rc_input_draw(p,s,v);
     else if (s->panel==RC_TOOLS || s->panel==RC_SEEK) chapter(p,s,v);
     else if (s->panel==RC_GRID) grid(p,s,v);
-    else if (s->panel==RC_MORE || s->panel==RC_STATS || s->panel==RC_DAYS || s->panel==RC_PAPER) more(p,s,v);
+    else if (s->panel==RC_PAPER) paper_sheet(p,v);
     else if (s->panel==RC_TOC || rc_marks(s->panel) || rc_highlights(s->panel) || rc_jumping(s->panel)) contents(p,s,v);
     else if (s->panel==RC_LAYOUT) layout_sheet(p,s,v);
     else if (s->panel==RC_SPACING) spacing_sheet(p,s,v);

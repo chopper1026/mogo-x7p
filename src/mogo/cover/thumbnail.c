@@ -561,10 +561,21 @@ bool cover_stream(cover_read_fn read,void *source,size_t size,cover_image_t *emp
     return decode(NULL,size,NULL,0,0,empty,read,source);
 }
 bool cover_stream_fast(cover_read_fn read,void *source,size_t size,
-                       unsigned max_w,unsigned max_h,
+                       unsigned max_w,unsigned max_h,bool crop,
                        cover_cancel_fn cancel,void *cancel_ctx,
                        cover_image_t *empty) {
     if (!read || !empty || empty->gray) return false;
+    if (crop) {
+        if (!max_w || !max_h || max_w>MOGO_WIDTH || max_h>MOGO_HEIGHT) return false;
+        uint8_t *pixels=mogo_alloc(max_w*max_h);
+        if (!pixels) return false;
+        if (!decode_opts(NULL,size,pixels,max_w,max_h,0,0,true,cancel,cancel_ctx,NULL,read,source)) {
+            mogo_free(pixels);
+            return false;
+        }
+        *empty=(cover_image_t){pixels,max_w,max_h};
+        return true;
+    }
     return decode_opts(NULL,size,NULL,0,0,max_w,max_h,true,cancel,cancel_ctx,empty,read,source);
 }
 

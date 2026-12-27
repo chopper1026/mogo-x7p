@@ -601,6 +601,16 @@ static void paper_draw_thumb(mogo_canvas_t *c,mogo_rect_t r,const uint8_t *px,ui
         }
     }
 }
+void pref_paper_thumb(mogo_canvas_t *c,const pref_paper_bg_t *bg,unsigned slot) {
+    if (slot>=3) return;
+    mogo_rect_t a=paper_gallery_card(slot);
+    paper_draw_thumb(c,(mogo_rect_t){a.x+28,a.y+12,136,242},bg->items[slot].pixels,bg->items[slot].w,bg->items[slot].h);
+    if (bg->items[slot].active) {
+        pill(c,a.x+146,a.y+18,26,26,13,0);
+        ui_line_px(c,a.x+159,a.y+31,20,20,16,"✓",ALIGN_CENTER,15,0,UI_FIT);
+    }
+}
+
 void pref_paper_ex(mogo_canvas_t *c,bool english,unsigned paper,bool preview,const pref_paper_bg_t *bg) {
     const char *sample[]={T("窗外微风拂过书案，","A breeze crosses the desk."),
         T("墨迹在素纸上静静舒展。","Ink settles on the paper."),
@@ -681,11 +691,7 @@ void pref_paper_ex(mogo_canvas_t *c,bool english,unsigned paper,bool preview,con
             mogo_rect_t a=paper_gallery_card(slot);
             bool active=bg->items[slot].active;
             panel(c,a.x,a.y,a.w,a.h,14,active?0:9,active?0:15);
-            paper_draw_thumb(c,(mogo_rect_t){a.x+28,a.y+12,136,242},bg->items[slot].pixels,bg->items[slot].w,bg->items[slot].h);
-            if (active) {
-                pill(c,a.x+146,a.y+18,26,26,13,0);
-                ui_line_px(c,a.x+159,a.y+31,20,20,16,"✓",ALIGN_CENTER,15,0,UI_FIT);
-            }
+            pref_paper_thumb(c,bg,slot);
             ui_line_px(c,a.x+96,a.y+304,176,38,ui_px(20),bg->items[slot].name,ALIGN_CENTER,0,15,UI_VALUE);
         }
     }

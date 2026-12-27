@@ -278,9 +278,8 @@ static void test_controls(void)
     rc_state_t state={.input=rc_input_default(false),.prefs=rc_defaults(),.draft=rc_defaults(),.settled=64,.origin_percent=30};
     rc_view_t view={.size=1,.progress=64,.chapter=3,.chapters=18,.seekable=true,.can_undo=true,.visible=18,.toc_total=21,.book_progress=21,.book_title="远山来信",.title="第三章 秋天的信",
         .page_cur=12,.page_total=24,.font_name="Mogo SC",.weight=4,.refresh_count=15,.format=&fmt,.status=true,
-        .mark_count=8,.selected_count=2,.minutes=23,.turns=42,.days_valid=true,.paper=PAPER_GRID,
+        .mark_count=8,.selected_count=2,.paper=PAPER_GRID,
         .bg={.count=0,.pages=1,.active_name="",.notice=""},
-        .days={[1]=300,[4]=1200,[5]=630,[8]=1110,[10]=825,[14]=60,[19]=710,[21]=1020,[28]=1430,[29]=1380},
         .marks={{.title="第三章 秋天的信",.chapter=3,.current=true,.selected=true,.quote="清晨的山路还落着昨夜的雨。",.note="想起那次去山里的旅行。"},
                 {.title="第二章 远方来客",.chapter=2,.quote="街上已经没有人了，只有灯还亮着。"},{.title="第一章 月光",.chapter=1,.selected=true,.quote="潮水没有声音，月光照亮了港口。"},
                 {.title="第一卷 星光"},{.title="序章 相遇"},{.title="引子"},{.title="前言"}},

@@ -147,7 +147,7 @@ static void chrome_regression(void) {
     home_process();
     assert(load(active,path,(mogo_position_t){0},true)); home_process();
     for (unsigned i=0;i<2;i++) active->controls.input.keys[i][RC_HOLD]=RC_NONE;
-    drag(342,1190,342,960); tap(606,1150); tap(300,1152);
+    drag(342,1190,342,960); tap(610,1150);
     assert(!home_reader_active() && !active->book);
     close_home();
     puts("PASS reader bars: six slots, layout, chapter counts, clock, auto turn, storage handoff and rollback");

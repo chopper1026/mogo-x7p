@@ -830,7 +830,7 @@ static void reader_engine_alignment_regression(const char *root) {
     tap(342, 200); /* Back to body */
     assert(h->map.count > 2);
     /* Night mode daytime-boot verification: enable dark, reboot, assert dark==0. */
-    drag(342, 1190, 342, 960); tap(610, 1150); tap(302, 1056);
+    drag(342, 1190, 342, 960); tap(475, 1150); tap(342, 550); tap(302, 1144);
     assert(h->settings.dark == 1);
     close_home();
     assert(home_create()); home_process();

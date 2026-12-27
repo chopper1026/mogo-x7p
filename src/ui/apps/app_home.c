@@ -166,7 +166,6 @@ typedef struct {
     reading_days_t days;
     journal_screen_t journal;
     bool days_dirty,days_error,days_failed;
-    rc_panel_t marks_from;
     mogo_page_source_t src;
     bool language_en;
     mogo_page_result_t page;
@@ -1660,7 +1659,7 @@ static void reader_overlay(home_t *h) {
         .dark=h->settings.dark,.seekable=seekable(h),.size=h->settings.size,
         .progress=progress(h),.chapters=h->src.chapters,.chapter=r->pos.chapter,
         .mark_count=reading_mark_count(h->book),.selected_count=h->book->selected_count,
-        .marks_error=h->book->marks_error,.days_error=h->days_error,
+        .marks_error=h->book->marks_error,
         .book_title=h->book_title,.format=menu_format(h),
         .page_cur=h->engine.valid?h->engine.page_index+1:h->shown_page,
         .page_total=h->engine.valid?(re_chapter_pending(&h->engine.chapter)?0:h->engine.page_count):(h->shown_page?h->pages.total:0),
@@ -1669,8 +1668,6 @@ static void reader_overlay(home_t *h) {
     view.status=h->typography.current.bars.status;
     view.paper=h->settings.paper;
     view.guide=h->typography.current.line;
-    view.minutes=(unsigned)(h->session_ms/60000);
-    view.turns=h->session_turns;
     view.bg.offline=h->reader_bg.offline;
     view.bg.show_all=h->reader_bg.show_all;
     view.bg.count=h->reader_bg.count;
@@ -1685,15 +1682,13 @@ static void reader_overlay(home_t *h) {
             const char *p=h->reader_bg.paths[idx];
             view.bg.items[slot].name=reader_bg_basename(p);
             view.bg.items[slot].active=!strcmp(p,h->reader_bg.active_path);
-            if (h->reader_bg.thumbs[slot].index==(int)idx && h->reader_bg.thumbs[slot].pixels) {
-                view.bg.items[slot].pixels=h->reader_bg.thumbs[slot].pixels;
+            if (h->reader_bg.thumbs[slot]) {
+                view.bg.items[slot].pixels=h->reader_bg.thumbs[slot];
                 view.bg.items[slot].w=READER_BG_THUMB_W;
                 view.bg.items[slot].h=READER_BG_THUMB_H;
             }
         }
     }
-    if (h->controls.panel==RC_DAYS)
-        view.days_valid=!h->days_error && reading_days_recent(&h->days,today(),view.days);
     if (rc_highlights(h->controls.panel)) {
         highlights_t *hl=&h->highlights;
         view.mark_count=hl_count(hl);
@@ -2631,7 +2626,7 @@ void home_paper_bg_open(void) {
 void home_paper_bg_close(void) {
     home_t *h=home();
     reader_bg_sheet_close(&h->reader_bg);
-    if (h->view!=READING) reader_bg_release_cache(&h->reader_bg);
+    if (h->view!=READING) reader_bg_release_full(&h->reader_bg);
 }
 bool home_paper_bg_toggle_scope(void) {
     return reader_bg_sheet_toggle_scope(&home()->reader_bg,STORAGE_SD_ROOT);
@@ -2639,8 +2634,15 @@ bool home_paper_bg_toggle_scope(void) {
 bool home_paper_bg_page(int delta) {
     return reader_bg_sheet_page(&home()->reader_bg,delta);
 }
-bool home_paper_bg_warm(void) {
-    return reader_bg_sheet_warm(&home()->reader_bg);
+static bool paper_preview_cancelled(void *ctx) {
+    (void)ctx;
+#ifndef MOGO_HOST
+    if (storage_release_requested() || board_power_pending()) return true;
+#endif
+    return native_input_pending();
+}
+int home_paper_bg_warm(void) {
+    return reader_bg_sheet_warm(&home()->reader_bg,paper_preview_cancelled);
 }
 bool home_paper_bg_select(unsigned slot,bool english) {
     home_t *h=home();
@@ -2672,8 +2674,8 @@ void home_paper_bg_view(pref_paper_bg_t *out) {
             const char *p=bg->paths[idx];
             out->items[slot].name=reader_bg_basename(p);
             out->items[slot].active=!strcmp(p,bg->active_path);
-            if (bg->thumbs[slot].index==(int)idx && bg->thumbs[slot].pixels) {
-                out->items[slot].pixels=bg->thumbs[slot].pixels;
+            if (bg->thumbs[slot]) {
+                out->items[slot].pixels=bg->thumbs[slot];
                 out->items[slot].w=READER_BG_THUMB_W;
                 out->items[slot].h=READER_BG_THUMB_H;
             }
@@ -2775,8 +2777,12 @@ static void row_action(home_t *h,unsigned row) {
             if (!next.title_size) reader_format_fill_display(&next);
             next.vertical^=1;
             commit_format(&next);
-        }
-        else if (s->panel==RC_REFRESH_SETTINGS && row==3) {
+        } else if (s->panel==RC_PAGE_SETTINGS && row==6 && !h->settings.dark) {
+            reader_bg_sheet_open(&h->reader_bg,STORAGE_SD_ROOT);
+            s->panel=RC_PAPER;
+        } else if (s->panel==RC_PAGE_SETTINGS && row==7) {
+            night_toggle(h);
+        } else if (s->panel==RC_REFRESH_SETTINGS && row==3) {
             if (native_refresh_cycle()) h->reader_turns=0;
             else native_notice(TR("设置未保存","Settings not saved"));
         } else if (s->panel==RC_REFRESH_SETTINGS && row==4 && !h->settings.dark) {
@@ -2806,16 +2812,6 @@ static void row_action(home_t *h,unsigned row) {
         unsigned a=rc_binding_choice(row);
         next.keys[s->binding/3][s->binding%3]=a;
         if (save_input(h,next)) s->panel=RC_KEYS;
-    } else if (s->panel==RC_MORE) {
-        if (!row) s->panel=RC_STATS;
-        else if (row==1 && !h->settings.dark) {
-            reader_bg_sheet_open(&h->reader_bg,STORAGE_SD_ROOT);
-            s->panel=RC_PAPER;
-        } else if (row==2) night_toggle(h);
-        else if (row==3) leave_reader(h,h->opened_from);
-    } else if (s->panel==RC_STATS && !row) {
-        checkpoint(h);
-        s->panel=RC_DAYS;
     } else if (s->panel==RC_PAPER && row<=PAPER_DOTS) {
         reader_format_t next=h->typography.current;
         next.paper=row;
@@ -3050,7 +3046,6 @@ static void control(home_t *h,rc_action_t action) {
         break;
     case RC_LIST_MARKS:
         if (s->panel==RC_MARKS) break;
-        h->marks_from=s->panel==RC_STATS?RC_STATS:RC_TOOLS;
         s->panel=RC_MARKS; s->first=0;
         break;
     case RC_DISMISS:
@@ -3073,7 +3068,7 @@ static void control(home_t *h,rc_action_t action) {
     case RC_BOOKMARK: toggle_mark(h); break;
     case RC_TYPE: s->panel=RC_LAYOUT; break;
     case RC_CONFIG: s->panel=RC_SETTINGS; break;
-    case RC_OPTIONS: s->panel=RC_MORE; break;
+    case RC_EXIT: leave_reader(h,h->opened_from); break;
     case RC_LIGHT:
         if (!native_light_toggle()) native_notice(TR("前光不可用","Frontlight unavailable"));
         break;
@@ -3084,11 +3079,9 @@ static void control(home_t *h,rc_action_t action) {
     case RC_CLOSE:
         if (s->panel==RC_GRID && s->grid_pick) s->grid_pick=0;
         else if (s->panel==RC_SPACING || s->panel==RC_TITLE_STYLE || s->panel==RC_BOOK_DISPLAY) s->panel=RC_LAYOUT;
-        else if (s->panel==RC_MARKS) s->panel=h->marks_from;
-        else if (s->panel==RC_DAYS) s->panel=RC_STATS;
-        else if (s->panel==RC_STATS || s->panel==RC_PAPER) {
-            if (s->panel==RC_PAPER) reader_bg_sheet_close(&h->reader_bg);
-            s->panel=RC_MORE;
+        else if (s->panel==RC_PAPER) {
+            reader_bg_sheet_close(&h->reader_bg);
+            s->panel=RC_PAGE_SETTINGS;
         } else if (s->panel==RC_GRID) s->panel=RC_TURN;
         else if (s->panel==RC_BIND) s->panel=RC_KEYS;
         else if (s->panel==RC_KEYS || s->panel==RC_TURN || s->panel==RC_AUTO) s->panel=RC_SETTINGS;
@@ -5018,7 +5011,7 @@ bool home_pause_begin(void) {
         }
         if (h->controls.panel==RC_PAPER) {
             reader_bg_sheet_close(&h->reader_bg);
-            h->controls.panel=RC_MORE;
+            h->controls.panel=RC_PAGE_SETTINGS;
         }
         weather_cancel(&h->weather.service);
         if (h->themes.pending) h->themes.service.status=WX_IDLE;
@@ -5274,7 +5267,23 @@ void home_process(void) {
         }
     }
     if (h->view==READING && s->panel==RC_PAPER && !h->action && !h->dirty && !h->pressed &&
-        !h->display_failed && reader_bg_sheet_warm(&h->reader_bg)) h->dirty=true;
+        !h->display_failed && !h->paused && !h->position_pending) {
+        int slot=home_paper_bg_warm();
+        if (slot>=0) {
+            /* Avoid repainting the book or overwriting a foreground warning. */
+            if (!h->failed && !h->unsaved && !h->progress_failed && !h->retry &&
+                !h->show_entry && !h->engine.note_open && !h->c.dirty.w) {
+                reader_bg_t *bg=&h->reader_bg;
+                const char *path=bg->paths[bg->page*READER_BG_SLOTS+slot];
+                rc_paper_thumb(&h->c,slot,bg->thumbs[slot],READER_BG_THUMB_W,READER_BG_THUMB_H,
+                               !strcmp(path,bg->active_path));
+                h->partial_frame=true;
+                submit(h);
+                return;
+            }
+            h->dirty=true;
+        }
+    }
     /* A queued navigation takes priority over optional thumbnail and
      * dashboard work. Never defer an action, failed frame or reader turn. */
     if (!h->action && !h->dirty && !h->pressed && !h->display_failed &&

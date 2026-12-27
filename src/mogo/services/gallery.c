@@ -79,7 +79,7 @@ bool gallery_read(book_wallpaper_t *photo,const char *path,uint32_t session) {
     return ok;
 }
 bool gallery_read_thumb(cover_image_t *out,const char *path,uint32_t session,
-                        unsigned max_w,unsigned max_h,
+                        unsigned max_w,unsigned max_h,bool crop,
                         cover_cancel_fn cancel,void *cancel_ctx,bool *cancelled_out) {
     if (cancelled_out) *cancelled_out=false;
     if (!out || out->gray || !path || !*path || strlen(path)>=STORAGE_PATH_MAX || !live(session))
@@ -94,7 +94,7 @@ bool gallery_read_thumb(cover_image_t *out,const char *path,uint32_t session,
     bool ok=live(session) && !storage_file_writers(path) && !stat(path,&s) && S_ISREG(s.st_mode) &&
         s.st_size>0 && (uint64_t)s.st_size<=PHOTO_BYTES_LIMIT;
     if (ok) in->file=fopen(path,"rb");
-    ok=in->file && cover_stream_fast(read_block,in,s.st_size,max_w,max_h,cancel,cancel_ctx,out);
+    ok=in->file && cover_stream_fast(read_block,in,s.st_size,max_w,max_h,crop,cancel,cancel_ctx,out);
     if (in->file && fclose(in->file)) ok=false;
     ok=ok && !in->aborted && (!cancel || !cancel(cancel_ctx)) &&
        live(session) && !storage_file_writers(path) && storage_path_revision(path)==rev;

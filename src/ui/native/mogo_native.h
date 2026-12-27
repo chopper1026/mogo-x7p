@@ -72,7 +72,7 @@ void home_paper_bg_open(void);
 void home_paper_bg_close(void);
 bool home_paper_bg_toggle_scope(void);
 bool home_paper_bg_page(int delta);
-bool home_paper_bg_warm(void);
+int home_paper_bg_warm(void);
 bool home_paper_bg_select(unsigned slot,bool english);
 void home_paper_bg_view(struct pref_paper_bg *out);
 void home_settings_art(mogo_canvas_t *);

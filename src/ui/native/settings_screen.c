@@ -391,6 +391,15 @@ bool settings_guide_meter(mogo_canvas_t *c) {
     pref_setup_meter(c,&setup);
     return true;
 }
+bool settings_paper_step(mogo_canvas_t *c) {
+    if (detail!=PREF_PAPER || mode!=LIST) return false;
+    int slot=home_paper_bg_warm();
+    if (slot<0) return false;
+    pref_paper_bg_t bg;
+    home_paper_bg_view(&bg);
+    pref_paper_thumb(c,&bg,slot);
+    return true;
+}
 bool settings_detail_changed(void) {
     if (detail==PREF_BT && bluetooth_changed()) return true;
     if (detail==PREF_TIME && time_screen_changed()) return true;
@@ -421,7 +430,6 @@ bool settings_detail_changed(void) {
         settings_detail_close();
         return true;
     }
-    if (detail==PREF_PAPER && mode==LIST && home_paper_bg_warm()) return true;
     if (in_setup()) return setup.step==SETUP_WIFI && setup_connected!=native_wifi_connected();
     return home_status_changed(status,native_status_sample());
 }

@@ -2,7 +2,7 @@
 #pragma once
 #include "gallery.h"
 
-enum { READER_BG_SLOTS=3, READER_BG_THUMB_W=136, READER_BG_THUMB_H=242,
+enum { READER_BG_SLOTS=3, READER_BG_RECENT=3*READER_BG_SLOTS, READER_BG_THUMB_W=136, READER_BG_THUMB_H=242,
        READER_BG_THUMB_BYTES=(READER_BG_THUMB_W*READER_BG_THUMB_H)/2 };
 
 typedef struct {
@@ -17,19 +17,21 @@ typedef struct {
     uint32_t session, revision;
     unsigned count, page;
     bool open, offline, show_all;
-    struct {
-        int index;
-        uint8_t *pixels; /* READER_BG_THUMB_BYTES row-major 4bpp */
-    } thumbs[READER_BG_SLOTS];
+    /* Visible slots borrow from the most recently used previews, newest first. */
+    struct reader_bg_thumb *recent[READER_BG_RECENT];
+    const uint8_t *thumbs[READER_BG_SLOTS];
+    bool failed[READER_BG_SLOTS];
 } reader_bg_t;
 
 void reader_bg_init(reader_bg_t *bg, const char *saved_path);
 void reader_bg_release_cache(reader_bg_t *bg);
+void reader_bg_release_full(reader_bg_t *bg);
 void reader_bg_sheet_open(reader_bg_t *bg, const char *root);
 void reader_bg_sheet_close(reader_bg_t *bg);
 bool reader_bg_sheet_toggle_scope(reader_bg_t *bg, const char *root);
 bool reader_bg_sheet_page(reader_bg_t *bg, int delta);
-bool reader_bg_sheet_warm(reader_bg_t *bg);
+/* Newly decoded slot, or -1 when no pixels changed. */
+int reader_bg_sheet_warm(reader_bg_t *bg, cover_cancel_fn cancel);
 bool reader_bg_select(reader_bg_t *bg, unsigned slot, unsigned rotation, bool english,
                       char *out_path, size_t out_cap);
 void reader_bg_clear_active(reader_bg_t *bg);

@@ -5,7 +5,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "assets/mogo"
-READER = ["list", "bookmark", "type", "sliders_horizontal", "ellipsis", "bookmark_check"]
+READER = ["list", "bookmark", "type", "sliders_horizontal", "animate_circle_chevron_left", "bookmark_check"]
 SHELF = ["pager_chevron_first", "chevron_left", "chevron_right", "pager_chevron_last",
          "search", "chevron_down", "refresh_cw", "bookmark_check", "check",
          "chevron_up", "library_big", "folder_open", "eye_closed", "book_open", "bookmark",

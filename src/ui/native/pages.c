@@ -403,7 +403,7 @@ static bool wall_ensure_thumb(const char *path,bool bookmark,bool crop,uint32_t 
         }
     } else {
         cover_image_t im={0};
-        if (gallery_read_thumb(&im,path,session,WALL_TW,WALL_TH,
+        if (gallery_read_thumb(&im,path,session,WALL_TW,WALL_TH,false,
                                wall_decode_cancelled,NULL,&cancelled)) {
             bits=wall_thumb_pack(im.gray,NULL,im.width,im.height,crop,false);
             mogo_free(im.gray);
@@ -706,7 +706,7 @@ static void wall_preview_step(void) {
                                         &wall_large.w,&wall_large.h);
         } else {
             cover_image_t im={0};
-            if (gallery_read_thumb(&im,path,album.session,WALL_LARGE_W,WALL_LARGE_H,
+            if (gallery_read_thumb(&im,path,album.session,WALL_LARGE_W,WALL_LARGE_H,false,
                                    wall_decode_cancelled,NULL,&cancelled)) {
                 wall_large.gray=im.gray;
                 wall_large.w=im.width;
@@ -2292,5 +2292,9 @@ void native_pages_process(void)
     if (dirty) draw(false);
     else if (background_pending) {
         if (!tracking && !native_background_busy() && !storage_release_requested()) draw(true);
+    } else if (page==N_PREF_DETAIL) {
+        /* Preview images should not wait for the 750 ms status poll. */
+        if (!tracking && !*notice && !native_background_busy() && !storage_release_requested() &&
+            settings_paper_step(canvas)) dirty=!native_present_partial(canvas);
     } else wall_preview_step();
 }

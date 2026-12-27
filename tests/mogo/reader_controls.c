@@ -386,8 +386,13 @@ static void geometry(void) {
     assert(rc_swipe(342,RC_TOOLS_Y,402,RC_TOOLS_Y-120)==RC_SHOW);
     assert(rc_swipe(342,RC_TOOLS_Y,280,RC_TOOLS_Y-120)==RC_NEXT);
     assert(rc_swipe(342,1190,342,1071)==RC_NONE);
+    const rc_action_t buttons[]={RC_CONTENTS,RC_BOOKMARK,RC_TYPE,RC_CONFIG,RC_EXIT};
+    for (unsigned i=0;i<5;i++) {
+        assert(rc_hit(RC_TOOLS,80+130*i,1150)==buttons[i]);
+        assert(rc_hit(RC_SEEK,80+130*i,1150)==buttons[i]);
+    }
     assert(rc_hit(RC_TOOLS,15,1150)==RC_NONE && rc_hit(RC_TOOLS,16,1150)==RC_CONTENTS);
-    assert(rc_hit(RC_TOOLS,667,1150)==RC_OPTIONS && rc_hit(RC_TOOLS,668,1150)==RC_NONE);
+    assert(rc_hit(RC_TOOLS,667,1150)==RC_EXIT && rc_hit(RC_TOOLS,668,1150)==RC_NONE);
     assert(rc_hit(RC_TOC,36,282)==RC_ROW && rc_hit(RC_TOC,647,1055)==RC_ROW+8);
     assert(rc_hit(RC_TOC,35,282)==RC_NONE && rc_hit(RC_TOC,647,1056)==RC_NONE);
     assert(rc_hit(RC_TOC,36,1076)==RC_TEN_UP && rc_hit(RC_TOC,647,1135)==RC_TEN_DOWN);
@@ -587,6 +592,51 @@ static void recovery(void) {
     assert(legacy.books[1].pos.offset==11 && legacy.books[1].marks[0].offset==10);
     close_home();
 }
+static bool always_cancel(void *ctx) { (void)ctx; return true; }
+static void paper_previews(void) {
+    const char *root="preview-card";
+    assert(storage_mkdirs("preview-card/pictures/backgrounds"));
+    for (int i=0;i<10;i++) {
+        char path[80];
+        snprintf(path,sizeof path,"preview-card/pictures/backgrounds/%d.png",i);
+        assert(!link(i==1?"image.jpg":i==2?"rgba.png":"adam.png",path));
+    }
+    reader_bg_t bg;
+    reader_bg_init(&bg,NULL);
+    reader_bg_sheet_open(&bg,root);
+    assert(bg.count==10 && !bg.full);
+    assert(reader_bg_sheet_warm(&bg,always_cancel)<0 && !bg.thumbs[0] && !bg.failed[0]);
+    writing=true;
+    assert(reader_bg_sheet_warm(&bg,NULL)<0 && !bg.thumbs[0]);
+    writing=false;
+    for (int i=0;i<3;i++) assert(reader_bg_sheet_warm(&bg,NULL)==i && bg.thumbs[i]);
+    assert(reader_bg_sheet_warm(&bg,NULL)<0 && !bg.full);
+    /* Adam7 gray ramp, flat JPEG and PNG transparency composited onto white. */
+    assert((bg.thumbs[0][0]&15)==0 && (bg.thumbs[0][READER_BG_THUMB_BYTES-1]>>4)==15);
+    assert(bg.thumbs[1][0]==0x44 && bg.thumbs[1][READER_BG_THUMB_W/2]==0x45);
+    assert(bg.thumbs[2][READER_BG_THUMB_W/2-1]==0xff);
+    const uint8_t *first=bg.thumbs[0];
+    for (int page=1;page<=2;page++) {
+        assert(reader_bg_sheet_page(&bg,1));
+        for (int i=0;i<3;i++) assert(reader_bg_sheet_warm(&bg,NULL)==i);
+    }
+    assert(reader_bg_sheet_page(&bg,-2) && bg.thumbs[0]==first && reader_bg_sheet_warm(&bg,NULL)<0);
+    assert(reader_bg_sheet_page(&bg,3) && reader_bg_sheet_warm(&bg,NULL)==0 && !bg.thumbs[1]);
+    assert(reader_bg_sheet_page(&bg,-3) && bg.thumbs[0]==first);
+    reader_bg_sheet_close(&bg);
+    assert(!bg.paths && !bg.thumbs[0] && !bg.recent[3]);
+    reader_bg_sheet_open(&bg,root);
+    assert(bg.thumbs[0]==first && reader_bg_sheet_warm(&bg,NULL)<0);
+    assert(reader_bg_sheet_toggle_scope(&bg,root) && bg.thumbs[0]==first);
+    ++file_revision;
+    assert(reader_bg_sheet_toggle_scope(&bg,root) && !bg.thumbs[0]);
+    assert(reader_bg_sheet_warm(&bg,NULL)==0);
+    ++session;
+    reader_bg_sheet_open(&bg,root);
+    assert(!bg.thumbs[0] && !bg.recent[0]);
+    reader_bg_sheet_close(&bg);
+    reader_bg_release_cache(&bg);
+}
 static void stats_and_paper(void) {
     reading_days_t ring={0};
     uint32_t days[30];
@@ -605,25 +655,23 @@ static void stats_and_paper(void) {
     for (int i=0;i<62;i++) { now+=1000; home_process(); }
     ++test_day;
     now+=2000; home_process();
-    drag(342,1190,342,960); tap(610, 1150); assert(active->controls.panel==RC_MORE);
-    tap(580,765); assert(active->controls.panel==RC_MORE && active->view==READING);
-    tap(310,864); assert(active->controls.panel==RC_STATS);
+    drag(342,1190,342,960); tap(475,1150); tap(342,550);
+    assert(active->controls.panel==RC_PAGE_SETTINGS);
     assert(active->session_turns==1 && active->session_ms==64000);
-    tap(452,1120); assert(active->controls.panel==RC_DAYS);
-    assert(reading_days_recent(&saved_days,test_day,days));
+    assert(reading_days_recent(&active->days,test_day,days));
     assert(days[28]==62 && days[29]==2);
-    tap(64,623); tap(64,812); assert(active->controls.panel==RC_MORE);
-    tap(302,960); assert(active->controls.panel==RC_PAPER);
+    tap(302,1024); assert(active->controls.panel==RC_PAPER);
     tap(119,716); assert(!active->settings.paper);
     tap(341,716); assert(active->settings.paper==PAPER_GRID && recent.paper==PAPER_GRID);
     fail_save=true;
     tap(554,716); assert(active->settings.paper==PAPER_GRID && recent.paper==PAPER_GRID);
     fail_save=false;
     tap(554,716); assert(recent.paper==PAPER_DOTS);
-    tap(90,610); tap(210,1056); assert(active->settings.dark);
-    tap(302,960); assert(active->controls.panel==RC_MORE);
-    tap(210,1056); assert(!active->settings.dark);
-    tap(302,573); assert(active->controls.panel==RC_BODY);
+    tap(90,610); assert(active->controls.panel==RC_PAGE_SETTINGS && !active->reader_bg.open);
+    tap(210,1144); assert(active->settings.dark);
+    tap(302,1024); assert(active->controls.panel==RC_PAGE_SETTINGS && !active->reader_bg.open);
+    tap(210,1144); assert(!active->settings.dark);
+    tap(302,300); assert(active->controls.panel==RC_BODY);
     close_home();
     /* Custom TF reader background gallery, scope toggle, selection, composite, and night locks. */
     assert(storage_mkdirs("card/pictures/backgrounds"));
@@ -636,23 +684,29 @@ static void stats_and_paper(void) {
         assert(replace("card/pictures/backgrounds/paper.png",png_buf,png_n));
     }
     assert(home_create()); home_process(); open_at(BOOK_ROOT "/store-3.txt");
-    drag(342,1190,342,960); tap(610,1150); assert(active->controls.panel==RC_MORE);
-    tap(302,960); assert(active->controls.panel==RC_PAPER && active->reader_bg.count==1);
+    drag(342,1190,342,960); tap(475,1150); tap(342,550); assert(active->controls.panel==RC_PAGE_SETTINGS);
+    tap(302,1024); assert(active->controls.panel==RC_PAPER && active->reader_bg.count==1);
+    unsigned partial_before=partial_frames;
     home_process(); /* warm thumbnail */
-    assert(active->reader_bg.thumbs[0].pixels!=NULL);
+    assert(partial_frames==partial_before+1 && damage.x==64 && damage.y==892 &&
+           damage.w==READER_BG_THUMB_W && damage.h==READER_BG_THUMB_H);
+    uint32_t preview_crc=storage_crc32(active->c.bits,MOGO_PIXELS/2);
+    active->dirty=true; home_process();
+    assert(preview_crc==storage_crc32(active->c.bits,MOGO_PIXELS/2));
+    assert(active->reader_bg.thumbs[0]!=NULL);
     tap(130,1000); /* select custom image slot 0 */
     assert(!strcmp(active->reader_bg.active_path,"card/pictures/backgrounds/paper.png") && active->reader_bg.full!=NULL);
     tap(358,818); /* toggle scope to All images */
     assert(active->reader_bg.show_all);
     tap(119,716); /* switch back to Pure White clears custom bg */
     assert(!*active->reader_bg.active_path && !active->reader_bg.full);
-    tap(64,617); assert(active->controls.panel==RC_MORE);
+    tap(64,617); assert(active->controls.panel==RC_PAGE_SETTINGS);
     unsigned ref_before=refreshes;
-    tap(302,1056); assert(active->settings.dark && refreshes==ref_before+1);
+    tap(302,1144); assert(active->settings.dark && refreshes==ref_before+1);
     /* Night locks: AA, hide_images, and turn_effect stay locked while dark. */
     uint8_t aa_saved=active->typography.current.aa, te_saved=active->typography.current.turn_effect;
     uint8_t hi_saved=active->typography.current.hide_images;
-    tap(64,765); tap(342,1150); assert(active->controls.panel==RC_LAYOUT);
+    tap(64,469); tap(342,1150); assert(active->controls.panel==RC_LAYOUT);
     tap(340,1158); assert(active->typography.current.aa==aa_saved);
     /* Book display row 4 (hide_images) stays locked in night mode. */
     tap(340,990); assert(active->controls.panel==RC_BOOK_DISPLAY);
@@ -680,12 +734,13 @@ static void stats_and_paper(void) {
         tap(340,900);
         assert(active->controls.panel==RC_REFRESH_SETTINGS && refreshes==r0);
     }
-    /* Restore daytime & default font_px for subsequent tests, then test Exit book row in More. */
-    tap(64,469); tap(610,1150); tap(302,1056); assert(!active->settings.dark);
+    /* Restore daytime & default font_px for subsequent tests, then exit to the opening view. */
+    tap(342,550); tap(302,1144); assert(!active->settings.dark);
     reader_format_t restored=active->typography.current;
     restored.font_px=READER_PX_DEFAULT;
     assert(commit_format(&restored));
-    tap(302,1152); assert(active->view!=READING);
+    view_t source=active->opened_from;
+    tap(64,469); tap(610,1150); assert(active->view==source && !active->book);
     close_home();
     assert(home_create()); home_process(); open_at(BOOK_ROOT "/store-3.txt");
     assert(active->settings.paper==PAPER_DOTS || active->settings.paper==PAPER_WHITE);
@@ -1248,7 +1303,6 @@ static void shelf_regression(void) {
 }
 
 
-static bool always_cancel(void *ctx) { (void)ctx; return true; }
 static void gallery_regression(void) {
     assert(!chdir("photos"));
     has_art=false; has_walls=true; has_recent=false;
@@ -1370,10 +1424,10 @@ static void gallery_regression(void) {
     {
         cover_image_t th={0};
         bool cancelled=false;
-        assert(gallery_read_thumb(&th,home_wallpaper_path(false),storage_card_session(),120,214,NULL,NULL,&cancelled));
+        assert(gallery_read_thumb(&th,home_wallpaper_path(false),storage_card_session(),120,214,false,NULL,NULL,&cancelled));
         assert(!cancelled && th.gray && th.width<=120 && th.height<=214);
         mogo_free(th.gray); th=(cover_image_t){0};
-        assert(!gallery_read_thumb(&th,home_wallpaper_path(false),storage_card_session(),120,214,always_cancel,NULL,&cancelled));
+        assert(!gallery_read_thumb(&th,home_wallpaper_path(false),storage_card_session(),120,214,false,always_cancel,NULL,&cancelled));
         assert(cancelled && !th.gray);
         uint8_t *ag=NULL,*aa=NULL; unsigned aw=0,ah=0;
         assert(gallery_read_alpha_thumb(home_wallpaper_path(false),storage_card_session(),120,214,NULL,NULL,&cancelled,&ag,&aa,&aw,&ah));
@@ -2396,6 +2450,13 @@ static void reader_refresh_regression(void) {
     assert(full_completed==before+2);
     home_navigate(false); home_process();
     assert(active->view==SHELF && full_completed==before+3);
+    assert(load(active,book_path,(mogo_position_t){0},true)); home_process();
+    drag(342,1190,342,960); tap(342,1030);
+    assert(active->controls.panel==RC_SEEK);
+    touch(N_DOWN,535,1150); touch(N_UP,545,1150);
+    assert(active->view==READING && active->controls.panel==RC_SEEK);
+    tap(610,1150);
+    assert(active->view==SHELF && !active->book && full_completed==before+5);
     close_home();
     unlink(book_path);
     puts("PASS reader periodic full refresh: turn-only cadence, ripple override, external reset, off mode and interval change");
@@ -2550,7 +2611,7 @@ int main(void) {
     unsigned before_ripples=reader_ripples;
     tap(90,260); assert(active->book->progress.pos.offset && reader_ripples==before_ripples+1);
     assert(home_reader_gesture(3,RC_SINGLE)); home_process(); assert(!active->book->progress.pos.offset);
-    tap(341,610); tap(605,1150); tap(300,864); tap(162,1120); assert(s->panel==RC_MARKS);
+    tap(341,610); tap(80,1150); tap(342,192); assert(s->panel==RC_MARKS);
     tap(300,337); assert(s->panel==RC_BODY);
     drag(342,1190,342,960); tap(80,1140); assert(s->panel==RC_TOC);
     tap(330,325); assert(s->panel==RC_BODY);
@@ -2584,7 +2645,7 @@ int main(void) {
     tap(555,1030);
     assert(active->failed && writes==before && active->book->progress.pos.chapter==10);
     assert(strstr(active->src.bytes,"Chapter 11"));
-    tap(604,1150); tap(300,864); tap(162,1120); tap(300,337);
+    tap(80,1150); tap(342,192); tap(300,337);
     assert(active->controls.panel==RC_BODY && active->book->progress.pos.chapter==9);
     drag(342,1190,342,960); tap(210,1150); assert(reading_mark_count(active->book)==0);
     close_home();
@@ -2648,6 +2709,7 @@ int main(void) {
     durable_books();
     timing();
     recovery();
+    paper_previews();
     stats_and_paper();
     annotations();
     annotation_formats();

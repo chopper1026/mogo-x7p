@@ -23,9 +23,10 @@ typedef bool (*cover_read_fn)(void *source,uint8_t *dst,size_t length);
 typedef bool (*cover_cancel_fn)(void *ctx);
 enum { PHOTO_BYTES_LIMIT=50*1024*1024 };
 bool cover_stream(cover_read_fn read,void *source,size_t size,cover_image_t *empty);
-/* Fast bounded-size preview decoder: skips PNG box filtering and allows aggressive JPEG scaling. */
+/* Fast preview, with aggressive JPEG scaling and point sampling for PNG.
+ * Crop fills the exact target from the center. Otherwise fit within the bounds. */
 bool cover_stream_fast(cover_read_fn read,void *source,size_t size,
-                       unsigned max_w,unsigned max_h,
+                       unsigned max_w,unsigned max_h,bool crop,
                        cover_cancel_fn cancel,void *cancel_ctx,
                        cover_image_t *empty);
 /* Decode PNG/JPEG with alpha channel (native PNG alpha or flat-border keyed alpha for opaque/JPEG). */

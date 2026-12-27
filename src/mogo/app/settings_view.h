@@ -105,6 +105,7 @@ typedef struct pref_paper_bg {
 } pref_paper_bg_t;
 const char *pref_paper_name(unsigned paper,bool english);
 void pref_paper(mogo_canvas_t *,bool english,unsigned paper,bool preview);
+void pref_paper_thumb(mogo_canvas_t *,const pref_paper_bg_t *,unsigned slot);
 void pref_paper_ex(mogo_canvas_t *,bool english,unsigned paper,bool preview,const pref_paper_bg_t *bg);
 int pref_paper_hit(int x,int y);
 void pref_profile(mogo_canvas_t *,const char *name);

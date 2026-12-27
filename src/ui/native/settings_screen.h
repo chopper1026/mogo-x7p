@@ -17,5 +17,6 @@ void settings_detail_touch(point_t first,point_t last);
 bool settings_detail_back(void);
 void settings_detail_close(void);
 bool settings_detail_changed(void);
+bool settings_paper_step(mogo_canvas_t *);
 bool settings_guide_connected(void);
 bool settings_guide_meter(mogo_canvas_t *);

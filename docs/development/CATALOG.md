@@ -76,6 +76,7 @@
 - [docs/development/assets/20261225-x7p-power/diagnostic.png](assets/20261225-x7p-power/diagnostic.png)
 - [docs/development/assets/20261226-x7p-light-lock-font/](assets/20261226-x7p-light-lock-font)（2 项）
 - [docs/development/assets/20261226-x7p-page-curl/](assets/20261226-x7p-page-curl)（2 项）
+- [docs/development/assets/20261227-x7p-reader-paper/tools.png](assets/20261227-x7p-reader-paper/tools.png)
 - [docs/development/validation/figures/20261222-x7p-energy.png](validation/figures/20261222-x7p-energy.png)
 
 ## 验证与审查
@@ -195,6 +196,7 @@
 - [docs/development/validation/20261226-x7p-reader-retry.md](validation/20261226-x7p-reader-retry.md)
 - [docs/development/validation/20261226-x7p-reader-seek.md](validation/20261226-x7p-reader-seek.md)
 - [docs/development/validation/20261226-x7p-shelf-return.md](validation/20261226-x7p-shelf-return.md)
+- [docs/development/validation/20261227-x7p-reader-paper.md](validation/20261227-x7p-reader-paper.md)
 
 ## 变更与历程
 
@@ -315,3 +317,4 @@
 - [docs/development/changes/20261226-x7p-reader-seek.md](changes/20261226-x7p-reader-seek.md)
 - [docs/development/changes/20261226-x7p-shelf-return.md](changes/20261226-x7p-shelf-return.md)
 - [docs/development/changes/20261227-x7p-beta4.md](changes/20261227-x7p-beta4.md)
+- [docs/development/changes/20261227-x7p-reader-paper.md](changes/20261227-x7p-reader-paper.md)

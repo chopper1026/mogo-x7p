@@ -24,7 +24,7 @@ bool gallery_current(const gallery_t *g);
 bool gallery_select(gallery_t *g,unsigned index);
 bool gallery_read(book_wallpaper_t *photo,const char *path,uint32_t session);
 bool gallery_read_thumb(cover_image_t *out,const char *path,uint32_t session,
-                        unsigned max_w,unsigned max_h,
+                        unsigned max_w,unsigned max_h,bool crop,
                         cover_cancel_fn cancel,void *cancel_ctx,bool *cancelled_out);
 bool gallery_read_alpha(const char *path,uint32_t session,
                         uint8_t **out_gray,uint8_t **out_alpha,unsigned *out_w,unsigned *out_h,

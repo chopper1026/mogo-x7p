@@ -72,7 +72,7 @@ static unsigned count(rc_panel_t panel) {
     case RC_AUTO: return 6;
     case RC_KEYS: return 4;
     case RC_TURN: return 4;
-    case RC_PAGE_SETTINGS: return 6;
+    case RC_PAGE_SETTINGS: return 8;
     case RC_REFRESH_SETTINGS: return 5;
     case RC_BIND: return sizeof actions;
     default: return 7;
@@ -338,6 +338,11 @@ void rc_input_draw(painter_t p,const rc_state_t *s,const rc_view_t *v) {
             card(p,item(panel,4),T("页眉页脚","Header and footer"),T("显示内容、栏高与进度条","Slots, heights, progress"),-1);
             bool vert=v->format && v->format->title_size && v->format->vertical;
             card(p,item(panel,5),T("竖排文字","Vertical text"),T("从右到左排列正文","Right-to-left columns"),vert);
+            const char *styles[]={T("纯白","White"),T("方格","Grid"),T("点阵","Dots")};
+            const char *paper=v->bg.active_name && *v->bg.active_name?v->bg.active_name:styles[v->paper<3?v->paper:0];
+            card(p,item(panel,6),T("阅读背景","Reading background"),
+                 v->dark?T("夜间模式下暂停显示背景","Paused in night mode"):paper,v->dark?-3:-1);
+            card(p,item(panel,7),T("夜间模式","Night mode"),T("反转明暗，隐藏背景与插图","Invert colors and hide images"),v->dark);
         } else {
             if (v->refresh_count) snprintf(value,sizeof value,T("每 %u 页","Every %u pages"),v->refresh_count);
             else snprintf(value,sizeof value,"%s",T("不强制","Off"));

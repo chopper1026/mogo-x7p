@@ -81,7 +81,8 @@ bool home_paper_bg_page(int delta) {
     paper_bg_page=(unsigned)next;
     return true;
 }
-bool home_paper_bg_warm(void) { return false; }
+static int paper_ready=-1;
+int home_paper_bg_warm(void) { int slot=paper_ready; paper_ready=-1; return slot; }
 bool home_paper_bg_select(unsigned slot,bool english) {
     (void)english;
     if (!paper_bg_open || slot>=3) return false;
@@ -882,11 +883,18 @@ void test_settings(mogo_canvas_t *c) {
     touch(550,520); assert(paper==PAPER_DOTS);
     /* Custom image gallery controls in Settings -> Reading background. */
     assert(paper_bg_open && !paper_bg_show_all && paper_bg_page==0);
+    c->dirty=(mogo_rect_t){0};
+    paper_ready=1;
+    assert(settings_paper_step(c) && !settings_paper_step(c));
+    assert(c->dirty.x==274 && c->dirty.y==714 && c->dirty.w==136 && c->dirty.h==242);
     touch(350,630); assert(paper_bg_show_all); /* scope toggle */
     touch(620,630); assert(paper_bg_page==1);  /* next page */
     touch(120,820); assert(!strcmp(paper_bg_active,"paper4.png")); /* select slot 0 on page 2 */
     touch(480,630); assert(paper_bg_page==0);  /* prev page */
     touch(530,362); detail_preview(c,25);      /* full-screen preview */
+    paper_ready=0;
+    assert(!settings_paper_step(c) && paper_ready==0);
+    paper_ready=-1;
     touch(40,120); assert(page==N_PREF_DETAIL && paper_bg_open);
     touch(305,520); assert(paper==PAPER_GRID && !paper_bg_active[0]); /* built-in clears custom */
     detail_preview(c,26);

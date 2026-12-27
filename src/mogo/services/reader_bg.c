@@ -19,37 +19,71 @@ const char *reader_bg_basename(const char *path) {
     return slash && slash[1] ? slash + 1 : path;
 }
 
-static void free_thumbs(reader_bg_t *bg) {
-    for (int i = 0; i < READER_BG_SLOTS; i++) {
-        mogo_free(bg->thumbs[i].pixels);
-        bg->thumbs[i].pixels = NULL;
-        bg->thumbs[i].index = -1;
+typedef struct reader_bg_thumb {
+    gallery_path_t path;
+    uint32_t revision;
+    uint8_t pixels[READER_BG_THUMB_BYTES];
+} reader_bg_thumb_t;
+
+static void trim_thumbs(reader_bg_t *bg, unsigned keep) {
+    memset(bg->thumbs, 0, sizeof bg->thumbs);
+    memset(bg->failed, 0, sizeof bg->failed);
+    for (unsigned i = keep; i < READER_BG_RECENT; i++) {
+        mogo_free(bg->recent[i]);
+        bg->recent[i] = NULL;
+    }
+}
+
+/* Promote every visible hit before inserting misses. The last entry can
+ * then be recycled without invalidating any visible pixel buffer. */
+static void show_thumb(reader_bg_t *bg, unsigned slot, unsigned pos, reader_bg_thumb_t *thumb) {
+    memmove(bg->recent + 1, bg->recent, pos * sizeof bg->recent[0]);
+    bg->recent[0] = thumb;
+    bg->thumbs[slot] = thumb->pixels;
+}
+
+static void reuse_thumbs(reader_bg_t *bg) {
+    memset(bg->thumbs, 0, sizeof bg->thumbs);
+    memset(bg->failed, 0, sizeof bg->failed);
+    if (bg->offline || !live(bg->session)) return;
+    for (unsigned slot = 0; slot < READER_BG_SLOTS; slot++) {
+        unsigned idx = bg->page * READER_BG_SLOTS + slot;
+        if (idx >= bg->count) break;
+        const char *path = bg->paths[idx];
+        for (unsigned i = 0; i < READER_BG_RECENT && bg->recent[i]; i++) {
+            reader_bg_thumb_t *thumb = bg->recent[i];
+            if (!strcmp(path, thumb->path) && !storage_file_writers(path) &&
+                thumb->revision == storage_path_revision(path)) {
+                show_thumb(bg, slot, i, thumb);
+                break;
+            }
+        }
     }
 }
 
 void reader_bg_init(reader_bg_t *bg, const char *saved_path) {
     memset(bg, 0, sizeof *bg);
-    for (int i = 0; i < READER_BG_SLOTS; i++) bg->thumbs[i].index = -1;
     if (saved_path && *saved_path && strlen(saved_path) < sizeof bg->active_path)
         strcpy(bg->active_path, saved_path);
 }
 
-void reader_bg_release_cache(reader_bg_t *bg) {
+void reader_bg_release_full(reader_bg_t *bg) {
     mogo_free(bg->full);
     bg->full = NULL;
     bg->full_path[0] = 0;
     bg->full_session = 0;
     bg->full_revision = 0;
     bg->full_rotation = 0;
-    free_thumbs(bg);
+}
+
+void reader_bg_release_cache(reader_bg_t *bg) {
+    reader_bg_release_full(bg);
+    trim_thumbs(bg, 0);
 }
 
 void reader_bg_clear_active(reader_bg_t *bg) {
     bg->active_path[0] = 0;
-    mogo_free(bg->full);
-    bg->full = NULL;
-    bg->full_path[0] = 0;
-    bg->full_rotation = 0;
+    reader_bg_release_full(bg);
 }
 
 static void scan_dir(reader_bg_t *bg, const char *folder) {
@@ -82,14 +116,15 @@ static int cmp_name(const void *a, const void *b) {
 }
 
 static void scan_paths(reader_bg_t *bg, const char *root) {
-    free_thumbs(bg);
     bg->count = 0;
     bg->page = 0;
     if (!bg->paths) bg->paths = mogo_calloc(GALLERY_LIMIT, sizeof *bg->paths);
     if (!bg->paths) { bg->offline = true; return; }
     storage_lock();
     bg->offline = !storage_card_io_available();
-    bg->session = storage_card_session();
+    uint32_t session = storage_card_session();
+    if (bg->session != session || bg->offline) trim_thumbs(bg, 0);
+    bg->session = session;
     bg->revision = storage_revision();
     if (!bg->offline) {
         static const char *const dirs[] = {
@@ -115,6 +150,7 @@ static void scan_paths(reader_bg_t *bg, const char *root) {
             }
         }
     }
+    reuse_thumbs(bg);
 }
 
 void reader_bg_sheet_open(reader_bg_t *bg, const char *root) {
@@ -127,7 +163,7 @@ void reader_bg_sheet_open(reader_bg_t *bg, const char *root) {
 void reader_bg_sheet_close(reader_bg_t *bg) {
     bg->open = false;
     bg->notice[0] = 0;
-    free_thumbs(bg);
+    trim_thumbs(bg, READER_BG_SLOTS);
     mogo_free(bg->paths);
     bg->paths = NULL;
     bg->count = 0;
@@ -149,62 +185,54 @@ bool reader_bg_sheet_page(reader_bg_t *bg, int delta) {
     if (next < 0 || next >= (int)pages) return false;
     bg->page = (unsigned)next;
     bg->notice[0] = 0;
-    free_thumbs(bg);
+    reuse_thumbs(bg);
     return true;
 }
 
-static void downsample_thumb(const cover_image_t *im, uint8_t *out) {
+static void pack_thumb(const uint8_t *gray, uint8_t *out) {
     static const uint8_t bayer[4][4] = {
         {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}
     };
-    memset(out, 0xff, READER_BG_THUMB_BYTES);
-    if (!im || !im->gray || !im->width || !im->height) return;
-    /* Aspect-preserving center crop into 136x242. */
-    unsigned sw = im->width, sh = im->height;
-    unsigned crop_w = sw, crop_h = sh;
-    if ((uint64_t)sw * READER_BG_THUMB_H > (uint64_t)sh * READER_BG_THUMB_W)
-        crop_w = (unsigned)((uint64_t)sh * READER_BG_THUMB_W / READER_BG_THUMB_H);
-    else
-        crop_h = (unsigned)((uint64_t)sw * READER_BG_THUMB_H / READER_BG_THUMB_W);
-    if (!crop_w) crop_w = 1;
-    if (!crop_h) crop_h = 1;
-    unsigned ox = (sw - crop_w) / 2, oy = (sh - crop_h) / 2;
     for (unsigned y = 0; y < READER_BG_THUMB_H; y++) {
-        unsigned sy = oy + (unsigned)((uint64_t)y * crop_h / READER_BG_THUMB_H);
-        if (sy >= sh) sy = sh - 1;
-        const uint8_t *row = im->gray + (size_t)sy * sw;
-        for (unsigned x = 0; x < READER_BG_THUMB_W; x++) {
-            unsigned sx = ox + (unsigned)((uint64_t)x * crop_w / READER_BG_THUMB_W);
-            if (sx >= sw) sx = sw - 1;
-            unsigned v = row[sx];
-            unsigned g = (v * 15u + bayer[y & 3][x & 3] * 16u) / 255u;
-            if (g > 15) g = 15;
-            unsigned idx = y * READER_BG_THUMB_W + x;
-            if (idx & 1) out[idx >> 1] = (uint8_t)((out[idx >> 1] & 0x0f) | (g << 4));
-            else out[idx >> 1] = (uint8_t)((out[idx >> 1] & 0xf0) | g);
+        const uint8_t *row = bayer[y & 3];
+        for (unsigned x = 0; x < READER_BG_THUMB_W; x += 2, gray += 2) {
+            unsigned lo = (gray[0] * 15u + row[x & 3] * 16u) / 255u;
+            unsigned hi = (gray[1] * 15u + row[(x + 1) & 3] * 16u) / 255u;
+            *out++ = (uint8_t)(lo | (hi << 4));
         }
     }
 }
 
-bool reader_bg_sheet_warm(reader_bg_t *bg) {
-    if (!bg->open || bg->offline || !bg->paths || !live(bg->session)) return false;
-    for (int slot = 0; slot < READER_BG_SLOTS; slot++) {
-        unsigned idx = bg->page * READER_BG_SLOTS + (unsigned)slot;
+int reader_bg_sheet_warm(reader_bg_t *bg, cover_cancel_fn cancel) {
+    if (!bg->open || bg->offline || !bg->paths || !live(bg->session)) return -1;
+    for (unsigned slot = 0; slot < READER_BG_SLOTS; slot++) {
+        unsigned idx = bg->page * READER_BG_SLOTS + slot;
         if (idx >= bg->count) break;
-        if (bg->thumbs[slot].index == (int)idx) continue;
-        bg->thumbs[slot].index = (int)idx;
-        if (!bg->thumbs[slot].pixels)
-            bg->thumbs[slot].pixels = mogo_alloc(READER_BG_THUMB_BYTES);
-        if (!bg->thumbs[slot].pixels) return false;
-        book_wallpaper_t tmp = {0};
-        if (gallery_read(&tmp, bg->paths[idx], bg->session))
-            downsample_thumb(&tmp.image, bg->thumbs[slot].pixels);
-        else
-            memset(bg->thumbs[slot].pixels, 0xee, READER_BG_THUMB_BYTES);
-        book_wallpaper_clear(&tmp);
-        return true;
+        if (bg->thumbs[slot] || bg->failed[slot]) continue;
+        const char *path = bg->paths[idx];
+        if (storage_file_writers(path)) continue;
+        uint32_t revision = storage_path_revision(path);
+        cover_image_t image = {0};
+        bool cancelled = false;
+        if (!gallery_read_thumb(&image, path, bg->session, READER_BG_THUMB_W, READER_BG_THUMB_H,
+                                true, cancel, NULL, &cancelled)) {
+            if (!cancelled && live(bg->session) && !storage_file_writers(path) &&
+                revision == storage_path_revision(path)) bg->failed[slot] = true;
+            return -1;
+        }
+        unsigned pos = READER_BG_RECENT - 1;
+        reader_bg_thumb_t *thumb = bg->recent[pos];
+        if (!thumb) thumb = mogo_alloc(sizeof *thumb);
+        if (thumb) {
+            strcpy(thumb->path, path);
+            thumb->revision = revision;
+            pack_thumb(image.gray, thumb->pixels);
+            show_thumb(bg, slot, pos, thumb);
+        } else bg->failed[slot] = true;
+        mogo_free(image.gray);
+        return thumb ? (int)slot : -1;
     }
-    return false;
+    return -1;
 }
 
 /* Disposable per-orientation SD cache under X7P's own hidden cache folder. */
