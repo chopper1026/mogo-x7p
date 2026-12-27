@@ -196,6 +196,7 @@
 - [docs/development/validation/20261226-x7p-reader-retry.md](validation/20261226-x7p-reader-retry.md)
 - [docs/development/validation/20261226-x7p-reader-seek.md](validation/20261226-x7p-reader-seek.md)
 - [docs/development/validation/20261226-x7p-shelf-return.md](validation/20261226-x7p-shelf-return.md)
+- [docs/development/validation/20261227-x7p-night.md](validation/20261227-x7p-night.md)
 - [docs/development/validation/20261227-x7p-reader-paper.md](validation/20261227-x7p-reader-paper.md)
 
 ## 变更与历程
@@ -317,4 +318,5 @@
 - [docs/development/changes/20261226-x7p-reader-seek.md](changes/20261226-x7p-reader-seek.md)
 - [docs/development/changes/20261226-x7p-shelf-return.md](changes/20261226-x7p-shelf-return.md)
 - [docs/development/changes/20261227-x7p-beta4.md](changes/20261227-x7p-beta4.md)
+- [docs/development/changes/20261227-x7p-night.md](changes/20261227-x7p-night.md)
 - [docs/development/changes/20261227-x7p-reader-paper.md](changes/20261227-x7p-reader-paper.md)

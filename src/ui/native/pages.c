@@ -1796,6 +1796,18 @@ static void redraw_menu(const char *message) {
         native_input_barrier();
     }
 }
+static bool manual_night_clean(void)
+{
+    if (page!=N_HOME_VIEW || !home_reader_night_body()) return false;
+    /* The overlay has already restored the canvas in memory. Skip the
+     * intermediate hide scan and let INIT replace it on the panel. */
+    if (menu || toast) {
+        menu=toast=false;
+        native_input_barrier();
+    }
+    if (!native_present_night_clean(canvas)) native_redraw();
+    return true;
+}
 static void quick_action(quick_action_t item,bool hold)
 {
     if (!clean_frame()) { dismiss(); return; }
@@ -1824,6 +1836,7 @@ static void quick_action(quick_action_t item,bool hold)
         if (!epd_lock_enter()) dismiss();
         return;
     }
+    if (item==Q_REFRESH && manual_night_clean()) return;
     if (!dismiss()) return;
     switch (item) {
     case Q_CAPTURE: native_capture(); break;
@@ -2172,6 +2185,7 @@ static void remote_input(void) {
     else if (action==BT_LIGHT) native_light_toggle();
     else if (action==BT_CAPTURE && quick_allowed(page)) native_capture();
     else if (action==BT_REFRESH && clean_frame()) {
+        if (manual_night_clean()) return;
         epd_wave_request_full();
         canvas->dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
         if (!native_present(canvas)) native_redraw();

@@ -161,7 +161,7 @@ typedef struct {
     uint32_t session_turns;
     unsigned reader_turns;
     uint32_t last_full_count;
-    bool partial_frame,background_pending;
+    bool partial_frame,background_pending,night_clean_pending;
     view_t last_view;
     reading_days_t days;
     journal_screen_t journal;
@@ -1781,6 +1781,12 @@ touch_scope_t home_touch_scope(void) {
     if (s.keys_top) s.layout=ui_keyboard_layout_id();
     return s;
 }
+bool home_reader_night_body(void) {
+    home_t *h=home();
+    return home_reader_active() && h->settings.dark && h->controls.panel==RC_BODY &&
+           !h->show_entry && !h->selection.active && !h->engine.note_open &&
+           h->annotation.mode==AN_NONE;
+}
 static void submit(home_t *h) {
     bool partial=h->partial_frame;
     h->partial_frame=false;
@@ -1794,11 +1800,16 @@ static void submit(home_t *h) {
     if (!full_every) h->reader_turns=0;
     bool turn_cleanup=turn_frame && full_every>0 && h->reader_turns+1>=full_every;
     if (turn_cleanup) epd_wave_request_full();
+    bool night_clean=h->night_clean_pending && home_reader_night_body();
+    h->night_clean_pending=false;
+    bool night_turn=turn_frame && !turn_cleanup && home_reader_night_body();
     bool ripple=turn_frame && !turn_cleanup && !h->settings.dark &&
         h->typography.current.turn_effect && h->controls.panel==RC_BODY &&
         !h->show_entry && h->annotation.mode==AN_NONE;
     turn_submit(ripple,h->settings.dark,h->map.count);
-    h->display_failed=!(ripple?native_present_reader_turn(&h->c,!h->backward):
+    h->display_failed=!(night_clean?native_present_night_clean(&h->c):
+                        night_turn?native_present_night_turn(&h->c):
+                        ripple?native_present_reader_turn(&h->c,!h->backward):
                         partial?native_present_partial(&h->c):native_present(&h->c));
     finish_close(h);
     if (h->display_failed) {
@@ -3073,7 +3084,10 @@ static void control(home_t *h,rc_action_t action) {
         if (!native_light_toggle()) native_notice(TR("前光不可用","Frontlight unavailable"));
         break;
     case RC_NIGHT: night_toggle(h); break;
-    case RC_REFRESH: epd_wave_request_full(); break;
+    case RC_REFRESH:
+        if (home_reader_night_body()) h->night_clean_pending=true;
+        else epd_wave_request_full();
+        break;
     case RC_RETURN: leave_reader(h,DASHBOARD); break;
     case RC_PREVIOUS: case RC_NEXT: turn(h,action==RC_NEXT); break;
     case RC_CLOSE:

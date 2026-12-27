@@ -31,6 +31,8 @@ static unsigned now,busy_until,off_at,stop_at,draws,warm,errors,full,frames;
 static uint32_t panel_full_stats;
 static bool pending_full,reader_on,lock_on;
 static bool pipe_running,fail_scan,timeout,last_ok;
+static bool night,clean,observed_night,observed_clean;
+void epd_reader_night_stage(bool enabled) { night=enabled; }
 static rt_tick_t rt_tick_get(void) { return now; }
 static void rt_thread_mdelay(int n) {
     now+=n;
@@ -63,6 +65,8 @@ static void draw(const char *data,int x,int y,int right,int bottom) {
     if (columns) assert(columns==(const uint8_t *)data &&
         ((!x && !y && right==WIDTH-1 && bottom==HEIGHT-1) || scope.tab==3));
     observed=staged;
+    observed_night=night;
+    observed_clean=clean;
     ++draws;
     now+=340;
     last_ok=!fail_scan;
@@ -114,7 +118,15 @@ void epd_display_pipe_request_stop(bool polish) { assert(polish); stop_at=now+12
 static EpdDrawMode last_submitted_mode;
 static unsigned submitted_modes;
 void epd_wave_request_full(void) { ++full; pending_full=true; }
-void epd_wave_submit_frame(EpdDrawMode mode) { last_submitted_mode=mode; ++submitted_modes; }
+void epd_display_stage_frame(const uint8_t *phases,uint8_t count,epd_frame_transition_t transition) {
+    assert(!phases && !count);
+    clean=transition==EPD_FRAME_CLEAR_FIRST;
+}
+void epd_wave_submit_frame(EpdDrawMode mode) {
+    if (mode==EPD_DRAW_MODE_FULL) pending_full=true;
+    last_submitted_mode=mode;
+    ++submitted_modes;
+}
 void epd_panel_get_stats(uint32_t *full_count,uint32_t *partial_count,uint32_t *error_count) {
     if (full_count) *full_count=panel_full_stats;
     if (partial_count) *partial_count=0;
@@ -404,5 +416,20 @@ int main(void) {
     fail_scan=false;
     assert(native_present(&c) && !pending_full && !memcmp(bits,before_swipe,sizeof shadow));
 
-    puts("PASS native panel: INIT, warm reuse, slider drain, discharge, scan/SDK failures, A2 edge animation and destination cleanup and no auto system full refresh");
+    c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
+    native_gesture_swipe(-120);
+    assert(native_present_night_turn(&c) && observed_night && !observed && !observed_clean);
+    assert(!night && !clean && last_submitted_mode==EPD_DRAW_MODE_PARTIAL);
+    uint32_t prior=native_full_refresh_count();
+    assert(native_present_night_clean(&c) && observed_clean && !observed_night && !observed);
+    assert(sent.w==WIDTH && sent.h==HEIGHT && last_submitted_mode==EPD_DRAW_MODE_FULL);
+    assert(!clean && native_full_refresh_count()==prior+1);
+    fail_scan=true;
+    unsigned attempts=draws;
+    assert(!native_present_night_clean(&c) && observed_clean && !clean && pending_full);
+    assert(draws==attempts+1 && native_full_refresh_count()==prior+1);
+    fail_scan=false;
+    assert(native_present(&c) && !observed_clean && !observed_night && !pending_full);
+    assert(native_full_refresh_count()==prior+2);
+    puts("PASS native panel: INIT, warm reuse, slider drain, discharge, scan/SDK failures, A2 edge animation, night turns and one-shot clean recovery");
 }

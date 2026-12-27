@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /* Exercise the production phase generator against the actual A03 BIN. */
 #include "display/home_ripple.h"
+#include "display/reader_night.h"
 #include "reference_waveform.h"
 #include "epd_waveform_bin_reader.h"
 #include <assert.h>
@@ -145,12 +146,112 @@ static void verify_waveform_physics(int temp,unsigned frames) {
             assert(seq[frames-1][(a<<4)|15]==0u && seq[frames-2][(a<<4)|15]==0u);
     }
 }
+static void verify_night(int temp,unsigned frames) {
+    static uint8_t day[128][256];
+    assert(frames>1 && frames<=128);
+    int day_net=0;
+    for (unsigned f=0;f<frames;f++) {
+        ref57_wave_fill_lut(lut,f);
+        for (unsigned p=0;p<256;p++) day[f][p]=lut[p]&3u;
+        day_net+=(day[f][15]==2)-(day[f][15]==1);
+    }
+    epd_reader_night_stage(true);
+    assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));
+    assert(ref57_wave_get_frames()==frames);
+    unsigned end=frames-(temp<9?1u:2u);
+    bool topup=temp>=9;
+    assert(ref57_wave_mode_partial_diag_zero(EPD_WAVE_GL16_FAST)==!topup);
+    int pulses=0,net[256]={0};
+    for (unsigned f=0;f<frames;f++) {
+        ref57_wave_fill_lut(lut,f);
+        unsigned white=lut[0x0f]&3u, black=lut[0xf0]&3u;
+        bool drive=f>=end-(unsigned)day_net && f<end;
+        assert(white==(drive?2u:0u) && black==(drive?1u:0u));
+        bool reinforce=topup && f>=end-3u && f<end;
+        assert((lut[0]&3u)==(reinforce?1u:0u));
+        assert((lut[255]&3u)==(reinforce?2u:0u));
+        if (white) ++pulses;
+        for (unsigned p=0;p<256;p++) {
+            unsigned code=lut[p]&3u;
+            net[p]+=(code==2)-(code==1);
+            if (temp<9 || (p!=0x0f && (!topup || (p!=0 && p!=255)))) assert(code==day[f][p]);
+        }
+    }
+    assert(pulses>0 && pulses==day_net && net[0xf0]==-net[0x0f]);
+    assert(net[0]==(topup?-3:0) && net[255]==-net[0]);
+    if (temp>=21 && temp<38) assert(pulses==18);
+    epd_reader_night_stage(false);
+    assert(ref57_wave_mode_partial_diag_zero(EPD_WAVE_GL16_FAST));
+    for (unsigned f=0;f<frames;f++) {
+        ref57_wave_fill_lut(lut,f);
+        for (unsigned p=0;p<256;p++) assert((lut[p]&3u)==day[f][p]);
+    }
+}
+
+/* Check every turn past both the former 30-turn limit and 8-bit rollover.
+ * Track each pixel separately. Opposite drives on other pixels do not cancel. */
+static void verify_night_run(void) {
+    ref57_wave_set_temperature(28);
+    int background=0,foreground=0,stroke=0,erased=0;
+    for (unsigned turn=0;turn<300;turn++) {
+        epd_reader_night_stage(true);
+        assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));
+        unsigned frames=ref57_wave_get_frames();
+        assert(frames==37 && !ref57_wave_mode_partial_diag_zero(EPD_WAVE_GL16_FAST));
+        for (unsigned pass=0;pass<2;pass++) {
+            /* Phase selection and physical scan must read the same LUT. */
+            for (unsigned f=0;f<frames;f++) {
+                ref57_wave_fill_lut(lut,f);
+                unsigned b=lut[0]&3u,w=lut[255]&3u;
+                bool tail=f>=frames-5 && f<frames-2;
+                assert(b==(tail?1u:0u) && w==(tail?2u:0u));
+                if (!pass) continue;
+                unsigned old=lut[turn?0:0xf0]&3u;
+                assert(old!=2u);
+                erased-=old==1u;
+                background-=b==1u;
+                foreground+=w==2u;
+                unsigned change=lut[turn%2?0x0f:0xf0]&3u;
+                stroke+=(change==2)-(change==1);
+            }
+        }
+        epd_reader_night_stage(false);
+        assert(ref57_wave_mode_partial_diag_zero(EPD_WAVE_GL16_FAST));
+        int dose=3*(int)(turn+1);
+        assert(background==-dose && foreground==dose && stroke==(turn%2?0:-18));
+        assert(erased==-18-3*(int)turn);
+    }
+}
+
+/* A queued full scan or recovery must override the staged night turn. */
+static void verify_night_recovery(void) {
+    uint32_t normal[256];
+    for (int mode=0;mode<=3;mode+=3) {
+        assert(!ref57_wave_prepare_mode(mode));
+        unsigned n=ref57_wave_get_frames();
+        assert(n>0 && !ref57_wave_mode_partial_diag_zero(mode));
+        for (unsigned f=0;f<n;f++) {
+            ref57_wave_fill_lut(normal,f);
+            epd_reader_night_stage(true);
+            ref57_wave_fill_lut(lut,f);
+            assert(!memcmp(normal,lut,sizeof normal));
+            epd_reader_night_stage(false);
+        }
+    }
+    ref57_wave_init();
+    assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));
+    verify_night(28,ref57_wave_get_frames());
+}
+
 int main(void) {
     FILE *file=fopen("src/boards/epd_e0470a03_57x/waveform/epd_waveform.bin","rb");
     assert(file);
     length=fread(bin,1,sizeof bin,file);
     fclose(file);
     ref57_wave_init();
+    verify_night_run();
+    verify_night_recovery();
+    memset(mixed,0,sizeof mixed);
     assert(!home_ripple_build(NULL,mixed,RIPPLE_RTL,29,NULL,NULL));
     assert(!home_ripple_build(&ripple,mixed,RIPPLE_RTL,29,NULL,NULL));
     for (unsigned i=0;i<MOGO_PIXELS;i++) mixed[i]=i%256;
@@ -159,6 +260,7 @@ int main(void) {
         ref57_wave_set_temperature(temps[t]);
         assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));
         unsigned n=ref57_wave_get_frames();
+        verify_night(temps[t],n);
         if (t<4) assert(!home_ripple_build(&ripple,mixed,RIPPLE_RTL,n,NULL,NULL));
         else {
             verify_waveform_physics(temps[t],n);
@@ -170,6 +272,6 @@ int main(void) {
     for (unsigned row=0;row<MOGO_WIDTH;row++) mixed[row*MOGO_HEIGHT]=0xf6;
     verify(RIPPLE_RTL,ref57_wave_get_frames());
     for (unsigned b=0;b<8;b++) assert(ripple.delay[ripple.index[b][0xf6]]==b);
-    puts("PASS ripple: 14 zones, 256 gray transitions, 8 bands, both directions and fallback");
+    puts("PASS ripple and night: 14 zones, 256 gray transitions, 300 night turns, continuous rails, recovery and daytime restoration");
     return 0;
 }

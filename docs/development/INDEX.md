@@ -5,6 +5,7 @@
 | 目标硬件、模块边界、工具链和构建入口 | [项目架构](ARCHITECTURE.md) |
 | 当前能力、实现状态和验收证据 | [功能全景](FEATURES.md) |
 | 提交标题、分类顺序和验证要求 | [提交规范](COMMIT_CONVENTION.md) |
+| X7pro 夜间正文翻页与手动全刷 | [变更](changes/20261227-x7p-night.md) · [波形与验收](validation/20261227-x7p-night.md) · [刷新策略](ARCHITECTURE.md#夜间正文刷新) |
 | X7pro 阅读背景预览与快捷退出 | [变更](changes/20261227-x7p-reader-paper.md) · [界面与耗时对照](validation/20261227-x7p-reader-paper.md) · [预览缓存](ARCHITECTURE.md#阅读背景预览) |
 | X7pro 0.1.1-beta.4 | [更新日志与验证范围](changes/20261227-x7p-beta4.md) · [发布流程](validation/20261225-x7p-beta.md) |
 | X7pro 阅读仿真翻页试验（已回滚） | [变更](changes/20261226-x7p-page-curl.md) · [主机预览、实机试验与回滚](validation/20261226-x7p-page-curl.md) |

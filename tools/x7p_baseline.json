@@ -120,6 +120,6 @@
   },
   "product_panel_sha256": {
     "src/boards/epd_e0470a03_57x/reference57/epd_e0470a03.c": "53110e58ddc5d45f6f38df11f7fcb3f6385dc73a66120c591065952e389f3a25",
-    "src/boards/epd_e0470a03_57x/gyd7n6/reference_waveform.c": "671d545c9ce512ff0b93380bfec307c2924381eabe293bb23c56981757594fa1"
+    "src/boards/epd_e0470a03_57x/gyd7n6/reference_waveform.c": "27b85db319b1e6bd83ce22f76ce6bf72669ac4fbe88041506daee18aec607ff2"
   }
 }

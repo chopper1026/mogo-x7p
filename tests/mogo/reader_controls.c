@@ -28,6 +28,7 @@ unsigned test_slider_stops(void);
 mogo_rect_t test_slider_strip(void);
 void test_slider_set_cold(bool value);
 static unsigned frames, writes, refreshes, reader_ripples, partial_frames;
+static unsigned night_turns,night_cleans;
 static uint32_t full_completed;
 static bool full_queued;
 static uint8_t test_aa;
@@ -105,6 +106,18 @@ bool native_present(mogo_canvas_t *c) {
 bool native_present_partial(mogo_canvas_t *c) {
     if (!native_present(c)) return false;
     ++partial_frames;
+    return true;
+}
+bool native_present_night_turn(mogo_canvas_t *c) {
+    assert(home_reader_night_body() && active->book->turn_pending);
+    ++night_turns;
+    return native_present(c);
+}
+bool native_present_night_clean(mogo_canvas_t *c) {
+    assert(home_reader_night_body());
+    ++night_cleans;
+    if (!native_present(c)) return false;
+    ++full_completed;
     return true;
 }
 int book_cover_glyph(uint8_t *pixels,unsigned w,unsigned h,int x,int y,uint32_t cp,
@@ -2370,7 +2383,8 @@ static void reader_refresh_regression(void) {
     FILE *fp=fopen(book_path,"wb");
     assert(fp);
     for (int i=0;i<600;i++)
-        assert(fprintf(fp,"Section %03d. Every confirmed reader page turn counts toward periodic full cleanup.\n",i)>0);
+        assert(fprintf(fp,"Section %03d. %.*s\n",i,12+i%55,
+                       "Every confirmed reader page turn counts toward periodic full cleanup.")>0);
     assert(!fclose(fp));
 
     assert(home_create()); home_process();
@@ -2436,6 +2450,49 @@ static void reader_refresh_regression(void) {
     tap(342,660);
     assert(full_count==6 && active->reader_turns==0);
     active->controls.panel=RC_BODY;
+    /* Compare a real turn against a fresh redraw after poisoning the canvas. */
+    full_count=15;
+    control(active,RC_NIGHT); home_process();
+    assert(home_reader_night_body());
+    unsigned turns0=night_turns,cleans0=night_cleans;
+    rip0=reader_ripples;
+    before=full_completed;
+    static uint8_t target[MOGO_PIXELS/2];
+    memcpy(target,active->c.bits,sizeof target);
+    for (int i=0;i<30;i++) {
+        control(active,i%2?RC_PREVIOUS:RC_NEXT);
+        home_process();
+        assert(active->reader_turns==(unsigned)(i+1)%15);
+        if (i<2) {
+            assert(memcmp(target,active->c.bits,sizeof target));
+            memcpy(target,active->c.bits,sizeof target);
+            memset(active->c.bits,0xff,sizeof target);
+            active->dirty=true; home_process();
+            assert(!memcmp(target,active->c.bits,sizeof target));
+            if (!i) {
+                for (unsigned seconds=1;seconds<=5;seconds+=2) {
+                    now+=seconds==1?1000:2000;
+                    home_process();
+                    assert(!memcmp(target,active->c.bits,sizeof target));
+                }
+            }
+        }
+    }
+    assert(night_turns==turns0+28 && reader_ripples==rip0);
+    assert(full_completed==before+2 && night_cleans==cleans0);
+    active->controls.input.keys[0][RC_SINGLE]=RC_REFRESH;
+    assert(home_reader_gesture(2,RC_SINGLE)); home_process();
+    assert(night_cleans==cleans0+1 && full_completed==before+3);
+    fail_display=true;
+    control(active,RC_REFRESH); active->dirty=true; home_process();
+    assert(active->display_failed && night_cleans==cleans0+2 && full_completed==before+3);
+    fail_display=false; home_process();
+    assert(!active->display_failed && night_cleans==cleans0+2);
+    active->controls.panel=RC_TOOLS;
+    assert(!home_reader_night_body());
+    active->controls.panel=RC_BODY;
+    control(active,RC_NIGHT); home_process();
+    assert(!home_reader_night_body());
     active->typography.current.turn_effect=0;
     full_count=0;
     before=full_completed;

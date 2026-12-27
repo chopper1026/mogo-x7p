@@ -18,7 +18,7 @@
 | F-BOOK-COVER-WALLPAPER | 书籍封面壁纸 / Book cover wallpaper | 部分实现 | 已接最近书目、自动和嵌入书封、预览、完整与裁剪。票根复用书架封面并重试原图。更多格式、刷新模式及实板待验 | [壁纸验证](validation/20261221-x7p-wallpaper.md) · [票根封面恢复](validation/20261226-x7p-fade-cover.md) |
 | F-SHUTDOWN-ART | 独立关机壁纸 / Independent shutdown art | 部分实现 | 独立关机默认、书封、自选图、日历、适配方式和提示开关。实板待验 | [图片验证](validation/20261222-x7p-images.md) |
 | F-ORIENTATION | 阅读重力四向旋转与当前方向锁定 / Four-way reader rotation and lock | 部分实现 | 画布及坐标四向变换，重力输入未接 | 主机局部回归、交叉编译 |
-| F-NIGHT | 夜间阅读 / Night reading | 部分实现 | 日夜反色，未做全界面灰度比对 | [状态栏反色与构建](validation/20261223-x7p-status.md) |
+| F-NIGHT | 夜间阅读 / Night reading | 部分实现 | 27 号限次版实屏反馈良好。常规构建已启用同色补偿并取消次数上限，周期全刷不变。不限次版实屏和长期安全性待验 | [夜间刷新验证](validation/20261227-x7p-night.md) · [状态栏反色与构建](validation/20261223-x7p-status.md) |
 | F-DICTIONARY | 阅读长按离线中英查词 / Offline Chinese and English lookups | 部分实现 | 长按选择后进入 E4P 584px 分页查词抽屉，支持中英 MGDICT、英英/英汉切换、中文多字「逐字」聚合查词及备用目录查找，真实词库实板待验 | [划线与输入验证](validation/20261221-x7p-highlights.md) |
 | F-HIGHLIGHT | 阅读长按划线笔记、TF 导出与传书查看 / Long-press highlights, TF export & transfer view | 部分实现 | 长按选区、重划与注释、目录批量删除、TF 索引和 TXT 导出、传书页预览与下载已接，实板待验 | [划线与输入验证](validation/20261221-x7p-highlights.md) |
 | F-TOUCH-REPLAY | 触摸有限回放 / Bounded touch replay | 部分实现 | 原厂回调采样、限时派发、页签末次选择与一次同向预输入。跨刷新单次短按可在松手后换向。同章回放帧可合并同向短按，长帧单击延长时限，实机密集连点及唤醒待验 | [连续点击](validation/20261226-x7p-reader-first.md) · [快速换向](validation/20261223-x7p-turn-reverse.md) · [连续短按](validation/20261223-x7p-turn-tap.md) · [跨刷新修复](validation/20261223-x7p-turn-lift.md) · [阅读漏点诊断](validation/20261223-x7p-reader-touch.md) · [触摸回放验证](validation/20261222-x7p-replay.md) · [连续刷新](validation/20261222-x7p-response.md) |

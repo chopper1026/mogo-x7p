@@ -6,6 +6,7 @@
 #include "app/ui_text.h"
 #endif
 #include "display/home_ripple.h"
+#include "display/reader_night.h"
 #include "services/device_log.h"
 #include "mogo_memory.h"
 #include "boards/board_pm.h"
@@ -86,7 +87,16 @@ void native_slider_stop(void)
     if (epd_display_pipe_active()) epd_display_pipe_request_stop(true);
 }
 
-static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,EpdDrawMode draw_mode)
+typedef enum {
+    PRESENT_SYSTEM,
+    PRESENT_PARTIAL,
+    PRESENT_SETTINGS_TAB,
+    PRESENT_READER_TURN,
+    PRESENT_NIGHT_TURN,
+    PRESENT_NIGHT_CLEAN,
+} present_kind_t;
+
+static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,present_kind_t kind,bool kb_fast)
 {
     if (!c->dirty.w) return true;
     native_slider_stop();
@@ -121,11 +131,17 @@ static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,
     uint32_t full_before=0,full_after=0;
     epd_panel_get_stats(&full_before,NULL,NULL);
     tab_mark(TT_SEND);
-    /* Submit native frames as PARTIAL (or DU_FAST for incremental keyboard input)
-     * so the driver's AUTO cadence never triggers unexpected system full refreshes;
-     * explicit/reader full requests still override inside epd_wave_submit_frame. */
+    /* Only a manual night clean submits FULL directly. Stage after all
+     * fallible preparation so another frame cannot inherit the clear. */
+    bool clean=kind==PRESENT_NIGHT_CLEAN;
+    EpdDrawMode draw_mode=clean?EPD_DRAW_MODE_FULL:
+        kb_fast?EPD_DRAW_MODE_FAST:EPD_DRAW_MODE_PARTIAL;
+    if (clean) epd_display_stage_frame(NULL,0,EPD_FRAME_CLEAR_FIRST);
+    if (kind==PRESENT_NIGHT_TURN) epd_reader_night_stage(true);
     epd_wave_submit_frame(draw_mode);
     rt_graphix_ops(lcd)->draw_rect((const char *)source,r.x,r.y,right,bottom);
+    if (kind==PRESENT_NIGHT_TURN) epd_reader_night_stage(false);
+    if (clean) epd_display_stage_frame(NULL,0,EPD_FRAME_NORMAL);
     if (preparing) home_reader_scan_end();
     epd_home_columns_stage(NULL);
     epd_home_ripple_stage(RIPPLE_OFF);
@@ -142,13 +158,6 @@ static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,
     c->dirty=(mogo_rect_t){0};
     return true;
 }
-
-typedef enum {
-    PRESENT_SYSTEM,
-    PRESENT_PARTIAL,
-    PRESENT_SETTINGS_TAB,
-    PRESENT_READER_TURN,
-} present_kind_t;
 
 static ripple_direction_t gesture_direction;
 
@@ -172,7 +181,7 @@ static bool present_page(mogo_canvas_t *c,ripple_direction_t swipe,present_kind_
     if (scope.blocked || scope.capture || c->rotation || (tab==2 && !scope.detail)) tab=-1;
     ripple_direction_t direction=RIPPLE_OFF;
     if (kind==PRESENT_READER_TURN && whole && !c->rotation) direction=swipe;
-    else if (settings_home_ripple()) {
+    else if (kind!=PRESENT_NIGHT_TURN && kind!=PRESENT_NIGHT_CLEAN && settings_home_ripple()) {
         if (gesture && (kind==PRESENT_SYSTEM || kind==PRESENT_PARTIAL)) {
             if (!c->rotation && !scope.blocked && !scope.capture && !scope.keys_top)
                 direction=gesture;
@@ -183,10 +192,9 @@ static bool present_page(mogo_canvas_t *c,ripple_direction_t swipe,present_kind_
     }
     bool kb_fast=!gesture && !c->rotation && scope.keys_top>0 &&
                  scope.keys_top==last_kb_top && scope.layer==last_kb_layer &&
-                 kind!=PRESENT_READER_TURN;
+                 kind!=PRESENT_READER_TURN && kind!=PRESENT_NIGHT_TURN;
     tab_mark(TT_SUBMIT);
-    bool ok=present(c,direction,tab==3 && shown_tab==3,
-                    kb_fast?EPD_DRAW_MODE_FAST:EPD_DRAW_MODE_PARTIAL);
+    bool ok=present(c,direction,tab==3 && shown_tab==3,kind,kb_fast);
     tab_finish(tab,ok);
     shown_tab=ok?tab:-1;
     last_kb_top=ok?scope.keys_top:0;
@@ -211,4 +219,13 @@ bool native_present_settings_swipe(mogo_canvas_t *c,bool toward_left)
 bool native_present_reader_turn(mogo_canvas_t *c,bool forward)
 {
     return present_page(c,forward?RIPPLE_RTL:RIPPLE_LTR,PRESENT_READER_TURN);
+}
+bool native_present_night_turn(mogo_canvas_t *c)
+{
+    return present_page(c,RIPPLE_OFF,PRESENT_NIGHT_TURN);
+}
+bool native_present_night_clean(mogo_canvas_t *c)
+{
+    c->dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
+    return present_page(c,RIPPLE_OFF,PRESENT_NIGHT_CLEAN);
 }

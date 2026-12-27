@@ -7,6 +7,7 @@
 #include "mem_section.h"
 #include "../epd_waveform.h"
 #include "reference_waveform.h"
+#include "../../../mogo/display/reader_night.h"
 #include "epd_waveform_bin_reader.h"
 
 #define TEXT_MAX_FRAMES 64
@@ -57,6 +58,14 @@ static uint32_t active_base_frames;
 static uint8_t erase_white_end, fast_white_end, fast_erase0_net;
 static uint32_t fast_frames;
 static bool gl_fast_bw_preshake = true;
+static bool active_reader_night;
+enum { NIGHT_TOPUP_PHASES = 3 };
+
+void epd_reader_night_stage(bool enabled)
+{
+    active_reader_night = enabled;
+}
+
 /* Prepared before HV; four two-bit drive codes share each cached byte. */
 static uint8_t text_luts[TEXT_MAX_FRAMES][256 / 4];
 static uint32_t text_frames;
@@ -545,6 +554,7 @@ void ref57_wave_init(void)
     erase_cal_zone = erase_cal_mode = repaint_cal_zone = fast_cal_zone = polish_cal_zone = -1;
     polish_half_cached = 18u;
     gl_fast_bw_preshake = true;
+    epd_reader_night_stage(false);
     ready = waveform_bin_reader_init(CUSTOM_EPD_WAVE_TABLE_SIZE) == 0;
     fast_partial_ready = ready && waveform_bin_reader_get_frames(wave_temp_c, (WAVE_TABLE_MODE_T)EPD_WAVE_GL16_FAST);
     int z = temp_zone_index(wave_temp_c);
@@ -655,8 +665,17 @@ uint8_t ref57_wave_frame_lel(uint32_t frame_num)
     return EPD_WAVE_LEL_FAST;
 }
 
+/* Phase trimming and physical output must agree on same-color drive. */
+static inline bool night_topup_enabled(void)
+{
+    return active_reader_night && fast_erase_ready && fast_erase0_net >= NIGHT_TOPUP_PHASES &&
+           fast_white_end >= fast_erase0_net && fast_white_end < fast_frames;
+}
+
 bool ref57_wave_mode_partial_diag_zero(int mode)
 {
+    /* Unchanged black and white can be active outside dirty spans. */
+    if (mode == EPD_WAVE_GL16_FAST && night_topup_enabled()) return false;
     return mode == 1 || mode == WAVE_MODE_PARTIAL || mode == EPD_WAVE_GL16_FAST ||
            mode == EPD_WAVE_TEXT || mode == EPD_WAVE_DU_FAST || mode == EPD_WAVE_A2_ULTRA;
 }
@@ -933,6 +952,20 @@ WAVE_HOT void ref57_wave_fill_lut(uint32_t *lut, uint32_t frame_num)
             lut[i + 1] = 0xff000000u | ((packed >> 2) & 3u);
             lut[i + 2] = 0xff000000u | ((packed >> 4) & 3u);
             lut[i + 3] = 0xff000000u | ((packed >> 6) & 3u);
+        }
+        /* Use the calibrated white-to-black train as the common window.
+         * Cold vendor tables already have synchronous endpoints. */
+        if (active_reader_night)
+        {
+            unsigned left = frame_num < fast_white_end ? fast_white_end - frame_num : 0u;
+            lut[0x0f] = left && left <= fast_erase0_net ? 0xff000002u : 0xff000000u;
+            /* Recipe 27 reinforces only equal rails during the final three
+             * active phases. Leave the discharge tail and all grays intact. */
+            if (left && left <= NIGHT_TOPUP_PHASES && night_topup_enabled())
+            {
+                lut[0x00] = 0xff000001u;
+                lut[0xff] = 0xff000002u;
+            }
         }
         return;
     }
