@@ -13,8 +13,8 @@ void epd_power_notify(void);
 /* Wake the UI wait loop solely to re-evaluate standby/sleep gates without
  * forcing an immediate return to high-speed HCLK. */
 void epd_power_notify_idle(void);
-/* Physical key-line wake, independent of the ADC key identity. True consumes
- * this entire press during wallpaper handoff/sleep; false preserves normal input. */
+/* Shared key-line IRQ. Native UI requires a separate ADC confirmation before
+ * unlocking. True indicates a power transition or system sleep. */
 bool epd_power_key_wakeup(void);
 /* UI thread: accepted user input restarts the locked sleep countdown. */
 void epd_power_activity(void);

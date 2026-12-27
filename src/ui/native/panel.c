@@ -90,13 +90,14 @@ void native_slider_stop(void)
 typedef enum {
     PRESENT_SYSTEM,
     PRESENT_PARTIAL,
+    PRESENT_BUTTON,
     PRESENT_SETTINGS_TAB,
     PRESENT_READER_TURN,
     PRESENT_NIGHT_TURN,
     PRESENT_NIGHT_CLEAN,
 } present_kind_t;
 
-static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,present_kind_t kind,bool kb_fast)
+static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,present_kind_t kind,bool fast)
 {
     if (!c->dirty.w) return true;
     native_slider_stop();
@@ -135,7 +136,7 @@ static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,
      * fallible preparation so another frame cannot inherit the clear. */
     bool clean=kind==PRESENT_NIGHT_CLEAN;
     EpdDrawMode draw_mode=clean?EPD_DRAW_MODE_FULL:
-        kb_fast?EPD_DRAW_MODE_FAST:EPD_DRAW_MODE_PARTIAL;
+        fast?EPD_DRAW_MODE_FAST:EPD_DRAW_MODE_PARTIAL;
     if (clean) epd_display_stage_frame(NULL,0,EPD_FRAME_CLEAR_FIRST);
     if (kind==PRESENT_NIGHT_TURN) epd_reader_night_stage(true);
     epd_wave_submit_frame(draw_mode);
@@ -194,7 +195,8 @@ static bool present_page(mogo_canvas_t *c,ripple_direction_t swipe,present_kind_
                  scope.keys_top==last_kb_top && scope.layer==last_kb_layer &&
                  kind!=PRESENT_READER_TURN && kind!=PRESENT_NIGHT_TURN;
     tab_mark(TT_SUBMIT);
-    bool ok=present(c,direction,tab==3 && shown_tab==3,kind,kb_fast);
+    bool button_fast=kind==PRESENT_BUTTON && !whole && !c->rotation;
+    bool ok=present(c,direction,tab==3 && shown_tab==3,kind,kb_fast || button_fast);
     tab_finish(tab,ok);
     shown_tab=ok?tab:-1;
     last_kb_top=ok?scope.keys_top:0;
@@ -211,6 +213,7 @@ static bool present_page(mogo_canvas_t *c,ripple_direction_t swipe,present_kind_
 
 bool native_present(mogo_canvas_t *c) { return present_page(c,RIPPLE_OFF,PRESENT_SYSTEM); }
 bool native_present_partial(mogo_canvas_t *c) { return present_page(c,RIPPLE_OFF,PRESENT_PARTIAL); }
+bool native_present_button(mogo_canvas_t *c) { return present_page(c,RIPPLE_OFF,PRESENT_BUTTON); }
 bool native_present_settings_tab(mogo_canvas_t *c) { return present_page(c,RIPPLE_OFF,PRESENT_SETTINGS_TAB); }
 bool native_present_settings_swipe(mogo_canvas_t *c,bool toward_left)
 {

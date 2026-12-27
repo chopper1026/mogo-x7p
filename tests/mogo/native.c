@@ -22,6 +22,7 @@ static void shelf_preview(const char *name);
 #include "app/dashboard.h"
 #include "app/typography.h"
 #include "app/power_usage.h"
+#include "app/power_dialog.h"
 #include "mogo_memory.h"
 #include "ui/mogo_nav.h"
 #include "ui_font_resource.h"
@@ -267,6 +268,49 @@ static void dump_reader_pgm(const char *dir,const char *name) {
     for (int y=0;y<HEIGHT;y++) for (int x=0;x<WIDTH;x++)
         fputc(mogo_gray(&c,x,y)*17,f);
     fclose(f);
+}
+
+static void test_power_dialog(void) {
+    power_dialog_t d={0};
+    const char *dir=getenv("MOGO_POWER_PREVIEW");
+    for (int en=0;en<=1;en++) for (int large=0;large<=1;large++) {
+        ui_scale_apply(large?UI_SCALE_COUNT-1:UI_SCALE_STANDARD);
+        power_dialog_draw(&c,en);
+        dump_reader_pgm(dir,en?(large?"power-en-large":"power-en"):(large?"power-large":"power"));
+        memcpy(window,pixels,sizeof pixels);
+        for (power_action_t a=POWER_CANCEL;a<=POWER_RESTART;a++) {
+            mogo_rect_t r=power_button_rect(a);
+            int x=r.x+r.w/2,y=r.y+r.h/2;
+            power_dialog_press(&d,x,y);
+            assert(d.target==a && power_dialog_move(&d,x+24,y,false)==POWER_NONE);
+            assert(power_dialog_move(&d,x+24,y,true)==a && !d.target);
+            assert(!power_dialog_move(&d,x,y,true));
+            power_dialog_press(&d,x,y);
+            assert(!power_dialog_move(&d,x,y+25,false) && !d.target);
+            assert(!power_dialog_move(&d,x,y,true));
+            power_dialog_press(&d,r.x,y);
+            assert(!power_dialog_move(&d,r.x-1,y,false) && !power_dialog_move(&d,r.x,y,true));
+            power_dialog_press(&d,r.x+r.w,y);
+            assert(!d.target && !power_dialog_move(&d,r.x+r.w-1,y,true));
+            power_dialog_press(&d,x,y);
+            assert(!power_dialog_move(&d,x,a==POWER_RESTART?502:666,true));
+            c.dirty=(mogo_rect_t){0};
+            power_button_draw(&c,a,POWER_PRESSED_VIEW,en);
+            assert(mogo_gray(&c,x,r.y+10)==0);
+            if (!en && !large && a==POWER_SHUTDOWN) dump_reader_pgm(dir,"power-pressed");
+            if (a!=POWER_CANCEL) {
+                power_button_draw(&c,a,POWER_BUSY_VIEW,en);
+                assert(mogo_gray(&c,x,r.y+6)==15);
+                if (!en && !large) dump_reader_pgm(dir,a==POWER_SHUTDOWN?"power-off":"power-restart");
+            }
+            power_button_draw(&c,a,POWER_IDLE_VIEW,en);
+            assert(c.dirty.w && c.dirty.x>=r.x && c.dirty.y>=r.y &&
+                   c.dirty.x+c.dirty.w<=r.x+r.w && c.dirty.y+c.dirty.h<=r.y+r.h);
+            assert(!memcmp(pixels,window,sizeof pixels));
+        }
+    }
+    ui_scale_apply(UI_SCALE_STANDARD);
+    puts("PASS E4P power dialog: hit bounds, slip, release, feedback, English and large text");
 }
 
 static void test_controls(void)
@@ -656,8 +700,8 @@ static void test_wallpaper(void) {
     mogo_nav_draw(&c,3);
     shelf_preview("wall_off_default");
     box(p,0,0,684,1216,15);
-    pref_header(&c,false,"锁屏后休眠");
-    pref_timeout(&c,false,true,6);
+    pref_header(&c,false,pref_label(PREF_SLEEP,false));
+    pref_standby(&c,false,STANDBY_30);
     mogo_nav_draw(&c,3);
     shelf_preview("settings_sleep_header");
     mogo_rect_t full={0,0,684,1216};
@@ -1317,7 +1361,7 @@ static void test_energy(void) {
         ui_power_diagnostic_draw(&c,&d,-1,0,en);
         memcpy(window,pixels,sizeof pixels);
         d=(power_diagnostic_t){.ready=true,.read_s=184,.read_idle_s=126,.read_returns=460,
-            .read_pct=99,.read_mv=4130,.lock_pct=98,.lock_mv=4120,.lock_s=301,.timeout_s=60,
+            .read_pct=99,.read_mv=4130,.lock_pct=98,.lock_mv=4120,.lock_s=301,.standby_mode=STANDBY_60,
             .before_mv=4119,.wake_mv=4121,.attempts=1,.delay_s=61,.sleep_s=239,.tf_off=true,
             .entered=true,.deep_returns=3,.timer_wakes=2,
             .lock_key=true,.lock_frame_ok=true,.lock_queue_ms=15,.lock_paint_ms=98,.lock_present_ms=782};
@@ -1445,6 +1489,7 @@ int main(int argc,char **argv)
     test_typography();
     test_journal();
     test_energy();
+    test_power_dialog();
     test_mask_reuse();
     puts("PASS native Mogo SC glyph measurement and GRAY4 drawing");
 }

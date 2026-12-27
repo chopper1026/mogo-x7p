@@ -54,7 +54,7 @@ typedef enum { POWER_ACTIVE, POWER_PREPARING, POWER_DRAINING, POWER_ASLEEP, POWE
 static struct rt_event wake_event;
 static bool initialized;
 static volatile power_state_t state;
-static volatile bool key_wakeup;
+static volatile bool key_wakeup, key_line_irq;
 static volatile bool sleep_requested;
 static bool manual_sleep;
 static bool input_changed;
@@ -71,6 +71,8 @@ static uint32_t locked_at, reading_at;
 static unsigned reading_mv;
 static int reading_pct;
 static bool reading, sleep_committed;
+static epd_power_policy_t policy;
+static epd_standby_t standby = {.mode=STANDBY_SLEEP};
 
 const power_diagnostic_t *native_power_diagnostic(void) { return &diagnostic; }
 
@@ -85,17 +87,20 @@ void native_power_reading(uint32_t now, const battery_snapshot_t *b, int level)
     board_pm_get_stats(&reading_entry);
 }
 
-void native_power_lock_changed(bool locked)
+bool native_power_lock_changed(bool locked)
 {
     if (!locked)
     {
+        epd_standby_cancel(&standby);
         diagnostic.lock_s = native_elapsed(locked_at) / 1000u;
         diagnostic.ready = true;
-        return;
+        return false;
     }
+    policy = (epd_power_policy_t){.immediate=true};
+    standby = (epd_standby_t){.mode=ui_settings_index(UI_SETTING_SYSTEM_SLEEP)};
     locked_at = native_ms();
     diagnostic = (power_diagnostic_t){.read_pct=-1, .light=-1,
-        .timeout_s=ui_settings_sleep_timeout_ms()/1000u,
+        .standby_mode=standby.mode,
         .wifi=ui_settings_enabled(UI_SETTING_WIFI), .bluetooth=native_bluetooth_enabled()};
     battery_snapshot_t b;
     battery_get_snapshot(&b);
@@ -117,6 +122,7 @@ void native_power_lock_changed(bool locked)
                                    (end.touch_poll_returns - reading_entry.touch_poll_returns);
     }
     reading = false;
+    return epd_standby_take_shutdown(&standby, locked_at);
 }
 
 void native_power_lock_release(uint32_t released)
@@ -132,8 +138,6 @@ void native_power_lock_frame(uint32_t painted, bool success)
     diagnostic.lock_frame_ok = success;
 }
 
-static volatile bool wake_pending_clear;
-static uint32_t wake_release_at;
 static uint32_t prepare_started, last_activity, standby_quiet_since;
 extern bool epd_compute_idle(void);
 extern bool epd_compute_arm_idle_notify(void (*cb)(void));
@@ -165,7 +169,6 @@ static bool standby_backoff_active(uint32_t *remaining_out)
     return true;
 }
 #endif
-static epd_power_policy_t policy;
 static bool wallpaper;
 typedef enum { SHUTDOWN_IDLE, SHUTDOWN_WAIT, SHUTDOWN_DRAIN,
                SHUTDOWN_PERIPHERALS, SHUTDOWN_RETRY, SHUTDOWN_READY } shutdown_state_t;
@@ -244,19 +247,18 @@ bool epd_power_key_wakeup(void)
 {
     rt_base_t level = rt_hw_interrupt_disable();
     bool consume = state != POWER_ACTIVE;
-    if (consume && !key_wakeup)
-    {
-        key_wakeup = true;
-        if (board_pm_key_pressed())
-        {
-            native_consume_wake();
-            wake_pending_clear = true;
-            wake_release_at = 0;
-        }
-    }
+    /* PA34 and the PM wake status are shared by all three keys. Remember
+     * an interrupted board handoff, but never infer a power press here. */
+    if (consume) key_line_irq = true;
     rt_hw_interrupt_enable(level);
     if (consume) epd_power_notify();
     return consume;
+}
+
+/* Called with interrupts masked by the decoded KEY1 press callback. */
+void native_power_confirm_wake(void)
+{
+    if (state != POWER_ACTIVE) key_wakeup = true;
 }
 
 void epd_power_activity(void)
@@ -384,6 +386,7 @@ static rt_err_t peripherals_prepare(power_peripheral_t *waiting, bool shutdown)
 
 static void resume_locked(bool user_wakeup)
 {
+    if (sleep_committed) epd_standby_cancel(&standby);
     resume_user_wakeup = resume_user_wakeup || user_wakeup;
     if (manual_sleep)
     {
@@ -610,7 +613,8 @@ void epd_power_process(void)
         return;
     }
     if (shutdown_state != SHUTDOWN_IDLE) return;
-    if (key && state == POWER_ASLEEP)
+    bool expired = state == POWER_ASLEEP && epd_standby_delay(&standby, native_ms()) == 0;
+    if ((key || expired) && state == POWER_ASLEEP)
     {
         uint32_t mv = 0;
         bool usb = false;
@@ -626,6 +630,14 @@ void epd_power_process(void)
                 return;
             }
         }
+    }
+    if (expired && !key)
+    {
+        /* Only a confirmed power key during the probe preempts shutdown. */
+        if (key_wakeup) return;
+        if (epd_standby_take_shutdown(&standby, native_ms()) && board_power_request(false))
+            resume_locked(false);
+        return;
     }
     if (key && state != POWER_ACTIVE)
     {
@@ -645,17 +657,10 @@ void epd_power_process(void)
         rt_kprintf("sys_sleep: %s\n", state == POWER_ASLEEP ? "already asleep" : "in progress");
         requested = false;
     }
-    if (state == POWER_ASLEEP) return;
-    if (state == POWER_ACTIVE && wake_pending_clear)
+    if (state == POWER_ASLEEP)
     {
-        if (board_pm_key_pressed()) wake_release_at = 0;
-        else if (!wake_release_at) wake_release_at = native_ms() | 1u;
-        else if (native_elapsed(wake_release_at) >= 150u)
-        {
-            native_clear_wake();
-            wake_pending_clear = false;
-            wake_release_at = 0;
-        }
+        if (!board_pm_available()) resume_locked(false);
+        return;
     }
     sleep_guard_snapshot_t guard;
     sleep_guard_snapshot(&guard);
@@ -681,12 +686,14 @@ void epd_power_process(void)
     {
         bool changed = policy.timing && policy.revision != guard.revision;
         if (policy.timing && (block || changed || activity)) ++diagnostic.resets;
-        if (!diagnostic.timeout_s) diagnostic.block = PD_DISABLED;
-        else if (block || changed) diagnostic.block = block ? block : PD_GUARD;
+        if (block || changed) diagnostic.block = block ? block : PD_GUARD;
         else if (activity && policy.timing) diagnostic.block = PD_ACTIVITY;
     }
     if (state != POWER_ACTIVE)
     {
+        /* Let ADC debounce finish without resuming peripherals for a side key. */
+        if (block == PD_KEY && !activity && guard.state == SLEEP_GUARD_PREPARING &&
+            native_elapsed(prepare_started) < POWER_PREPARE_TIMEOUT_MS) return;
         if (!eligible || activity || guard.state != SLEEP_GUARD_PREPARING)
         {
             diagnostic.block = block ? block : PD_INTERRUPTED;
@@ -716,6 +723,17 @@ void epd_power_process(void)
             if (requested) rt_kprintf("sys_sleep: busy\n");
             return;
         }
+        /* A decoded press can race the guard acquisition. Let the UI handle
+         * it before clearing the queue, or consume it as a wake after this point. */
+        level = rt_hw_interrupt_disable();
+        bool pending = native_input_pending();
+        if (!pending) state = POWER_PREPARING;
+        rt_hw_interrupt_enable(level);
+        if (pending)
+        {
+            sleep_guard_cancel();
+            return;
+        }
         manual_sleep = requested;
         ++diagnostic.attempts;
         {
@@ -728,7 +746,6 @@ void epd_power_process(void)
         device_log_event(LOG_SLEEP_START,0,0,0);
         device_log_flush();
         power_history_break();
-        state = POWER_PREPARING;
         prepare_started = native_ms();
         time_parked = true;
         frontlight_set_suspended(true);
@@ -765,7 +782,9 @@ void epd_power_process(void)
             return;
         }
         if (!board_pm_display_idle()) return;
-        wallpaper = native_cover(FACE_STANDBY);
+        /* Keep the confirmed lock frame instead of flashing it again. */
+        wallpaper = (native_lock_frame_ready() && board_pm_display_succeeded()) ||
+                    native_cover(FACE_STANDBY);
         if (!wallpaper) {
             prepare_failed(PD_WALLPAPER, "wallpaper", -RT_ERROR);
             return;
@@ -793,12 +812,7 @@ void epd_power_process(void)
     if (light.available && (!light.output_valid || light.output_pending || light.output_percent)) return;
     /* commit and acquire share the guard's interrupt-protected boundary. An
      * interrupt after this check leaves a wake event for the following wait. */
-    if (board_pm_key_pressed())
-    {
-        (void)epd_power_key_wakeup();
-        resume_locked(true);
-        return;
-    }
+    if (board_pm_key_pressed() || key_wakeup) return;
     sleep_guard_snapshot(&guard);
     if (guard.held_count || !storage_set_sleep(true)) return;
     if (!sleep_guard_commit())
@@ -807,15 +821,17 @@ void epd_power_process(void)
         if (guard.state != SLEEP_GUARD_PREPARING) resume_locked(false);
         return;
     }
+    key_line_irq = false;
     state = POWER_ASLEEP;
     (void)board_pm_tf_maybe_power_down(true);
     if (!board_pm_set_system_sleep(true))
     {
-        if (key_wakeup || board_pm_key_pressed()) resume_locked(true);
+        if (key_line_irq || key_wakeup || board_pm_key_pressed()) resume_locked(false);
         else prepare_failed(PD_BOARD, "board", -RT_ERROR);
     }
     else
     {
+        epd_standby_sleep(&standby, native_ms());
         board_pm_get_stats(&sleep_entry);
         sleep_committed = diagnostic.entered = true;
         diagnostic.delay_s = native_elapsed(locked_at) / 1000u;
@@ -846,23 +862,21 @@ static void sys_sleep(int argc, char **argv)
 }
 MSH_CMD_EXPORT(sys_sleep, Show sleep wallpaper and request system sleep);
 
-static void sys_wake(void)
-{
-    rt_kprintf("sys_wake: %s\n", epd_power_key_wakeup() ? "requested" : "already active");
-}
-MSH_CMD_EXPORT(sys_wake, Request the normal power key wakeup);
-
 #endif
 
 uint32_t epd_power_next_delay(uint32_t delay)
 {
     if (shutdown_state >= SHUTDOWN_PERIPHERALS)
         return delay < 100u ? delay : 100u;
+    if (state == POWER_ASLEEP)
+    {
+        uint32_t remaining = epd_standby_delay(&standby, native_ms());
+        if (remaining < delay) delay = remaining;
+    }
     if (state == POWER_ACTIVE && !board_power_pending())
     {
         uint32_t remaining = epd_power_policy_delay(&policy, native_ms());
         if (remaining < delay) delay = remaining;
-        if (wake_pending_clear && delay > 50u) delay = 50u;
     }
     if ((board_power_pending() || storage_release_requested() || storage_changing() ||
          (state != POWER_ACTIVE && state != POWER_ASLEEP)) &&

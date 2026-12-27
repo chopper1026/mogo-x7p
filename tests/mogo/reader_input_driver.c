@@ -61,7 +61,9 @@ bool buttons_ready(void) { return keys_cb!=NULL; }
 bool buttons_pressed(void) { return false; }
 void epd_power_notify(void) {}
 void epd_power_activity(void) {}
-bool epd_power_key_wakeup(void) { return waking; }
+static unsigned wake_requests;
+bool epd_power_transitioning(void) { return waking; }
+void native_power_confirm_wake(void) { assert(waking); wake_requests++; }
 static touch_scope_t mocked;
 static bool use_mock,forward,inject_up;
 static void emit_touch(int x,int y,unsigned event) {
@@ -133,11 +135,28 @@ void input_driver_regression(uint32_t *clock) {
     native_poll(); assert(calls==7 && last_key==3 && !native_input_pending());
     release_key(clock,BUTTONS_KEY1,2999); native_poll(); assert(calls==8 && last_gesture==RC_SINGLE);
     release_key(clock,BUTTONS_KEY1,3000); native_poll(); assert(calls==9 && last_gesture==RC_HOLD);
-    waking=true; release_key(clock,BUTTONS_KEY1,500); native_poll();
-    waking=false; native_consume_wake(); release_key(clock,BUTTONS_KEY2,490); native_poll();
-    assert(calls==9 && !native_input_pending());
-    /* A short wake pulse released before debounce must not swallow the next press after clearing. */
-    native_consume_wake(); native_clear_wake();
+    native_input_lock(true);
+    for (int phase=0;phase<2;++phase) {
+        waking=phase!=0;
+        release_key(clock,BUTTONS_KEY2,490);
+        release_key(clock,BUTTONS_KEY3,3100);
+        emit_touch(314,880,TOUCH_EVENT_DOWN);
+        emit_touch(314,380,TOUCH_EVENT_MOVE);
+        emit_touch(0,0,TOUCH_EVENT_UP);
+        native_poll();
+        assert(!wake_requests && calls==9 && !native_input_pending());
+        assert(!touch_log[N_DOWN] && !touch_log[N_MOVE] && !touch_log[N_UP]);
+    }
+    keys_cb(BUTTONS_KEY1,true);
+    assert(wake_requests==1 && !native_input_pending());
+    waking=false;
+    native_input_lock(false);
+    *clock+=3100;
+    native_poll();
+    keys_cb(BUTTONS_KEY1,false);
+    native_poll();
+    assert(calls==9 && wake_requests==1 && !native_input_pending());
+    /* The next distinct press must be delivered normally. */
     release_key(clock,BUTTONS_KEY1,60); *clock+=240; native_poll();
     assert(*clock-key_at==240);
     assert(calls==10 && last_key==1 && last_gesture==RC_SINGLE);

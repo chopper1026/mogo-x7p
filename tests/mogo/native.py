@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='x7p-native-') as out:
                     'src/mogo/book/gbk.c','src/mogo/reader_engine/re_utf8_scalar.c',
                     lib/'compute_reader_font.c',lib/'font_ftz.c',lib/'font_inflate.c',
                     '-Isrc/platform','src/mogo/app/gallery_input.c','src/mogo/app/settings_view.c',
-                    'src/mogo/app/log_view.c','src/mogo/app/upgrade_view.c',
+                    'src/mogo/app/log_view.c','src/mogo/app/upgrade_view.c','src/mogo/app/power_dialog.c',
                     'src/thirdparty/qrcodegen/qrcodegen.c','src/mogo/app/transfer_view.c','src/mogo/app/file_hub.c','src/mogo/app/file_manager.c',
                     'src/ui/native/transfer_screen.c','tests/mogo/transfer_cases.c',
                     'src/services/device_zone.c','src/ui/native/time_screen.c','src/ui/native/wifi_screen.c',

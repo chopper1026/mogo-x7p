@@ -36,7 +36,7 @@
 #include <string.h>
 
 static native_page_t page;
-static unsigned errors,paper,scale=2,timeout,sleep_index,oobe_done;
+static unsigned errors,paper,scale=2,timeout,sleep_index=STANDBY_SLEEP,oobe_done;
 static bool fail,bluetooth=true,en,connected=true,components_supported;
 bool native_oobe_complete(void) { if (fail) return false; oobe_done++; return true; }
 static int preset=-1;
@@ -172,8 +172,8 @@ rt_err_t wlan_service_snapshot(wlan_snapshot_t *s) {
 }
 void wlan_service_snapshot_free(wlan_snapshot_t *s) { (void)s; }
 const ui_setting_t *ui_settings_item(ui_setting_id_t id) {
-    static const ui_setting_t sizes[]={{.option_count=UI_SCALE_COUNT},{.option_count=6}};
-    return id==UI_SETTING_COUNT?NULL:sizes+(id==UI_SETTING_UI_SCALE?0:1);
+    static const ui_setting_t sizes[]={{.option_count=UI_SCALE_COUNT},{.option_count=6},{.option_count=STANDBY_COUNT}};
+    return id==UI_SETTING_COUNT?NULL:sizes+(id==UI_SETTING_UI_SCALE?0:id==UI_SETTING_SYSTEM_SLEEP?2:1);
 }
 unsigned ui_settings_index(ui_setting_id_t id) { return id==UI_SETTING_UI_SCALE?scale:id==UI_SETTING_TIMEOUT?timeout:sleep_index; }
 bool ui_settings_set(ui_setting_id_t id,unsigned i) {
@@ -188,8 +188,10 @@ bool ui_settings_cycle(ui_setting_id_t id) { assert(id==UI_SETTING_BLUETOOTH); b
 const char *ui_settings_option(ui_setting_id_t id,unsigned i) {
     static char value[32];
     assert(i<ui_settings_item(id)->option_count);
-    const unsigned waits[]={1,3,5,10,15,0},sleeps[]={1,5,15,30,60,0};
-    unsigned minutes=id==UI_SETTING_TIMEOUT?waits[i]:sleeps[i];
+    if (id==UI_SETTING_SYSTEM_SLEEP) return standby_label(i,en);
+    const unsigned waits[]={1,3,5,10,15,0};
+    assert(id==UI_SETTING_TIMEOUT);
+    unsigned minutes=waits[i];
     if (minutes) snprintf(value,sizeof value,en?"%u min":"%u 分钟",minutes);
     else strcpy(value,en?"Never":"从不");
     return value;
@@ -763,6 +765,18 @@ void test_settings(mogo_canvas_t *c) {
             settings_select(details[i]);
             assert(page==N_PREF_DETAIL);
             detail_preview(c,6+i);
+            if (details[i]==PREF_SLEEP) {
+                touch(100,520); touch(350,610);
+                assert(sleep_index==STANDBY_30);
+                detail_preview(c,83);
+                mogo_fill(c,(mogo_rect_t){0,0,684,1216},15);
+                home_status_draw(c,native_status_sample());
+                pref_title(c,en);
+                settings_body(c,1,en,NULL);
+                home_nav_draw(c,3);
+                preview(c,84);
+                touch(100,400);
+            }
             if (details[i]==PREF_PROFILE) {
                 touch(200,435); detail_preview(c,47); touch(58,114);
                 touch(200,521); detail_preview(c,48); touch(58,114);
@@ -854,7 +868,23 @@ void test_settings(mogo_canvas_t *c) {
     touch(100,548); assert(timeout==5);
     touch(100,641); assert(timeout==5);
     touch(40,110); assert(page==N_SETTINGS);
-    settings_select(PREF_SLEEP); touch(100,722); assert(sleep_index==5 && page==N_SETTINGS);
+    assert(!strcmp(pref_label(PREF_LOCK_WAIT,false),"自动锁屏"));
+    assert(!strcmp(pref_label(PREF_SLEEP,false),"待机方式"));
+    settings_select(PREF_SLEEP);
+    touch(100,722); touch(350,610); assert(sleep_index==STANDBY_SLEEP);
+    touch(100,300); assert(sleep_index==STANDBY_OFF && page==N_PREF_DETAIL);
+    touch(100,520); assert(sleep_index==STANDBY_10);
+    settings_detail_touch((point_t){245,612},(point_t){255,612});
+    assert(sleep_index==STANDBY_10);
+    touch(350,610); assert(sleep_index==STANDBY_30);
+    touch(540,610); assert(sleep_index==STANDBY_60);
+    touch(100,520); assert(sleep_index==STANDBY_60);
+    touch(40,110); assert(page==N_SETTINGS);
+    settings_select(PREF_SLEEP); assert(sleep_index==STANDBY_60);
+    touch(100,610); assert(sleep_index==STANDBY_10);
+    touch(100,400); assert(sleep_index==STANDBY_SLEEP);
+    touch(540,610); assert(sleep_index==STANDBY_SLEEP && timeout==5);
+    touch(40,110); assert(page==N_SETTINGS);
     test_connections(c);
     fail=true; settings_select(PREF_FULL); assert(errors==1 && !home_full_refresh());
     fail=false; settings_select(PREF_FULL); assert(home_full_refresh());

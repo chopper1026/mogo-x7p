@@ -62,8 +62,8 @@
 #define en_settings_config_scale_smaller "Smaller"
 #define zh_settings_config_scale_standard "标准"
 #define en_settings_config_scale_standard "Standard"
-#define zh_settings_config_screen_sleep "屏幕睡眠"
-#define en_settings_config_screen_sleep "Screen sleep"
+#define zh_settings_config_screen_sleep "自动锁屏"
+#define en_settings_config_screen_sleep "Auto-lock"
 #define zh_settings_config_side_key_back "返回"
 #define en_settings_config_side_key_back "Back"
 #define zh_settings_config_side_key_down "下侧键"
@@ -92,7 +92,7 @@
 #define en_settings_config_side_keys_media "Media tracks"
 #define zh_settings_config_side_keys_volume "音量调节"
 #define en_settings_config_side_keys_volume "Volume"
-#define zh_settings_config_system_sleep "系统休眠"
-#define en_settings_config_system_sleep "System sleep"
+#define zh_settings_config_system_sleep "待机方式"
+#define en_settings_config_system_sleep "Standby mode"
 #define EPD_FMT_platform_refresh_count(dst,cap,n) snprintf(dst,cap,strcmp(epd_locale_get(),"en_us")?"每 %u 页":"Every %u pages",n)
 #define EPD_FMT_platform_minutes(dst,cap,n) snprintf(dst,cap,strcmp(epd_locale_get(),"en_us")?"%u 分钟":"%u min",n)

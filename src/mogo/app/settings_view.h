@@ -4,6 +4,7 @@
 #include "shelf.h"
 #include "ui_text_edit.h"
 #include "ui/ui_nav_layout.h"
+#include "standby.h"
 
 enum { PREF_TOP=160, PREF_TABS=4, PREF_KEYS_Y=560, PREF_AVATAR_ROWS=7, PREF_AVATAR_BYTES=82*82/2 };
 typedef enum {
@@ -55,7 +56,9 @@ void pref_font(mogo_canvas_t *,bool english,unsigned percent,const pref_fonts_t 
 void pref_check(mogo_canvas_t *,int cx,int cy);
 void pref_toggle(mogo_canvas_t *,int left,int cy,bool on);
 void pref_button(mogo_canvas_t *,int x,int y,int w,int h,const char *title,bool primary);
-void pref_timeout(mogo_canvas_t *,bool english,bool sleep,int count);
+void pref_timeout(mogo_canvas_t *,bool english,int count);
+void pref_standby(mogo_canvas_t *,bool english,unsigned mode);
+int pref_standby_hit(int x,int y,unsigned mode);
 enum { PREF_WIFI_ROWS=6, WIFI_POWER, WIFI_SCAN, WIFI_NEAR, WIFI_SAVED, WIFI_PREV, WIFI_NEXT, WIFI_CONNECT, WIFI_FORGET };
 typedef struct {
     const char *ssid;

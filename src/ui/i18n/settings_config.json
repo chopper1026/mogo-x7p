@@ -1,8 +1,8 @@
 {
   "locales": ["zh_cn", "en_us"],
   "strings": {
-    "settings_config_screen_sleep": {"zh_cn": "屏幕睡眠", "en_us": "Screen sleep"},
-    "settings_config_system_sleep": {"zh_cn": "系统休眠", "en_us": "System sleep"},
+    "settings_config_screen_sleep": {"zh_cn": "自动锁屏", "en_us": "Auto-lock"},
+    "settings_config_system_sleep": {"zh_cn": "待机方式", "en_us": "Standby mode"},
     "settings_config_scale": {"zh_cn": "界面缩放", "en_us": "Interface scale"},
     "settings_config_navigation": {"zh_cn": "系统导航", "en_us": "System navigation"},
     "settings_config_navigation_buttons": {"zh_cn": "按键导航", "en_us": "Navigation buttons"},

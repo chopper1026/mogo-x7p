@@ -46,7 +46,7 @@ typedef enum {
 /* Apply an explicit option and queue persistence. False means the change was
  * not accepted; a later storage failure is reported through notifications.
  * UI_SCALE prepares fonts before applying and queueing the snapshot.
- * SYSTEM_SLEEP is the continuous eligible wait after locking.
+ * SYSTEM_SLEEP selects a standby_mode_t for the next lock.
  * An explicit save may replace an unsupported record with v2 through the file
  * transaction. Explicit same-value saves may retry a previous failure. */
 bool ui_settings_set(ui_setting_id_t id, unsigned index);
@@ -65,7 +65,7 @@ bool ui_settings_reset_network(void);
 unsigned ui_settings_refresh_count(void);
 /* Zero disables automatic locking. Uses the saved screen-sleep preference. */
 unsigned ui_settings_lock_timeout_ms(void);
-/* Zero disables wallpaper system sleep. Stored values are minutes, not indices. */
+/* Quiet interval for retry after interrupted sleep preparation. */
 unsigned ui_settings_sleep_timeout_ms(void);
 
 #endif

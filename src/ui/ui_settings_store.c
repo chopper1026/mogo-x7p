@@ -1,5 +1,6 @@
 #include "ui_settings_internal.h"
 #include "ui_scale.h"
+#include "standby.h"
 #include "ui_settings_store.h"
 #include "storage_file.h"
 #include "system_reset_guard.h"
@@ -151,8 +152,8 @@ static const setting_field_t fields[FIELD_COUNT] = {
     {UI_SETTING_MARGIN,      12, 5, {4, 8, 12, 16, 20}},
     {UI_SETTING_ENCODING,    13, 3, {0, 1, 2}},
     {UI_SETTING_UI_SCALE,    14, UI_SCALE_COUNT, {UI_SCALE_VALUES}},
-    /* Tag 15 is retired; system sleep keeps its existing wire ID. */
-    {UI_SETTING_SYSTEM_SLEEP,16, 6, {1, 5, 15, 30, 60, 0}},
+    /* Tag 22: power off, indefinite sleep, or minutes until power off. */
+    {UI_SETTING_SYSTEM_SLEEP,22, STANDBY_COUNT, {0, 1, 10, 30, 60}},
     {UI_SETTING_NAVIGATION,  17, 2, {0, 1}},
     {UI_SETTING_READER_APPEARANCE, 18, UI_READER_APPEARANCE_COUNT,
         {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}},
@@ -211,6 +212,14 @@ static bool decode_payload(const uint8_t *payload, unsigned size, uint8_t *value
     {
         unsigned tag = get_u16(payload + i * 4);
         unsigned val = get_u16(payload + i * 4 + 2);
+        if (tag == 16u)
+        {
+            /* Legacy minutes delayed sleep. Never turn them into shutdowns. */
+            if (val != 0 && val != 1 && val != 5 && val != 15 && val != 30 && val != 60)
+                return false;
+            tag = 22u;
+            val = 1u;
+        }
         if (tag == 19u)
         {
             if (legacy_side_keys_seen || val >= UI_SIDE_KEYS_COUNT) return false;

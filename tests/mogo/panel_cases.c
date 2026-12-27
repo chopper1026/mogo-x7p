@@ -218,6 +218,14 @@ int main(void) {
     busy_until=now;
     assert(native_present(&c) && native_full_refresh_count()==4);
 
+    /* The power dialog only requests FAST for local feedback. */
+    scope.tab=-1;
+    c.dirty=(mogo_rect_t){56,432,572,140};
+    assert(native_present_button(&c) && last_submitted_mode==EPD_DRAW_MODE_FAST);
+    assert(sent.x==56 && sent.y==432 && sent.w==572 && sent.h==140);
+    c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
+    assert(native_present_button(&c) && last_submitted_mode==EPD_DRAW_MODE_PARTIAL);
+
     /* Partial, reader, lock, main-page, settings-tab and non-main system page
      * transitions never trigger automatic periodic full refreshes. */
     scope.tab=0;

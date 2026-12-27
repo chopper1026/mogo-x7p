@@ -519,9 +519,10 @@ void settings_detail_draw(mogo_canvas_t *c,bool en) {
         picker.missing=fonts_missing(FONT_SYSTEM);
         pref_font(c,en,percent,&picker);
     }
+    else if (detail==PREF_SLEEP) pref_standby(c,en,current(detail));
     else {
         unsigned count=option_count(detail),selected=current(detail);
-        pref_timeout(c,en,detail==PREF_SLEEP,count);
+        pref_timeout(c,en,count);
         for (unsigned i=0;i<count;i++) {
             char buf[64];
             unsigned index=detail==PREF_LOCK_WAIT?lock_indices[i]:i;
@@ -748,10 +749,14 @@ void settings_detail_touch(point_t first,point_t p) {
         if (hit==PREF_WIDGET_EDIT) {
             if (!home_customize()) native_notice(TR("请从首页打开布局编辑","Open layout editor from Home"));
         } else if (!home_set_widget(hit/3,hit%3)) failure();
+    } else if (detail==PREF_SLEEP) {
+        unsigned selected=current(detail);
+        int hit=pref_standby_hit(p.x,p.y,selected);
+        if (hit<0 || hit!=pref_standby_hit(first.x,first.y,selected) || (unsigned)hit==selected) return;
+        if (!apply(hit)) failure();
     } else {
         int i=pref_row_hit(PREF_WAIT_TOP,option_count(detail),p.x,p.y);
         if (i<0 || i!=pref_row_hit(PREF_WAIT_TOP,option_count(detail),first.x,first.y)) return;
         if (!apply(i)) failure();
-        else if (detail==PREF_SLEEP) detail_back();
     }
 }

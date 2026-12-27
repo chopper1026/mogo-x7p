@@ -248,8 +248,41 @@ static void test_sleep_guard_full_lifecycle(void)
     puts("PASS sleep_guard full state machine (AWAKE/PREPARING/SLEEPING/drain/upgrade/holders)");
 }
 
+static void test_standby(void)
+{
+    epd_standby_t cycle = {.mode = STANDBY_OFF};
+    CHECK(epd_standby_take_shutdown(&cycle, 0));
+    CHECK(!epd_standby_take_shutdown(&cycle, 1));
+    epd_standby_sleep(&cycle, 1);
+    CHECK(epd_standby_delay(&cycle, UINT32_MAX) == UINT32_MAX);
+    const uint32_t durations[] = {600000, 1800000, 3600000};
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        uint32_t now = UINT32_MAX - 5000, duration = durations[i];
+        cycle = (epd_standby_t){.mode = (standby_mode_t)(STANDBY_10 + i)};
+        CHECK(epd_standby_delay(&cycle, now) == UINT32_MAX);
+        epd_standby_sleep(&cycle, now);
+        CHECK(epd_standby_delay(&cycle, now) == duration);
+        epd_standby_cancel(&cycle);
+        CHECK(!epd_standby_take_shutdown(&cycle, now + duration));
+        cycle = (epd_standby_t){.mode = (standby_mode_t)(STANDBY_10 + i)};
+        epd_standby_sleep(&cycle, ++now);
+        CHECK(epd_standby_delay(&cycle, now + duration - 1) == 1);
+        CHECK(!epd_standby_take_shutdown(&cycle, now + duration - 1));
+        CHECK(epd_standby_take_shutdown(&cycle, now + duration));
+        CHECK(epd_standby_delay(&cycle, now + duration + 1) == UINT32_MAX);
+    }
+}
+
 static void test_power_policy(void)
 {
+    epd_power_policy_t lock = {.immediate=true};
+    CHECK(!epd_power_policy_update(&lock, 100, false, 1, 1000));
+    CHECK(epd_power_policy_update(&lock, 101, true, 2, 1000));
+    CHECK(!epd_power_policy_update(&lock, 102, true, 2, 1000));
+    CHECK(epd_power_policy_delay(&lock, 102) == 1000);
+    CHECK(epd_power_policy_update(&lock, 1102, true, 2, 1000));
+
     epd_power_policy_t p = {0};
 
     /* Disabled timeout (0) or ineligible never fires */
@@ -400,6 +433,7 @@ int main(void)
 {
     test_sleep_guard_full_lifecycle();
     test_power_policy();
+    test_standby();
     test_epd_lock();
     return 0;
 }

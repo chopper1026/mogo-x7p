@@ -20,14 +20,7 @@ static struct rt_messagequeue keys;
 static uint32_t key_pool[64];
 static volatile unsigned down;
 static volatile uint32_t pressed_at;
-static volatile bool consumed,wake_press;
-
-void native_consume_wake(void) { wake_press=true; }
-void native_clear_wake(void) {
-    rt_base_t level=rt_hw_interrupt_disable();
-    if (!down) wake_press=false;
-    rt_hw_interrupt_enable(level);
-}
+static volatile bool consumed,locked;
 
 /* The factory touch worker notifies after releasing its FIFO mutex. Consume
  * that record here so a synchronous LCD transfer cannot fill the 15-entry
@@ -81,6 +74,10 @@ static bool collect(rt_device_t dev) {
         f.y=m.y;
     }
     rt_base_t level=rt_hw_interrupt_disable();
+    if (locked) {
+        rt_hw_interrupt_enable(level);
+        return true;
+    }
 #ifdef MOGO_TOUCH_TRACE
     f.id=touch_trace_receive(f.x==LIFT,!physical);
     if (!lost && head-tail>=SAMPLES) touch_trace_event(f.id,"overflow",0,0,head-tail);
@@ -589,10 +586,15 @@ static void poll_touch(void) {
 static void button(buttons_key_t key,bool pressed)
 {
     if (pressed) {
-        consumed=epd_power_key_wakeup() || wake_press;
-        wake_press=false;
+        /* Only the debounced ADC callback knows which PA34 key was pressed.
+         * Consume the whole press, even if the UI resumes before release. */
+        rt_base_t level=rt_hw_interrupt_disable();
+        consumed=epd_power_transitioning();
+        if (consumed && key==BUTTONS_KEY1) native_power_confirm_wake();
+        if (locked && key!=BUTTONS_KEY1) consumed=true;
         pressed_at=native_ms();
         down=key;
+        rt_hw_interrupt_enable(level);
     } else {
         if (down==(unsigned)key && !consumed) {
             uint32_t at=native_ms();
@@ -600,7 +602,6 @@ static void button(buttons_key_t key,bool pressed)
             rt_mq_send(&keys,&event,sizeof event);
         }
         down=0;
-        wake_press=false;
     }
     epd_power_notify();
 }
@@ -640,6 +641,16 @@ void native_input_clear(void)
     if (touch) {
         discard("clear");
         rt_mq_control(&keys,RT_IPC_CMD_RESET,RT_NULL);
+    }
+}
+
+void native_input_lock(bool active)
+{
+    locked=active;
+    if (active) {
+        native_input_clear();
+        /* The touch controller may suspend without sending a final lift. */
+        physical=isolate=false;
     }
 }
 

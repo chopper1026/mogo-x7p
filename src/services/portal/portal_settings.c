@@ -258,7 +258,7 @@ static char *make_snapshot(void)
     frontlight_controls(&j,&light);
     generic(&j,"scale",UI_SETTING_UI_SCALE); generic(&j,"refresh",UI_SETTING_FULL_REFRESH);
     generic(&j,"side_key_up",UI_SETTING_SIDE_KEY_UP); generic(&j,"side_key_down",UI_SETTING_SIDE_KEY_DOWN);
-    group(&j,"lock","锁屏与墙纸",false); generic(&j,"lock_timeout",UI_SETTING_TIMEOUT); generic(&j,"sleep_timeout",UI_SETTING_SYSTEM_SLEEP);
+    group(&j,"lock","锁屏与墙纸",false); generic(&j,"lock_timeout",UI_SETTING_TIMEOUT); generic(&j,"standby_mode",UI_SETTING_SYSTEM_SLEEP);
     begin(&j,"lockscreen","锁屏","select"); portal_json_raw(&j,","); field(&j,"value",epd_lock_selected());
     portal_json_raw(&j,",\"options\":[{\"value\":\"\",\"label\":\"默认锁屏\"}");
     for (unsigned i=0;i<app_catalog_count();++i)
@@ -390,7 +390,7 @@ static bool apply(const char *id, const cJSON *value, char *extra, size_t capaci
     static const struct { const char *id; ui_setting_id_t key; } generic_keys[]={
         {"scale",UI_SETTING_UI_SCALE},{"refresh",UI_SETTING_FULL_REFRESH},
         {"side_key_up",UI_SETTING_SIDE_KEY_UP},{"side_key_down",UI_SETTING_SIDE_KEY_DOWN},
-        {"lock_timeout",UI_SETTING_TIMEOUT},{"sleep_timeout",UI_SETTING_SYSTEM_SLEEP},
+        {"lock_timeout",UI_SETTING_TIMEOUT},{"standby_mode",UI_SETTING_SYSTEM_SLEEP},
         {"bluetooth",UI_SETTING_BLUETOOTH},{"touch",UI_SETTING_TOUCH}};
     for (unsigned i=0;i<sizeof(generic_keys)/sizeof(*generic_keys);++i)
         if (!strcmp(id,generic_keys[i].id)) return numeric && n>=0 && ui_settings_set(generic_keys[i].key,(unsigned)n);

@@ -9,6 +9,7 @@
  *          allocation, or state mutation.
  */
 #include "power_usage.h"
+#include "standby.h"
 #include "chart_paint.h"
 #include <math.h>
 #include <stdio.h>
@@ -631,7 +632,7 @@ bool ui_power_diagnostic_hit(int x,int y) {
 
 static const char *block_name(power_block_t cause) {
     static const char *const labels[][2]={
-        [PD_NONE]={"无","None"}, [PD_DISABLED]={"休眠关闭","Disabled"},
+        [PD_NONE]={"无","None"},
         [PD_BOARD]={"板级电源","Board PM"}, [PD_TOUCH]={"触摸恢复","Touch resume"},
         [PD_GUARD]={"休眠锁变化","Sleep guard"}, [PD_POWER]={"电源切换","Power transition"},
         [PD_STORAGE]={"存储交接","Storage"}, [PD_SERVICE]={"服务退出","Service exit"},
@@ -675,8 +676,8 @@ void ui_power_diagnostic_draw(mogo_canvas_t *fb,const power_diagnostic_t *d,int 
     diagnostic_row(fb,386,"锁屏时","At lock",buf);
     snprintf(buf,sizeof buf,"%d%%   /   %d   /   %d   /   %d",d->light,d->wifi,d->bluetooth,d->usb);
     diagnostic_row(fb,436,"前光 / 网 / 蓝牙 / USB","Light / Wi-Fi / BT / USB",buf);
-    snprintf(buf,sizeof buf,"%u s   /   %u s",d->lock_s,d->timeout_s);
-    diagnostic_row(fb,486,"锁屏时长 / 设置","Locked / timeout",buf);
+    snprintf(buf,sizeof buf,"%u s / %s",d->lock_s,standby_label(d->standby_mode,en));
+    diagnostic_row(fb,486,"锁屏时长 / 待机方式","Locked / mode",buf);
 
     draw_ios_card(fb,(mogo_rect_t){36,562,612,461},24);
     if (d->entered) snprintf(buf,sizeof buf,"%u s   /   %u s",d->delay_s,d->sleep_s);

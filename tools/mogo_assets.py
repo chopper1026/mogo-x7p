@@ -19,6 +19,7 @@ FILES = ["wifi","radio_tower","usb","download","book_open","type","ticket","book
 QUICK = ["wifi", "bluetooth", "refresh_cw", "sun", "cpu", "lock", "mogo_screenshot", "contrast", "thermometer"]
 SETTINGS = ["wifi","bluetooth","clock","type","refresh_cw","eye_closed","moon","library_big",
             "ticket","sliders_horizontal","text_align_start","book_open","signpost","download","chart_column","zap","maximize_2"]
+POWER = [("power",48), ("power",36), ("rotate_cw",34), ("chevron_right",30), ("check",32)]
 STATUS = [("wifi",28), ("bluetooth",28), ("zap",30), ("zap",24)]
 TABS = ["house", "library_big", "folder_open", "sliders_horizontal"]
 
@@ -131,9 +132,10 @@ def resources():
             + array("mogo_avatar_check", tab_mask(icons["check"],28))
             + array("mogo_settings_avatar", avatar[1800:]),
             array("mogo_theme_icons", b"".join(tab_mask(icons[n],32) for n in
-                  ("chevron_left","chevron_right","house","check","refresh_cw","download"))))
+                  ("chevron_left","chevron_right","house","check","refresh_cw","download"))),
+            "".join(array(f"dialog_{name}_{size}",tab_mask(icons[name],size)) for name,size in POWER))
 
 
 if __name__ == "__main__":
-    for name, text in zip(("tabs.inc", "lock.inc", "reader.inc", "shelf.inc", "wallpaper.inc", "home.inc", "weather.inc", "gray.inc", "charge.inc", "quick.inc", "input.inc", "nav.inc", "files.inc", "status.inc", "settings.inc", "theme_icons.inc"), resources()):
+    for name, text in zip(("tabs.inc", "lock.inc", "reader.inc", "shelf.inc", "wallpaper.inc", "home.inc", "weather.inc", "gray.inc", "charge.inc", "quick.inc", "input.inc", "nav.inc", "files.inc", "status.inc", "settings.inc", "theme_icons.inc", "power.inc"), resources()):
         (SOURCE / name).write_text(text)

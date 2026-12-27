@@ -16,7 +16,7 @@ static const item_t items[PREF_COUNT]={
     [PREF_TIME]={2,"日期与时间","Date & time"},
     [PREF_FONT]={3,"系统字体","System font"}, [PREF_FULL]={4,"首页强刷","Full refresh on Home"},
     [PREF_RIPPLE]={4,"主页刷新","Main refresh"},
-    [PREF_LOCK_WAIT]={5,"自动休眠锁屏","Auto-lock"}, [PREF_SLEEP]={6,"锁屏后休眠","Sleep after lock"},
+    [PREF_LOCK_WAIT]={5,"自动锁屏","Auto-lock"}, [PREF_SLEEP]={6,"待机方式","Standby mode"},
     [PREF_SHELF]={7,"书架样式","Shelf style"}, [PREF_WALL]={8,"壁纸","Wallpaper"},
     [PREF_SIGNATURE]={10,"状态栏签名","Status signature"},
     [PREF_GESTURES]={16,"手势操作","Gesture controls"},
@@ -303,9 +303,56 @@ void pref_font(mogo_canvas_t *c,bool english,unsigned percent,const pref_fonts_t
     line(c,202,720,236,25,sync?T("仅系统字体","System only"):T("取消","Cancel"),ALIGN_CENTER,15);
     line(c,481,720,236,25,sync?T("同步阅读字体","Use for both"):T("下载并使用","Get and apply"),ALIGN_CENTER,0);
 }
-void pref_timeout(mogo_canvas_t *c,bool english,bool sleep,int count) {
-    line(c,50,229,584,20,sleep?T("锁屏后自动休眠","Sleep after locking"):T("无操作自动锁屏","Lock when idle"),ALIGN_LEFT,15);
+void pref_timeout(mogo_canvas_t *c,bool english,int count) {
+    line(c,50,229,584,20,T("无操作自动锁屏","Lock when idle"),ALIGN_LEFT,15);
     pref_card(c,PREF_WAIT_TOP,count*86);
+}
+
+enum { STANDBY_ROW_H=112, STANDBY_TRACK_Y=PREF_WAIT_TOP+3*STANDBY_ROW_H-4,
+       STANDBY_SEG_X=64, STANDBY_SEG_W=186 };
+
+int pref_standby_hit(int x,int y,unsigned mode) {
+    if (x<36 || x>=648 || y<PREF_WAIT_TOP) return -1;
+    bool timed=standby_minutes(mode)!=0;
+    if (timed && y>=STANDBY_TRACK_Y) {
+        int offset=x-STANDBY_SEG_X;
+        if (y<STANDBY_TRACK_Y+4 || y>=STANDBY_TRACK_Y+56 || offset<0 ||
+            offset>=3*STANDBY_SEG_W || offset%STANDBY_SEG_W>=184) return -1;
+        return STANDBY_10+offset/STANDBY_SEG_W;
+    }
+    int row=(y-PREF_WAIT_TOP)/STANDBY_ROW_H;
+    if (row>=3) return -1;
+    return row==2 && timed?(int)mode:row;
+}
+
+void pref_standby(mogo_canvas_t *c,bool english,unsigned mode) {
+    bool timed=standby_minutes(mode)!=0;
+    const char *names[]={standby_label(STANDBY_OFF,english),standby_label(STANDBY_SLEEP,english),
+                         T("休眠后关机","Sleep then power off")};
+    const char *hints[]={T("锁屏即关机，长按电源键开机","Power off on lock. Hold Power to start."),
+                         T("低功耗待机，短按电源键唤醒","Press Power to wake from sleep."),
+                         T("休眠到时关机，提前唤醒取消计时","Wake before time runs out to cancel.")};
+    line(c,50,229,584,20,T("锁屏后电源策略","After locking"),ALIGN_LEFT,15);
+    pref_card(c,PREF_WAIT_TOP,3*STANDBY_ROW_H+(timed?84:0));
+    for (int i=0;i<3;i++) {
+        int y=PREF_WAIT_TOP+i*STANDBY_ROW_H;
+        if (i) mogo_fill(c,(mogo_rect_t){62,y,560,1},9);
+        ui_line(c,62,y+38,510,44,29,names[i],ALIGN_LEFT,0,15);
+        ui_line(c,62,y+81,510,38,20,hints[i],ALIGN_LEFT,4,15);
+        if ((unsigned)i==(timed?STANDBY_10:mode)) pref_check(c,606,y+56);
+    }
+    if (!timed) return;
+    pill(c,60,STANDBY_TRACK_Y,564,60,18,9);
+    pill(c,61,STANDBY_TRACK_Y+1,562,58,17,12);
+    const char *durations[]={T("10 分钟","10 min"),T("30 分钟","30 min"),T("60 分钟","60 min")};
+    int px=ui_px(23);
+    for (int i=0;i<3;i++) px=ui_fit_px(px,168,42,durations[i]);
+    for (int i=0;i<3;i++) {
+        int x=STANDBY_SEG_X+i*STANDBY_SEG_W;
+        bool active=mode==(unsigned)(STANDBY_10+i);
+        if (active) panel(c,x,STANDBY_TRACK_Y+4,184,52,14,2,4);
+        ui_line_px(c,x+92,STANDBY_TRACK_Y+30,168,42,px,durations[i],ALIGN_CENTER,0,active?15:12,UI_FIT);
+    }
 }
 
 static void radio(mogo_canvas_t *c,int y,bool active) {

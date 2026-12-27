@@ -29,6 +29,7 @@
 #include "net/wlan_service.h"
 #include "app/reader.h"
 #include "app/power_usage.h"
+#include "app/power_dialog.h"
 #include "app/log_view.h"
 #include "app/upgrade_view.h"
 #include "cloud/epd_cloud.h"
@@ -847,7 +848,7 @@ static uint8_t previous_light=30;
 static unsigned settings_tab;
 static bool wifi_from_guide,wifi_from_files;
 static bool in_settings;
-static native_page_t maintenance_parent;
+static power_dialog_t power_dialog;
 static quick_layout_t layout;
 static quick_status_t quick;
 static bool opening,settled;
@@ -876,6 +877,8 @@ touch_scope_t native_touch_scope(void) {
     if (page==N_HOME_VIEW) s=home_touch_scope();
     else {
         s.layer=0x10000u+page;
+        s.blocked=page==N_LOCK;
+        if (page==N_POWER) s.capture=true;
         if (page==N_SETTINGS) { s.tab=3; s.detail=settings_tab; s.session=storage_card_session(); }
         if (page==N_PREF_DETAIL) settings_detail_scope(&s);
         if (page==N_PASSWORD) { s.keys_top=PREF_KEYS_Y; s.layout=ui_keyboard_layout_id(); }
@@ -927,7 +930,8 @@ void native_notice(const char *message)
 }
 void native_redraw(void)
 {
-    if (menu || toast || edge || side_edge || drag.active) tracking=false;
+    if (page==N_POWER) power_dialog=(power_dialog_t){0};
+    if (menu || toast || edge || side_edge || drag.active || page==N_POWER) tracking=false;
     light_drag_finish(&drag,false,&previous_light);
     menu=toast=edge=side_deferred=root_zone=false;
     side_edge=SIDE_NONE;
@@ -939,23 +943,55 @@ void native_redraw(void)
 
 static bool present_cover(native_face_t face,bool first_lock);
 
+static void switch_page(native_page_t next,bool lock_changed)
+{
+    tracking=false;
+    side_edge=SIDE_NONE;
+    side_deferred=root_zone=false;
+    device_log_event(LOG_PAGE_CHANGE,next,page,0);
+    page=next;
+    if (lock_changed) native_input_lock(page==N_LOCK);
+    activity=native_ms();
+    notice[0]=0;
+    native_redraw();
+    native_input_barrier();
+}
+
 void native_open(native_page_t next)
 {
+    /* Keep the base page alive under the power dialog. In particular, cancel
+     * must not close a settings detail, reset a form or lose a gallery page. */
+    if (next==N_POWER) {
+        if (page==N_POWER) return;
+        before_power=page;
+        if (page!=N_LOCK) {
+            home_pause();
+            switch_page(N_POWER,false);
+            return;
+        }
+    } else if (page==N_POWER && before_power!=N_LOCK) {
+        if (next==before_power) {
+            switch_page(next,false);
+            return;
+        }
+        /* Auto-lock and other transitions still clean up the underlying page. */
+        page=before_power;
+    }
     bool entering_lock=next==N_LOCK && page!=N_LOCK;
+    bool leaving_lock=page==N_LOCK && next!=N_LOCK;
     if (page==N_PREF_DETAIL && next!=page) settings_detail_close();
     if (next==N_HOME_VIEW) in_settings=false;
     if (next==N_SETTINGS) {
         if (!in_settings && !home_returning_settings()) settings_tab=0;
         in_settings=true;
     }
-    if ((next==N_USAGE || next==N_UPGRADE || next==N_LOG_VIEW) && page!=N_LOCK)
-        maintenance_parent=page==N_SETTINGS?N_SETTINGS:N_POWER;
     portal_web_select(next==N_WIFI_TRANSFER ? PORTAL_WEB_LAN :
                       next==N_HOTSPOT ? PORTAL_WEB_AP : PORTAL_WEB_OFF);
     if (page==N_PASSWORD && next!=page) wifi_password_close();
     if (next==N_LOCK && page!=N_LOCK && page!=N_POWER)
         before_lock=page==N_PASSWORD?N_WIFI:page==N_PREF_DETAIL?(oobe_blocks_apps()?N_PREF_DETAIL:N_SETTINGS):page;
-    if ((page==N_LOCK)!=(next==N_LOCK)) native_power_lock_changed(next==N_LOCK);
+    bool power_off=false;
+    if (entering_lock || leaving_lock) power_off=native_power_lock_changed(entering_lock);
     if (next==N_USAGE && page!=N_LOCK) {
         usage=(ui_power_selection_t){false,23};
         show_diagnostic=false;
@@ -969,12 +1005,6 @@ void native_open(native_page_t next)
         log_view=device_log_status();
         confirm_clear=false;
         log_checked=native_ms();
-    }
-    if (next==N_POWER && (page==N_USAGE || page==N_LOG_VIEW || page==N_UPGRADE) && maintenance_parent==N_SETTINGS)
-        before_power=before_lock=N_SETTINGS;
-    if (next==N_POWER && page!=N_USAGE && page!=N_LOG_VIEW && page!=N_UPGRADE) {
-        before_power=page==N_PASSWORD?N_WIFI:page==N_PREF_DETAIL?(oobe_blocks_apps()?N_PREF_DETAIL:N_SETTINGS):page;
-        if (before_power!=N_LOCK) before_lock=before_power;
     }
     bool finish_pause=entering_lock && home_pause_begin();
     if (!entering_lock && next!=N_HOME_VIEW) home_pause();
@@ -1012,27 +1042,22 @@ void native_open(native_page_t next)
         }
     }
     if (next==N_PASSWORD && page!=next) wifi_password_open();
-    if (page==N_LOCK && next!=page) native_lock_leave();
+    if (leaving_lock) native_lock_leave();
     if (page==N_LOCK || next==N_LOCK) epd_wave_request_full();
     if (page==N_LOCK || next==N_LOCK) frontlight_set_locked(next==N_LOCK);
-    tracking=false;
-    side_edge=SIDE_NONE;
-    side_deferred=root_zone=false;
-    device_log_event(LOG_PAGE_CHANGE,next,page,0);
-    page=next;
-    activity=native_ms();
-    notice[0]=0;
-    native_redraw();
-    native_input_barrier();
+    switch_page(next,entering_lock || leaving_lock);
     if (entering_lock) {
         /* Keep saves on the UI thread, before any sleep/storage handoff.
          * Even a failed first scan must drain them, then retry normally. */
         english=!strcmp(epd_locale_get(),"en_us");
-        dirty=!present_cover(FACE_STANDBY,true);
+        /* Immediate shutdown owns its own full frame. Leave the lock dirty
+         * for recovery if the board declines or cancels the request. */
+        if (!power_off) dirty=!present_cover(FACE_STANDBY,true);
         if (finish_pause) home_pause_finish();
         if (!system_reset_blocks_apps() && !battery_low_shutdown_requested()) {
             power_history_flush(native_ms());
             device_log_flush();
+            if (power_off && !board_power_pending()) (void)board_power_request(false);
         }
     }
 }
@@ -1052,6 +1077,7 @@ void native_start(mogo_canvas_t *c)
 }
 
 bool epd_lock_active(void) { return page==N_LOCK; }
+bool native_lock_frame_ready(void) { return page==N_LOCK && !dirty && !canvas->dirty.w; }
 void native_unlock(void) { if (page==N_LOCK) native_open(before_lock); }
 bool epd_lock_enter(void)
 {
@@ -1148,12 +1174,12 @@ static void draw(bool background)
         if (saved) memcpy(saved,canvas->bits,MOGO_PIXELS/2);
     }
     if (page!=N_HOME_VIEW) {
-        { uint32_t t0=tab_sub_start(); mogo_fill(canvas,(mogo_rect_t){0,0,WIDTH,HEIGHT},15); tab_sub_stop(CLEAR,t0); }
+        if (page!=N_POWER) { uint32_t t0=tab_sub_start(); mogo_fill(canvas,(mogo_rect_t){0,0,WIDTH,HEIGHT},15); tab_sub_stop(CLEAR,t0); }
         if (page==N_USAGE || page==N_LOG_VIEW || page==N_UPGRADE) {
             home_status_draw(canvas,native_status_sample());
             pref_header(canvas,english,pref_label(page==N_USAGE?PREF_USAGE:page==N_LOG_VIEW?PREF_LOG:PREF_UPGRADE,english));
             if (page!=N_LOG_VIEW || upload.phase==SEND_IDLE) home_nav_draw(canvas,3);
-        } else if (page==N_LIGHT || page==N_POWER || page==N_TRANSFER) {
+        } else if (page==N_LIGHT || page==N_TRANSFER) {
             page_back_icon_at(canvas,34,51);
             text(230,55,648,"mogo",2);
         } else if (page==N_INTRO || page==N_RESET) text(230,55,648,"mogo",2);
@@ -1268,13 +1294,7 @@ static void draw(bool background)
         case N_TRANSFER: sync_hotspot_view(); break;
         case N_PASSWORD: wifi_password_draw(canvas,english); break;
         case N_POWER:
-            row(0,TR("重新启动","Restart"),NULL);
-            row(1,TR("关机","Power off"),NULL);
-            if (before_power!=N_LOCK) {
-                row(2,TR("电源使用情况","Battery usage"),NULL);
-                row(3,TR("日志调试","Diagnostics"),NULL);
-                row(4,TR("系统升级","System update"),epd_ota_has_badge(NULL)?TR("有新版本","Available"):NULL);
-            }
+            power_dialog_draw(canvas,english);
             break;
         case N_UPGRADE: {
             system_info_t device;
@@ -1301,8 +1321,9 @@ static void draw(bool background)
         }
     }
     if (*notice) {
-        mogo_fill(canvas,(mogo_rect_t){24,860,636,78},15);
-        text(46,872,645,notice,1);
+        int y=page==N_POWER?1020:860;
+        mogo_fill(canvas,(mogo_rect_t){24,y,636,78},15);
+        text(46,y+12,645,notice,1);
     }
     if (saved && !dirty && !*notice) mogo_changed_area(canvas,saved);
     if (saved && !dirty && !*notice && native_background_busy()) {
@@ -1614,11 +1635,10 @@ static void tap(point_t p)
         if (page==N_WALLPAPER && ticket_gallery_open) { ticket_gallery_open=false; wall_probe_hero_disk(); dirty=true; return; }
         if (page==N_WIFI && wifi_screen_back()) { dirty=true; return; }
         native_page_t parent=in_settings?N_SETTINGS:N_HOME_VIEW;
-        if (page==N_USAGE || page==N_LOG_VIEW || page==N_UPGRADE) parent=maintenance_parent;
+        if (page==N_USAGE || page==N_LOG_VIEW || page==N_UPGRADE) parent=N_SETTINGS;
         else if (page==N_PASSWORD) parent=N_WIFI;
         else if (page==N_WIFI && wifi_from_guide) parent=N_PREF_DETAIL;
         else if (page==N_WIFI && wifi_from_files) parent=N_WIFI_TRANSFER;
-        else if (page==N_POWER) parent=before_power;
         native_open(parent);
         return;
     }
@@ -1727,12 +1747,6 @@ static void tap(point_t p)
             if (s.hotspot_requested) portal_stop();
             else ok=portal_start()==RT_EOK;
         }
-        break;
-    case N_POWER:
-        if (i==0 || i==1) ok=board_power_request(i==0);
-        else if (i==2 && before_power!=N_LOCK) native_open(N_USAGE);
-        else if (i==3 && before_power!=N_LOCK) native_open(N_LOG_VIEW);
-        else if (i==4 && before_power!=N_LOCK) native_open(N_UPGRADE);
         break;
     default: break;
     }
@@ -1925,6 +1939,7 @@ static void menu_touch(touch_event_t event,point_t p) {
 }
 void native_key(int key,unsigned gesture,uint32_t released)
 {
+    if (page==N_POWER || (page==N_LOCK && key!=1)) return;
     bool held=gesture==RC_HOLD;
     activity=native_ms();
     bool was_menu=menu;
@@ -1936,8 +1951,8 @@ void native_key(int key,unsigned gesture,uint32_t released)
     }
     bool restored=dismiss();
     if (key==1) {
-        if (held && page!=N_POWER) native_open(N_POWER);
-        else if (page==N_LOCK) native_open(before_lock);
+        if (held) native_open(N_POWER);
+        else if (page==N_LOCK) native_unlock();
         else epd_lock_enter();
     } else if (!was_menu && restored && page==N_HOME_VIEW && home_reader_gesture(key,gesture)) {
         return;
@@ -1980,12 +1995,9 @@ static bool perform_edge_back(void) {
     case N_TRANSFER: case N_LIGHT: case N_SHELF_STYLE: case N_QUICK:
         native_open(in_settings?N_SETTINGS:N_HOME_VIEW);
         return true;
-    case N_POWER:
-        native_open(before_power);
-        return true;
     case N_USAGE:
         if (show_diagnostic) { show_diagnostic=false; dirty=true; return true; }
-        native_open(maintenance_parent);
+        native_open(N_SETTINGS);
         return true;
     case N_LOG_VIEW:
         if (upload.phase==SEND_ACTIVE) return false;
@@ -1996,7 +2008,7 @@ static bool perform_edge_back(void) {
             return true;
         }
         if (confirm_clear) { confirm_clear=false; dirty=true; return true; }
-        native_open(maintenance_parent);
+        native_open(N_SETTINGS);
         return true;
     case N_UPGRADE: {
         epd_ota_snapshot_t current;
@@ -2004,7 +2016,7 @@ static bool perform_edge_back(void) {
         if (confirm_install) { confirm_install=false; dirty=true; return true; }
         if (current.state==EPD_OTA_CHECKING || current.state==EPD_OTA_DOWNLOADING ||
             current.state==EPD_OTA_VERIFYING || current.state==EPD_OTA_REBOOTING) return false;
-        native_open(maintenance_parent);
+        native_open(N_SETTINGS);
         return true;
     }
     default:
@@ -2021,8 +2033,49 @@ static uint8_t side_edge_for(point_t p) {
     if (p.x>=WIDTH-margin) return SIDE_RIGHT;
     return SIDE_NONE;
 }
+static void power_touch(touch_event_t event,point_t p)
+{
+    power_action_t old=power_dialog.target,action=POWER_NONE;
+    if (event==N_DOWN) {
+        if (dirty || *notice || canvas->dirty.w || board_power_pending()) return;
+        tracking=true;
+        power_dialog_press(&power_dialog,p.x,p.y);
+    } else if (!tracking || event==N_HOLD) return;
+    else if (event==N_CANCEL) {
+        tracking=false;
+        power_dialog.target=POWER_NONE;
+    } else {
+        tracking=event!=N_UP;
+        action=power_dialog_move(&power_dialog,p.x,p.y,!tracking);
+    }
+    if (action==POWER_CANCEL) {
+        native_open(before_power);
+        return;
+    }
+    if (action!=POWER_NONE) {
+        power_button_draw(canvas,action,POWER_BUSY_VIEW,english);
+        (void)native_present_button(canvas);
+        native_input_clear();
+        if (!board_power_request(action==POWER_RESTART)) {
+            native_redraw();
+            native_notice(TR("操作失败，请检查设备状态","Operation failed"));
+        }
+        return;
+    }
+    if (old==power_dialog.target) return;
+    if (old!=POWER_NONE) power_button_draw(canvas,old,POWER_IDLE_VIEW,english);
+    if (power_dialog.target!=POWER_NONE) power_button_draw(canvas,power_dialog.target,POWER_PRESSED_VIEW,english);
+    if (!native_present_button(canvas)) native_redraw();
+}
+
 void native_touch(touch_event_t event,point_t p)
 {
+    if (page==N_LOCK) return;
+    if (page==N_POWER) {
+        activity=native_ms();
+        power_touch(event,p);
+        return;
+    }
     if (page==N_HOME_VIEW && home_reader_locked() && event!=N_CANCEL) return;
     activity=native_ms();
     if (event==N_DOWN) {
@@ -2145,8 +2198,7 @@ void native_touch(touch_event_t event,point_t p)
     }
     else if (event==N_UP) {
         int target_tab=page==N_SETTINGS?pref_swipe(settings_tab,origin.x,origin.y,p.x,p.y):-1;
-        if (page==N_LOCK && origin.y-p.y>100) native_open(before_lock);
-        else if (page==N_PREF_DETAIL) {
+        if (page==N_PREF_DETAIL) {
             if (!*notice) { settings_detail_touch(origin,p); dirty=true; }
         }
         else if (file_transfer_page(page)) {
@@ -2206,6 +2258,7 @@ void native_pages_process(void)
     unsigned timeout=ui_settings_lock_timeout_ms();
     if (!tracking && page!=N_LOCK && page!=N_RESET && page!=N_INTRO && !oobe_blocks_apps() && timeout &&
         native_elapsed(activity)>=timeout) epd_lock_enter();
+    if (board_power_pending()) return;
     if (toast && native_elapsed(toast_at)>=1200) dismiss();
     if ((menu || drag.active) && (system_reset_blocks_apps() || storage_release_requested())) {
         native_redraw();

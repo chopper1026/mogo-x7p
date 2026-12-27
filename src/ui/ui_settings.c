@@ -1,5 +1,6 @@
 #include "ui_settings_internal.h"
 #include "ui_settings.h"
+#include "standby.h"
 #include "ui_scale.h"
 #include "platform/epd_i18n.h"
 #include "ui_settings_store.h"
@@ -17,7 +18,6 @@
 #include <string.h>
 
 static const unsigned timeout_minutes[] = {1, 3, 5, 10, 15, 0};
-static const unsigned sleep_minutes[] = {1, 5, 15, 30, 60, 0};
 static const unsigned refresh_counts[] = {UI_FULL_REFRESH_COUNTS};
 static const unsigned font_sizes[] = {UI_READING_FONT_SIZES};
 
@@ -38,7 +38,7 @@ static const ui_setting_t settings[UI_SETTING_COUNT] = {
     [UI_SETTING_MARGIN] = SETTING_CHOICE(UI_READING_LAYOUT_STEPS),
     [UI_SETTING_ENCODING] = SETTING_CHOICE(3),
     [UI_SETTING_UI_SCALE] = SETTING_CHOICE(UI_SCALE_COUNT),
-    [UI_SETTING_SYSTEM_SLEEP] = SETTING_CHOICE(6),
+    [UI_SETTING_SYSTEM_SLEEP] = SETTING_CHOICE(STANDBY_COUNT),
     [UI_SETTING_NAVIGATION] = SETTING_CHOICE(2),
     [UI_SETTING_READER_APPEARANCE] = SETTING_CHOICE(UI_READER_APPEARANCE_COUNT),
     [UI_SETTING_SIDE_KEY_UP] = SETTING_CHOICE(UI_SIDE_KEY_ACTION_COUNT),
@@ -56,7 +56,7 @@ static const ui_setting_t settings[UI_SETTING_COUNT] = {
     [UI_SETTING_LINE_SPACING] = UI_READING_LINE_DEFAULT, \
     [UI_SETTING_MARGIN] = UI_READING_MARGIN_DEFAULT, \
     [UI_SETTING_UI_SCALE] = UI_SCALE_STANDARD, \
-    [UI_SETTING_SYSTEM_SLEEP] = 0, \
+    [UI_SETTING_SYSTEM_SLEEP] = STANDBY_SLEEP, \
     [UI_SETTING_NAVIGATION] = 1, \
     [UI_SETTING_READER_APPEARANCE] = UI_READER_GUIDE_DOTTED, \
     [UI_SETTING_SIDE_KEY_UP] = UI_SIDE_KEY_VOLUME_UP, \
@@ -148,9 +148,7 @@ const char *ui_settings_option(ui_setting_id_t id, unsigned index)
         EPD_FMT_platform_minutes(value, sizeof(value), timeout_minutes[index]);
         return value;
     case UI_SETTING_SYSTEM_SLEEP:
-        if (!sleep_minutes[index]) return epd_get_str(settings_config_never);
-        EPD_FMT_platform_minutes(value, sizeof(value), sleep_minutes[index]);
-        return value;
+        return standby_label(index, !strcmp(epd_locale_get(), "en_us"));
     case UI_SETTING_FULL_REFRESH: return refresh_text(refresh_counts[index]);
     case UI_SETTING_FONT_SIZE:
         snprintf(value, sizeof(value), "%upx", font_sizes[index]);
@@ -401,5 +399,6 @@ unsigned ui_settings_lock_timeout_ms(void)
 
 unsigned ui_settings_sleep_timeout_ms(void)
 {
-    return sleep_minutes[selected[UI_SETTING_SYSTEM_SLEEP]] * 60000u;
+    /* Back off after interrupted preparation. The first attempt is immediate. */
+    return 1000u;
 }

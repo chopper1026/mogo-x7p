@@ -14,6 +14,7 @@ bool native_font_init(void);
 int glyph(mogo_canvas_t *,int,int,uint32_t,unsigned,int,int);
 bool native_present(mogo_canvas_t *);
 bool native_present_partial(mogo_canvas_t *);
+bool native_present_button(mogo_canvas_t *);
 /* UI thread only. Use the swipe direction for one destination frame.
  * Pass zero at the end of the input iteration, even if no frame was drawn. */
 void native_gesture_swipe(int dx);
@@ -99,6 +100,7 @@ bool native_busy(void);
 void native_redraw(void);
 typedef enum { FACE_STANDBY, FACE_SHUTDOWN, FACE_LOW_BATTERY } native_face_t;
 bool native_cover(native_face_t face);
+bool native_lock_frame_ready(void);
 bool native_wallpaper_render(mogo_canvas_t *canvas,native_face_t face,bool english);
 bool native_wallpaper_preview(mogo_canvas_t *canvas,mogo_rect_t area,uint8_t mode);
 bool native_wallpaper_preview_ex(mogo_canvas_t *canvas,mogo_rect_t area,uint8_t mode,
@@ -131,5 +133,5 @@ void native_touch(touch_event_t event,point_t p);
 void native_pages_process(void);
 void native_start(mogo_canvas_t *canvas);
 void native_unlock(void);
-void native_consume_wake(void);
-void native_clear_wake(void);
+void native_input_lock(bool locked);
+void native_power_confirm_wake(void);
