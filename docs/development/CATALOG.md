@@ -40,6 +40,7 @@
 - [docs/development/assets/20261223-x7p-turn-overlap/samples.csv](assets/20261223-x7p-turn-overlap/samples.csv)
 - [docs/development/assets/20261223-x7p-turn-steady/samples.csv](assets/20261223-x7p-turn-steady/samples.csv)
 - [docs/development/assets/20261223-x7p-turn-trace/samples.csv](assets/20261223-x7p-turn-trace/samples.csv)
+- [docs/ota/0.1.1-beta.4.txt](../ota/0.1.1-beta.4.txt)
 
 ## 计划与探索
 
@@ -77,6 +78,7 @@
 - [docs/development/assets/20261226-x7p-light-lock-font/](assets/20261226-x7p-light-lock-font)（2 项）
 - [docs/development/assets/20261226-x7p-page-curl/](assets/20261226-x7p-page-curl)（2 项）
 - [docs/development/assets/20261227-x7p-highlights/highlights.png](assets/20261227-x7p-highlights/highlights.png)
+- [docs/development/assets/20261227-x7p-ota/upgrade.png](assets/20261227-x7p-ota/upgrade.png)
 - [docs/development/assets/20261227-x7p-power-dialog/power-dialog.png](assets/20261227-x7p-power-dialog/power-dialog.png)
 - [docs/development/assets/20261227-x7p-reader-paper/tools.png](assets/20261227-x7p-reader-paper/tools.png)
 - [docs/development/assets/20261227-x7p-standby/standby.png](assets/20261227-x7p-standby/standby.png)
@@ -201,6 +203,8 @@
 - [docs/development/validation/20261226-x7p-shelf-return.md](validation/20261226-x7p-shelf-return.md)
 - [docs/development/validation/20261227-x7p-highlights.md](validation/20261227-x7p-highlights.md)
 - [docs/development/validation/20261227-x7p-night.md](validation/20261227-x7p-night.md)
+- [docs/development/validation/20261227-x7p-ota.md](validation/20261227-x7p-ota.md)
+- [docs/development/validation/20261227-x7p-ota2.md](validation/20261227-x7p-ota2.md)
 - [docs/development/validation/20261227-x7p-power-dialog.md](validation/20261227-x7p-power-dialog.md)
 - [docs/development/validation/20261227-x7p-reader-paper.md](validation/20261227-x7p-reader-paper.md)
 - [docs/development/validation/20261227-x7p-standby.md](validation/20261227-x7p-standby.md)
@@ -326,6 +330,8 @@
 - [docs/development/changes/20261227-x7p-beta4.md](changes/20261227-x7p-beta4.md)
 - [docs/development/changes/20261227-x7p-highlights.md](changes/20261227-x7p-highlights.md)
 - [docs/development/changes/20261227-x7p-night.md](changes/20261227-x7p-night.md)
+- [docs/development/changes/20261227-x7p-ota.md](changes/20261227-x7p-ota.md)
+- [docs/development/changes/20261227-x7p-ota2.md](changes/20261227-x7p-ota2.md)
 - [docs/development/changes/20261227-x7p-power-dialog.md](changes/20261227-x7p-power-dialog.md)
 - [docs/development/changes/20261227-x7p-reader-paper.md](changes/20261227-x7p-reader-paper.md)
 - [docs/development/changes/20261227-x7p-standby.md](changes/20261227-x7p-standby.md)

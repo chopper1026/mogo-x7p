@@ -306,7 +306,8 @@ def main():
         dfu_bin = bins / "dfu.bin"
         ftab_bin = bins / "ftab.bin"
         dfu_bin.write_bytes(b"mogo-x7p-dfu-v2\0pair_version\0version_code\0" + b"DFU-LOADER-" * 200)
-        table = bytearray(1024)
+        table = bytearray(0x1004)
+        struct.pack_into("<I", table, 0x1000, dfu_bin.stat().st_size)
         for offset in (0x44, 0x84):
             struct.pack_into("<3I", table, offset, 0x12020000, 0x600000, 0x12020000)
         ftab_bin.write_bytes(table)
@@ -352,11 +353,11 @@ def main():
         head, _ = run_host(exe, env, "open", tf, "0:/unsigned_main.zip", pub_hex)
         assert int(head["rc"]) == -9, head
 
-        # Unsigned ftab/dfu MUST be rejected (-9 DFU_PACKAGE_SIGNATURE)
-        unsigned_ftab = tf / "unsigned_ftab.zip"
-        package_dfu.package_dfu(unsigned_ftab, PTAB, {**paths, "dfu": dfu_bin, "ftab": ftab_bin})
-        head, _ = run_host(exe, env, "open", tf, "0:/unsigned_ftab.zip", pub_hex)
-        assert int(head["rc"]) == -9, head
+        try:
+            package_dfu.package_dfu(tf/"unsigned_ftab.zip", PTAB, dict(paths,dfu=dfu_bin,ftab=ftab_bin))
+            raise AssertionError("Packager accepted unsigned loader migration")
+        except ValueError as err:
+            assert "signed package" in str(err)
 
         # Signed 6-target package succeeds, stages cleanly, and orders ftab LAST (target=5)
         signed_all = tf / "signed_all.zip"
@@ -375,6 +376,105 @@ def main():
         assert (stage_dir / "DFU.BIN").read_bytes() == dfu_bin.read_bytes()
         assert (stage_dir / "FTAB.BIN").read_bytes() == ftab_bin.read_bytes()
         run_host(exe, env, "cleanup", tf, "0:/signed_all.zip")
+
+        # Simulate a stripped signature even though the packager refuses this combination.
+        with zipfile.ZipFile(signed_all) as src, zipfile.ZipFile(tf/"unsigned_ftab.zip","w") as dst:
+            for name in src.namelist():
+                if name not in ("manifest.json","manifest.sig"):
+                    dst.writestr(name,src.read(name))
+            obj=json.loads(src.read("manifest.json"))
+            obj["format_version"]=1
+            del obj["version_code"]
+            dst.writestr("manifest.json",json.dumps(obj))
+        for public in ("",pub_hex):
+            head,_=run_host(exe,env,"open",tf,"0:/unsigned_ftab.zip",public)
+            assert int(head["rc"])==-9,head
+
+        # Exercise the release policy with a non-contiguous set of changed targets.
+        from x7p_release import build_ota, signed_feed, previous_images, USB_NAMES, check
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.exceptions import InvalidSignature
+        key = Ed25519PrivateKey.from_private_bytes(seed)
+        boot = bins / "bootloader.bin"
+        boot.write_bytes(b"boot")
+        source = dict(paths, dfu=dfu_bin, ftab=ftab_bin, bootloader=boot)
+        base = {name:path.read_bytes() for name,path in source.items()}
+        usb = work / "mogo-x7p-0.1.1-beta.4-usb.zip"
+        with zipfile.ZipFile(usb, "w") as z:
+            for name, target in USB_NAMES.items():
+                z.writestr(Path(check.TARGETS[target]).name,base[name])
+        wire = signed_feed(key,"0.1.1-beta.4",{},b"ota",usb.read_bytes(),"a"*40,"notes")
+        feed = work/"update.json"
+        feed.write_bytes(wire)
+        assert previous_images(work,key.public_key(),10134)==base
+        feed.write_bytes(wire.replace(b"notes",b"other"))
+        try:
+            previous_images(work,key.public_key(),10134)
+            raise AssertionError("Accepted changed baseline feed")
+        except InvalidSignature:
+            pass
+        feed.write_bytes(wire)
+        usb.write_bytes(usb.read_bytes()+b"bad")
+        try:
+            previous_images(work,key.public_key(),10134)
+            raise AssertionError("Accepted changed USB archive")
+        except ValueError:
+            pass
+        full = tf / "public.zip"
+        for field in ("dfu","ftab",None):
+            previous = {**base,field:b"old"} if field else base
+            sizes, compact = build_ota(full,source,previous,priv_pem,key,refresh_loader=not field)
+            assert compact is None and list(sizes)==list(package_dfu.TARGETS)
+            head, _ = run_host(exe,env,"prepare",tf,"0:/public.zip",pub_hex)
+            assert int(head["rc"])==0 and int(head["count"])==6
+        for wrong in ("bootloader","table","missing"):
+            try:
+                if wrong=="bootloader":
+                    build_ota(full,source,dict(base,bootloader=b"old"),priv_pem,key)
+                elif wrong=="table":
+                    bad = bins/"bad.bin"
+                    bad.write_bytes(table[:0x1000]+bytes(4))
+                    build_ota(full,dict(source,ftab=bad),base,priv_pem,key)
+                else:
+                    package_dfu.package_dfu(full,PTAB,dict(paths,dfu=dfu_bin),sign_key=priv_pem)
+                raise AssertionError(wrong)
+            except ValueError:
+                pass
+        installed = tf/"installed"
+        installed.mkdir()
+        small = tf/"compact.zip"
+        for mask in (1,3,5,7,9,11,13,15):
+            previous = dict(base)
+            omitted = []
+            for i,n in enumerate(package_dfu.COMPANIONS,1):
+                if mask & (1<<i):
+                    previous[n]=b"old"
+                else:
+                    omitted.append(n)
+                (installed/(n+".bin")).write_bytes(previous[n])
+            sizes, compact = build_ota(full,source,previous,priv_pem,key)
+            assert len(sizes)==4
+            head,_=run_host(exe,env,"prepare",tf,"0:/public.zip",pub_hex)
+            assert int(head["rc"])==0 and int(head["count"])==4
+            if mask==15:
+                assert compact is None
+                continue
+            assert compact["mask"]==mask
+            expected = b"".join(base[n] for n in [*omitted,"dfu","ftab"])
+            assert compact["base"]==hashlib.sha256(expected).hexdigest()
+            small.write_bytes(full.read_bytes()[:compact["prefix"]]+bytes.fromhex(compact["tail"]))
+            digest = hashlib.sha256(small.read_bytes()).hexdigest()
+            assert compact["sha256"]==digest
+            key.public_key().verify(bytes.fromhex(compact["sig"]),digest.encode())
+            head,_=run_host(exe,env,"prepare",tf,"0:/compact.zip",pub_hex)
+            assert int(head["rc"])==0 and int(head["count"])==bin(mask).count("1"),head
+            for i,n in enumerate(("MAIN","RES","ACPU","WAVE")):
+                assert (stage_dir/(n+".BIN")).exists()==bool(mask & (1<<i))
+            (installed/(omitted[0]+".bin")).write_bytes(bytes(len(base[omitted[0]])))
+            head,_=run_host(exe,env,"prepare",tf,"0:/compact.zip",pub_hex)
+            assert int(head["rc"])==-5 and not list(stage_dir.glob("*.BIN")),head
+        run_host(exe,env,"cleanup",tf,"0:/public.zip")
+        print("PASS previous release authentication, paired migration, compact ZIP subsets and installed mismatches")
 
         # Re-sign fixture metadata to distinguish policy rejection from signature errors.
         with zipfile.ZipFile(signed_all) as zin:

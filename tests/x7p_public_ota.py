@@ -4,11 +4,12 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'tools'))
-from x7p_release import signed_feed
+from x7p_release import signed_feed, release_notes
 
 
 def verify(wire, public):
@@ -39,6 +40,8 @@ int main(int argc, char **argv) {
             return subprocess.run([exe,public],input=data,capture_output=True)
         result = run(wire)
         assert result.returncode == 0 and json.loads(result.stdout) == json.loads(wire)['signed']
+        if b'"changelog":"' in wire:
+            assert run(wire.replace(b'"changelog":"', b'"changelog":"!')).returncode != 0
         for bad in (wire.replace(b'mogo-x7p', b'mogo-zzz'), wire[:100], wire+b'!', b'{}'):
             assert run(bad).returncode != 0
 
@@ -48,8 +51,17 @@ if __name__ == '__main__':
         verify(Path(sys.argv[1]).read_bytes(), (root/'tools/x7p_beta.pub').read_text().strip())
     else:
         k = Ed25519PrivateKey.generate()
-        wire = signed_feed(k, '0.1.1-beta.1', {}, b'ota', b'usb', 'a'*40)
+        for invalid in ('', '   ', 'a\x00b', '字'*128):
+            with patch.object(Path, 'read_text', return_value=invalid):
+                try:
+                    release_notes('0.1.1-beta.4')
+                except ValueError:
+                    continue
+                raise AssertionError('Invalid release notes accepted')
+        notes = release_notes('0.1.1-beta.4')
+        wire = signed_feed(k, '0.1.1-beta.4', {}, b'ota', b'usb', 'a'*40, notes)
         verify(wire, k.public_key().public_bytes_raw().hex())
         offer = json.loads(wire)['signed']['ota']
-        assert offer['version_code'] == 10130
+        assert offer['changelog'] == notes and len(notes.encode()) <= 383
+        assert offer['version_code'] == 10133
         k.public_key().verify(bytes.fromhex(offer['package_sig']), offer['package_sha256'].encode())

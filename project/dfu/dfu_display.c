@@ -7,6 +7,7 @@
 #include "dfu_display.h"
 #include "dfu_board.h"
 #include "dfu_font.h"
+#include "dfu_labels.h"
 #include "dfu_waveform_data.h"
 #include "bsp_epd_pmic.h"
 
@@ -530,6 +531,21 @@ void dfu_display_text(int x, int y, const char *text)
             x = start_x;
             y += DFU_DISPLAY_LINE_HEIGHT;
             continue;
+        }
+        if (character >= 0xe0 && character < 0xf0 && text[0] && text[1])
+        {
+            bool found = false;
+            for (unsigned i = 0; i < sizeof(dfu_labels)/sizeof(dfu_labels[0]); ++i)
+            {
+                if (memcmp(text - 1, dfu_labels[i].utf8, 3)) continue;
+                for (unsigned row = 0; row < 28; ++row)
+                    for (unsigned col = 0; col < 28; ++col)
+                        if (dfu_labels[i].rows[row] & (1u << col))
+                            dfu_display_rect(x + col, y + row, 1, 1, true);
+                found = true;
+                break;
+            }
+            if (found) { text += 2; x += 28; continue; }
         }
         if (character >= 0x80)
         {

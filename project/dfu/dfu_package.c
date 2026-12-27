@@ -685,9 +685,9 @@ static dfu_package_result_t manifest_parse(dfu_package_t *package, bool signed_o
         switch (field)
         {
         case 0:
-            if (!json_uint(&p, &version) || (version != 1u && version != 2u))
+            if (!json_uint(&p, &version) || (version < 1u || version > 3u))
                 return DFU_PACKAGE_MANIFEST;
-            if (version == 2u && !signed_ok) return DFU_PACKAGE_SIGNATURE;
+            if (version >= 2u && !signed_ok) return DFU_PACKAGE_SIGNATURE;
             break;
         case 1:
             if (!json_string(&p, id, sizeof(id))) return DFU_PACKAGE_MANIFEST;
@@ -729,13 +729,18 @@ static dfu_package_result_t manifest_parse(dfu_package_t *package, bool signed_o
     json_space(&p);
     if (*p) return DFU_PACKAGE_MANIFEST;
 
-    /* Font-only repair uses its own request path, never a partial ZIP. */
-    const unsigned required = (1u << DFU_TARGET_MAIN) | (1u << DFU_TARGET_RESOURCES) |
-                              (1u << DFU_TARGET_ACPU) | (1u << DFU_TARGET_WAVEFORM);
-    if ((seen_targets & required) != required) return DFU_PACKAGE_LAYOUT_MISMATCH;
+    const unsigned classic = (1u << DFU_TARGET_DFU) - 1u;
+    if (version == 3u)
+    {
+        /* Signed compact packages always carry main, never change the boot chain. */
+        if (!(seen_targets & (1u << DFU_TARGET_MAIN)) || (seen_targets & ~classic) ||
+            seen_targets == classic) return DFU_PACKAGE_LAYOUT_MISMATCH;
+    }
+    else if (seen_targets != classic && seen_targets != DFU_TARGET_MASK)
+        return DFU_PACKAGE_LAYOUT_MISMATCH;
     package->signed_manifest = signed_ok ? 1u : 0u;
     if (!(seen & (1u << 5)) || migrate_cfg) return DFU_PACKAGE_LAYOUT_MISMATCH;
-    if (signed_ok && (version != 2u || !dfu_version_allowed(package->version_code)))
+    if (signed_ok && (version < 2u || !dfu_version_allowed(package->version_code)))
         return DFU_PACKAGE_VERSION;
     if (!signed_ok && package->version_code) return DFU_PACKAGE_MANIFEST;
 
@@ -845,7 +850,23 @@ static dfu_package_result_t prepare_staging(const dfu_package_t *package)
     return required <= free_clusters ? DFU_PACKAGE_OK : DFU_PACKAGE_NO_SPACE;
 }
 
-/* The four mandatory images are first, in target order after manifest_parse. */
+/* Recheck every omitted companion against the new main before any erase.
+ * Use the scratch buffer only after main inflation has finished. */
+static dfu_package_result_t check_installed(unsigned target, uint32_t size, uint32_t expected)
+{
+    if (!size || size > targets[target].capacity) return DFU_PACKAGE_RANGE;
+    uint32_t crc = 0;
+    for (uint32_t offset = 0; offset < size;)
+    {
+        uint32_t n = size - offset;
+        if (n > sizeof(work.input)) n = sizeof(work.input);
+        if (!dfu_flash_read(targets[target].address + offset, work.input, n)) return DFU_PACKAGE_IO;
+        crc = dfu_crc32(crc, work.input, n);
+        offset += n;
+    }
+    return crc == expected ? DFU_PACKAGE_OK : DFU_PACKAGE_LAYOUT_MISMATCH;
+}
+
 static dfu_package_result_t extract_main(const dfu_package_t *package, extract_output_t *out)
 {
     uint8_t binding[BINDING_BYTES] = {0};
@@ -864,8 +885,13 @@ static dfu_package_result_t extract_main(const dfu_package_t *package, extract_o
     for (unsigned i = 1; i <= 3; ++i)
     {
         const uint8_t *pair = binding + 16 + (i - 1) * 8;
-        if (read_le32(pair) != package->images[i].size ||
-            read_le32(pair + 4) != package->images[i].crc32)
+        const zip_entry_t *entry = work.image_entries[i];
+        if (!entry)
+        {
+            result = check_installed(i, read_le32(pair), read_le32(pair + 4));
+            if (result != DFU_PACKAGE_OK) return result;
+        }
+        else if (read_le32(pair) != entry->size || read_le32(pair + 4) != entry->crc)
             return DFU_PACKAGE_LAYOUT_MISMATCH;
     }
     return DFU_PACKAGE_OK;

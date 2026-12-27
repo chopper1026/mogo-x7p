@@ -168,6 +168,20 @@ static void flash_reset(void)
 
 bool dfu_flash_read(uint32_t address, void *data, size_t size)
 {
+    static const uint32_t base[] = {BUILTIN_RESOURCE_START_ADDR, DFU_ACPU_FLASH_START_ADDR,
+                                    CUSTOM_EPD_WAVE_TABLE_START_ADDR};
+    static const uint32_t limit[] = {BUILTIN_RESOURCE_SIZE, DFU_ACPU_FLASH_SIZE, CUSTOM_EPD_WAVE_TABLE_SIZE};
+    static const char *const files[] = {"resources.bin", "acpu.bin", "waveform.bin"};
+    for (unsigned i=0; i<3; ++i) {
+        if (address < base[i] || size > limit[i] || address-base[i] > limit[i]-size) continue;
+        char path[768];
+        snprintf(path,sizeof(path),"%s/installed/%s",tf_root,files[i]);
+        FILE *f=fopen(path,"rb");
+        if (!f) return false;
+        bool ok=!fseek(f,(long)(address-base[i]),SEEK_SET) && fread(data,1,size,f)==size;
+        fclose(f);
+        return ok;
+    }
     if (address==HCPU_FLASH_CODE_START_ADDR+DFU_VERSION_OFFSET && size==sizeof(installed)) {
         memcpy(data,&installed,size);
         return true;
@@ -240,6 +254,19 @@ static void test_records(void)
     CHECK(!x7p_auto_due(true, 1800043199, 1800000000));
     CHECK(x7p_auto_due(true, 1800043200, 1800000000));
     CHECK(x7p_auto_due(true, 1800000000, 1800043200));
+    CHECK(x7p_range_matches("bytes 123-199/200",123,200));
+    CHECK(!x7p_range_matches("bytes 122-199/200",123,200));
+    CHECK(!x7p_range_matches("bytes 123-198/200",123,200));
+    CHECK(!x7p_range_matches("bytes 123-199/201",123,200));
+    CHECK(!x7p_range_matches("bytes 0-199/200",0,200));
+    CHECK(x7p_download_retry(0,0,false,false,false));
+    CHECK(x7p_download_retry(1,206,false,false,false));
+    CHECK(x7p_download_retry(2,503,false,false,false));
+    CHECK(!x7p_download_retry(3,503,false,false,false));
+    CHECK(!x7p_download_retry(1,401,false,false,false));
+    CHECK(!x7p_download_retry(1,206,false,false,true));
+    CHECK(!x7p_download_retry(1,0,true,false,false));
+    CHECK(!x7p_download_retry(1,200,false,true,false));
     CHECK(!x7p_install_power(false, false, true, 29));
     CHECK(!x7p_install_power(false, false, false, 80));
     CHECK(x7p_install_power(false, false, true, 30));
@@ -268,6 +295,11 @@ static void test_records(void)
     CHECK(!x7p_space_available(UINT64_MAX, 4096, UINT64_MAX, 0, sizes));
     sizes[1] = 0;
     CHECK(!x7p_space_available(UINT64_MAX, 4096, 8192, 0, sizes));
+
+    CHECK(x7p_cache_file("ota_10133.compact.zip.part") && x7p_cache_file("ota_3.compact.zip"));
+    CHECK(x7p_download_space(10*4096,4096,8192,0,sizes,true));
+    sizes[4]=1;
+    CHECK(!x7p_download_space(UINT64_MAX,4096,8192,0,sizes,true));
 
     /* A font-only update may fill exactly its slot, never the next sector. */
     system_font_header_t header = {

@@ -70,7 +70,7 @@
 
 ## 遇到这些文件先暂停清理
 
-- **升级与恢复**　`/.mogo-x7p/ota-v2/ota_数字.zip` 及 `.zip.part` 用于升级和续传。`/X7PDFU2/` 可有 `MAIN.BIN`、`RES.BIN`、`ACPU.BIN`、`WAVE.BIN`、`SYSFONT.BIN`，加载器还定义了 `DFU.BIN`、`FTAB.BIN`。升级、暂停下载、安装或恢复期间不要移动或删除。正常启动且确认没有待处理任务后，只清理确认废弃的下载包和空目录。暂存目录仍有镜像时先核实恢复状态。
+- **升级与恢复**　`/.mogo-x7p/ota-v2/ota_数字.zip` 和 `ota_数字.compact.zip` 分别保存完整包和精简包，文件名追加 `.part` 用于断点续传。`/X7PDFU2/` 可有 `MAIN.BIN`、`RES.BIN`、`ACPU.BIN`、`WAVE.BIN`、`SYSFONT.BIN`，配套迁移时还会出现 `DFU.BIN`、`FTAB.BIN`。升级、暂停下载、安装或恢复期间不要移动或删除。正常启动且确认没有待处理任务后，只清理确认废弃的下载包和空目录。暂存目录仍有镜像时先核实恢复状态。
 - **中断写入**　`.tmp`、`.old`、主题的 `.bin.part`、字体的 `/fonts/.lxgw-*.part`、上传目标旁的 `.portal-upload-*` 和 `.portal-backup-*` 可能是未完成的写入或旧副本。正式文件缺失时，固件可能用 `.old` 恢复。先备份并核对正式文件，不要按后缀批量删。
 - **兼容和自备资源**　`/.epd/fonts/` 是平台字体导入服务的路径，可含编号 TTF 和 `.incoming.ttf`。当前普通传字体写入 `/fonts/`。相册、字体和词典功能还会查找 `/images/`、`/assets/fonts/`、`/dictionaries/`，浏览不会创建它们。
 - **其他来源**　当前固件未启用旧收件模块，`/.mogo-x7p/inbox/` 可能是旧文件。其他机型数据、`/EPDDFU/`、电脑生成的隐藏目录和清单外项目要单独核实，不能仅凭名字认作可删缓存。

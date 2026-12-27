@@ -148,7 +148,8 @@ def add_image(archive, target, path, partition, expected):
             expected.update(zip(COMPANIONS, zip(words[::2], words[1::2])))
         elif target in COMPANIONS and expected.get(target) != (len(data), zlib.crc32(data)):
             raise ValueError(f"{target} does not match the HCPU companion descriptor")
-        archive.writestr(name, data)
+        # Identical local records let the signed compact ZIP reuse the full ZIP prefix.
+        archive.writestr(zipfile.ZipInfo(name), data, compress_type=archive.compression)
         if source.read(1) or os.fstat(source.fileno()).st_mtime_ns != initial.st_mtime_ns:
             raise ValueError(f"Image changed while packaging: {path}")
 
@@ -260,16 +261,37 @@ def sign_ed25519(priv_pem_path: Path, message: bytes) -> bytes:
     return key.sign(message)
 
 
-def package_dfu(output, ptab, images, *, store=False, sign_key=None, migrate_flash_config=False):
+def package_dfu(output, ptab, images, *, store=False, sign_key=None, migrate_flash_config=False,
+                partial=False, prefix=()):
     if not images or images.keys() - TARGETS.keys():
         raise ValueError("Select at least one supported upgrade target")
     if output.resolve() in {Path(p).resolve() for p in (ptab, sign_key, *images.values()) if p}:
         raise ValueError("The output path must differ from the partition table and inputs")
 
-    if not {"main", *COMPANIONS}.issubset(images):
+    classic = {"main", *COMPANIONS}
+    if partial:
+        if not sign_key or "main" not in images or not images.keys() < classic:
+            raise ValueError("Compact DFU requires signed main and a strict subset of companions")
+    elif not classic.issubset(images):
         raise ValueError("X7P requires main, resources, acpu and waveform together")
     partitions = read_targets(ptab)
-    manifest = {"format_version": 2 if sign_key else 1, "board": BOARD, "layout": LAYOUT,
+    for name, path in images.items():
+        if path.stat().st_size > partitions[name][1]:
+            raise ValueError(f"{name} exceeds partition capacity")
+    if ("dfu" in images) != ("ftab" in images):
+        raise ValueError("DFU and ftab must be updated together")
+    if "dfu" in images:
+        if not sign_key:
+            raise ValueError("DFU and ftab require a signed package")
+        table = images["ftab"].read_bytes()
+        if len(table) < 0x1004 or struct.unpack_from("<I", table, 0x1000)[0] != images["dfu"].stat().st_size:
+            raise ValueError("ftab DFU length mismatch")
+    order = [t for t in TARGETS if t in images]
+    if prefix:
+        if not set(prefix) <= images.keys() or "main" not in prefix or not set(prefix) <= classic:
+            raise ValueError("Invalid compact prefix")
+        order.sort(key=lambda t: t not in prefix)
+    manifest = {"format_version": 3 if partial else 2 if sign_key else 1, "board": BOARD, "layout": LAYOUT,
                 "pair_version": PAIR_VERSION}
     if migrate_flash_config:
         raise ValueError("X7P keeps its data volume and does not migrate factory service settings")
@@ -283,7 +305,7 @@ def package_dfu(output, ptab, images, *, store=False, sign_key=None, migrate_fla
                 expected = {}
                 manifest["images"] = [
                     add_image(archive, target, images[target], partitions[target], expected)
-                    for target in TARGETS if target in images
+                    for target in order
                 ]
                 # Keep unsigned development manifests readable by the alpha.4 loader.
                 if sign_key is not None:

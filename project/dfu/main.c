@@ -2,6 +2,7 @@
 #include "dfu_board.h"
 #include "dfu_compare.h"
 #include "dfu_display.h"
+#include "dfu_progress.h"
 #include "dfu_media.h"
 #include "dfu_package.h"
 #include "dfu_records.h"
@@ -46,13 +47,21 @@ static void trace(const char *phase, const char *detail)
 static void line(unsigned row, const char *text)
 {
     if (!screen_ok) return;
-    char label[27];
-    unsigned i = 0;
-    while (*text && i < sizeof(label) - 1)
+    char label[79];
+    unsigned i = 0, width = 0;
+    while (*text)
     {
-        unsigned char ch = *text++;
-        if ((ch & 0xc0) == 0x80) continue;
-        label[i++] = ch >= 32 && ch < 127 ? ch : '?';
+        bool han = (unsigned char)*text >= 0xe0 && (unsigned char)*text < 0xf0 &&
+                   text[1] && text[2] && ((unsigned char)text[1] & 0xc0) == 0x80 &&
+                   ((unsigned char)text[2] & 0xc0) == 0x80;
+        width += han ? 28 : DFU_DISPLAY_CHAR_WIDTH;
+        if (width > 628) break;
+        if (han) { memcpy(label+i, text, 3); i += 3; text += 3; }
+        else {
+            unsigned char ch = *text++;
+            label[i++] = ch >= 32 && ch < 127 ? ch : '?';
+            while (((unsigned char)*text & 0xc0) == 0x80) ++text;
+        }
     }
     label[i] = 0;
     dfu_display_text(28, 48 + 52 * (int)row, label);
@@ -92,18 +101,7 @@ static void progress(const char *phase, const char *target, uint32_t done, uint3
     phase_before = phase;
     percent_before = percent;
     refreshed_at = now;
-    begin_page(request.kind == DFU_REQUEST_FONT ? "System Font Update" : "Firmware Update");
-    line(3, phase);
-    if (target) line(4, target);
-    char label[12];
-    snprintf(label, sizeof(label), "%u%%", percent);
-    line(7, label);
-    if (screen_ok)
-    {
-        dfu_display_rect(28, 320, 628, 22, true);
-        dfu_display_rect(30, 322, 624, 18, false);
-        dfu_display_rect(30, 322, 624 * (int)percent / 100, 18, true);
-    }
+    if (screen_ok) dfu_progress_panel(phase, target, percent, request.kind == DFU_REQUEST_FONT);
     show_page(NULL);
 }
 
@@ -196,10 +194,11 @@ static unsigned menu(const char *title, const char *detail, const char *const *o
 {
     begin_page(title);
     if (detail) line(2, detail);
+    if (recovery_state) line(8, "写入未完成  请恢复升级");
     for (unsigned i = 0; i < count; ++i) line(4 + i, options[i]);
     for (unsigned i = 0, row = 10; i < DFU_PACKAGE_MAX_IMAGES; ++i)
         if (recovery_state & (1u << i)) line(row++, names[i]);
-    line(21, "KEY1 OK  KEY2 UP  KEY3 DN");
+    line(21, "1 确认  2 上移  3 下移");
     return select_row(4, count, 0);
 }
 
@@ -242,9 +241,9 @@ static unsigned browse_page(unsigned page, bool *more)
 
 static bool confirm_package(void)
 {
-    static const char *const options[] = {"Start update", "Back to list", "Exit and reboot"};
+    static const char *const options[] = {"开始升级  Start update", "返回列表  Back", "退出并重启  Reboot"};
     unsigned count = recovery_state ? 2 : 3;
-    begin_page("Confirm Update");
+    begin_page("确认升级  Confirm");
     line(2, strrchr(request.path, '/') + 1);
     unsigned row = 4;
     for (unsigned i = 0; i < package.count; ++i)
@@ -259,7 +258,7 @@ static bool confirm_package(void)
     snprintf(total, sizeof(total), "Total %lu KiB", (unsigned long)((package.total_size + 1023) / 1024));
     line(10, total);
     for (unsigned i = 0; i < count; ++i) line(16 + i, options[i]);
-    line(21, "KEY1 OK  KEY2 UP  KEY3 DN");
+    line(21, "1 确认  2 上移  3 下移");
     unsigned selected = select_row(16, count, 0);
     if (selected == 2) exit_to_platform();
     return selected == 0 && screen_ok;
@@ -272,8 +271,8 @@ static const char *choose_package(void)
     {
         if (!mount_card())
         {
-            const char *options[] = {"Reload card", "Exit and reboot"};
-            if (menu("Firmware Update", "Insert a TF card", options, recovery_state ? 1 : 2) == 1 &&
+            const char *options[] = {"重新读卡  Reload card", "退出并重启  Reboot"};
+            if (menu("系统升级  Firmware Update", "请插入卡  Insert TF card", options, recovery_state ? 1 : 2) == 1 &&
                 !exit_to_platform()) return "Cannot clear boot flag";
             continue;
         }
@@ -283,10 +282,10 @@ static const char *choose_package(void)
         bool exit = !recovery_state;
         unsigned length = count + up + more + exit + 1;
         if (selected >= length) selected = 0;
-        begin_page("Firmware Update");
+        begin_page("系统升级  Firmware Update");
         line(2, directory);
         unsigned row = 0;
-        if (up) line(3 + row++, page ? "Previous page" : "Parent directory");
+        if (up) line(3 + row++, page ? "上一页  Previous" : "上级目录  Parent");
         for (unsigned i = 0; i < count; ++i)
         {
             char label[sizeof(items[i].name) + 32];
@@ -300,10 +299,10 @@ static const char *choose_package(void)
             }
             line(3 + row++, label);
         }
-        if (more) line(3 + row++, "Next page");
-        if (exit) line(3 + row++, "Exit and reboot");
-        line(3 + row, "Reload card");
-        line(21, "KEY1 OK  KEY2 UP  KEY3 DN");
+        if (more) line(3 + row++, "下一页  Next");
+        if (exit) line(3 + row++, "退出并重启  Reboot");
+        line(3 + row, "重新读卡  Reload card");
+        line(21, "1 确认  2 上移  3 下移");
         selected = select_row(3, length, selected);
         if ((selected < up + count + more) && !dfu_media_mounted())
         {
@@ -354,6 +353,8 @@ static const char *check_staged_image(const dfu_package_image_t *image, uint32_t
     FIL input;
     if (f_open(&input, image->staging_path, FA_READ) != FR_OK) return "Cannot read staged image";
     const char *error = f_size(&input) == image->size ? NULL : "Staged image size changed";
+    if (image->target == DFU_TARGET_FTAB && image->size < 0x1004u)
+        error = "Staged image size changed";
     uint32_t crc = 0;
     for (uint32_t offset = 0; !error && offset < image->size;)
     {
@@ -364,6 +365,14 @@ static const char *check_staged_image(const dfu_package_image_t *image, uint32_t
             error = "TF card read failed";
         else
         {
+            if (image->target == DFU_TARGET_FTAB && !offset)
+            {
+                _Static_assert(IO_CHUNK >= 0x1004u, "ftab descriptor in first chunk");
+                uint32_t length;
+                memcpy(&length, buffer + 0x1000u, sizeof(length));
+                if (package.count != DFU_PACKAGE_MAX_IMAGES || length != package.images[DFU_TARGET_DFU].size)
+                    error = "Staged image size changed";
+            }
             if (!dfu_compare_chunk(image->address + offset, buffer, chunk, same))
                 error = "Flash comparison failed";
             crc = dfu_crc32(crc, buffer, chunk);
@@ -386,8 +395,7 @@ static const char *write_image(const dfu_package_image_t *image, uint32_t done)
     if (f_size(&input) != image->size) error = "Staged image size changed";
     if (!error && image->target == DFU_TARGET_WAVEFORM)
     {
-        begin_page("Firmware Update");
-        line(3, "Updating waveform...");
+        dfu_progress_panel("Updating waveform", NULL, percent_before, false);
         if (!show_page(NULL)) error = "Waveform display failed";
     }
     if (!error && !dfu_state_append(recovery_state | DFU_STARTED | bit)) error = "Cannot save write state";
@@ -459,14 +467,18 @@ static const char *run_update(void)
     }
     else
     {
-    FILINFO info;
-    if (f_stat(request.path, &info) != FR_OK || info.fsize != request.zip_size) return "ZIP missing or changed";
-    trace("Preparing", NULL);
-    phase_before = NULL;
-    progress("Preparing", NULL, 0, 1);
-    dfu_package_result_t result = dfu_package_prepare(request.path, &package, preparing);
-    if (result != DFU_PACKAGE_OK) return package_error(result);
-    if (package.zip_size != request.zip_size) return "ZIP changed";
+        FILINFO info;
+        if (f_stat(request.path, &info) != FR_OK || info.fsize != request.zip_size) return "ZIP missing or changed";
+        trace("Preparing", NULL);
+        phase_before = NULL;
+        progress("Preparing", NULL, 0, 1);
+        dfu_package_result_t result = dfu_package_prepare(request.path, &package, preparing);
+        if (result != DFU_PACKAGE_OK) return package_error(result);
+        if (package.zip_size != request.zip_size) return "ZIP changed";
+        uint32_t missing = recovery_state & DFU_TARGET_MASK;
+        for (unsigned i = 0; i < package.count; ++i)
+            missing &= ~(1u << package.images[i].target);
+        if (missing) return "Targets still need repair";
     }
 
     uint32_t done = 0;
@@ -516,18 +528,17 @@ void dfu_main(void)
     screen_ok = dfu_display_init() == 0;
     if (screen_ok)
     {
-        begin_page("Firmware Update");
-        line(3, "Starting...");
+        dfu_progress_panel("Starting...", NULL, 0, false);
         if (show_page(NULL)) trace("First display transfer complete", NULL);
     }
     else trace("Display init failed", NULL);
     if (!dfu_keys_init()) trace("Key init failed", NULL);
     if (!flash_ok)
     {
-        begin_page("Firmware Update");
-        line(3, "Flash init failed");
+        begin_page("系统升级  Firmware Update");
+        line(3, "闪存初始化失败");
         show_page(NULL);
-        trace("Flash init failed", NULL);
+        trace("闪存初始化失败", NULL);
         for (;;) __WFI();
     }
     bool state_valid = dfu_state_load(&recovery_state);
@@ -542,8 +553,8 @@ void dfu_main(void)
         if (error)
         {
             trace(error, NULL);
-            const char *options[] = {"Retry update", "Choose another ZIP", "Exit and reboot"};
-            unsigned choice = menu("Firmware Update Error", error, options + !ready,
+            const char *options[] = {"重试  Retry", "选择升级包  Choose ZIP", "退出并重启  Reboot"};
+            unsigned choice = menu("升级失败  Update error", error, options + !ready,
                                    3 - !ready - !!recovery_state) + !ready;
             if (choice == 2)
             {

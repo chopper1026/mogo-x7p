@@ -21,8 +21,9 @@ static void HAL_Delay(uint32_t ms) { tick+=ms; }
 #define BASE 0x12000000u
 #define LENGTH 17411u
 static const uint32_t bases[]={HCPU_FLASH_CODE_START_ADDR,BUILTIN_RESOURCE_START_ADDR,
-                               DFU_ACPU_FLASH_START_ADDR,CUSTOM_EPD_WAVE_TABLE_START_ADDR};
-static uint8_t nor[0x1000000],staged[4][LENGTH];
+                               DFU_ACPU_FLASH_START_ADDR,CUSTOM_EPD_WAVE_TABLE_START_ADDR,
+                               DFU_LOADER_START_ADDR,BASE};
+static uint8_t nor[0x1000000],staged[6][LENGTH];
 static dfu_package_t candidate;
 static jmp_buf restart;
 static unsigned erases,refreshes,failures,selected,low_at;
@@ -39,10 +40,11 @@ bool dfu_flash_read(uint32_t a,void *dst,size_t n) {
 }
 bool dfu_flash_erase(uint32_t a,size_t n) {
     assert(!(a%4096) && !(n%4096));
-    if (a<DFU_LOADER_START_ADDR) {
+    if (a<DFU_LOADER_START_ADDR+DFU_LOADER_SIZE-2*DFU_SECTOR_SIZE) {
         unsigned i=0;
-        for (;i<4 && bases[i]!=a;i++) {}
-        assert(i<4 && !(erases & (1u<<i)));
+        for (;i<6 && bases[i]!=a;i++) {}
+        if (i==5) assert(erases & (1u<<4));
+        assert(i<6 && !(erases & (1u<<i)));
         assert(recovery_state & (1u<<i));
         erases|=1u<<i;
     }
@@ -60,7 +62,7 @@ bool dfu_flash_write(uint32_t a,const void *src,size_t n) {
 }
 
 FRESULT f_open(FIL *f,const char *s,BYTE mode) {
-    assert(mode==FA_READ && s[0]>='0' && s[0]<='3');
+    assert(mode==FA_READ && s[0]>='0' && s[0]<='5');
     selected=s[0]-'0';
     *f=(FIL){.size=LENGTH,.open=1};
     return FR_OK;
@@ -108,10 +110,14 @@ static void setup(void) {
     memset(nor,255,sizeof nor);
     request=(dfu_request_t){.zip_size=100,.path="/signed.zip"};
     candidate=(dfu_package_t){.count=4,.total_size=4*LENGTH,.zip_size=100,.signed_manifest=1,.version_code=10104};
-    const char *paths[]={"0","1","2","3"};
+    const char *paths[]={"0","1","2","3","4","5"};
     dfu_version_t version={DFU_VERSION_MARK,10104,~10104u};
-    for (unsigned i=0;i<4;i++) {
+    for (unsigned i=0;i<6;i++) {
         memset(staged[i],i+13,LENGTH);
+        if (i==5) {
+            uint32_t n=LENGTH;
+            memcpy(staged[i]+0x1000,&n,sizeof(n));
+        }
         if (!i) memcpy(staged[i]+DFU_VERSION_OFFSET,&version,sizeof version);
         memcpy(region(bases[i],LENGTH),staged[i],LENGTH);
         candidate.images[i]=(dfu_package_image_t){(dfu_target_t)i,bases[i],LENGTH,
@@ -132,9 +138,25 @@ static void success(unsigned mask) {
         abort();
     }
     assert(erases==mask && dfu_request_load(&request)==DFU_REQUEST_EMPTY);
-    for (unsigned i=0;i<4;i++) assert(!memcmp(region(bases[i],LENGTH),staged[i],LENGTH));
+    for (unsigned i=0;i<6;i++) assert(!memcmp(region(bases[i],LENGTH),staged[i],LENGTH));
 }
 int main(void) {
+    setup();
+    candidate.count=6;
+    candidate.total_size=6*LENGTH;
+    staged[5][0x1000]^=1;
+    assert(!strcmp(run_update(),"Staged image size changed") && !erases);
+    staged[5][0x1000]^=1;
+    *region(bases[4],1)^=1;
+    *region(bases[5],1)^=1;
+    success(1|16|32);
+    setup();
+    candidate.count=1;
+    candidate.total_size=LENGTH;
+    recovery_state=DFU_STARTED|(1u<<DFU_TARGET_RESOURCES);
+    assert(!strcmp(run_update(),"Targets still need repair") && !erases);
+    recovery_state=0;
+    success(1);
     setup();
     failures=20;
     success(1);

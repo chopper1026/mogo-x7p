@@ -137,17 +137,36 @@ static void diagnostics(void) {
 }
 void energy_regression(void) {
     diagnostics();
+    upgrade_consent_t token={7,42};
+    epd_ota_snapshot_t offer={.state=EPD_OTA_DOWNLOADING,.offer.release_id=7};
+    assert(!upgrade_take_install(&token,&offer,42) && token.release);
+    offer.state=EPD_OTA_VERIFYING;
+    assert(!upgrade_take_install(&token,&offer,42) && token.release);
+    offer.state=EPD_OTA_READY_TO_INSTALL;
+    assert(upgrade_take_install(&token,&offer,42));
+    assert(!upgrade_take_install(&token,&offer,42));
+    token=(upgrade_consent_t){7,42};
+    assert(!upgrade_take_install(&token,&offer,43) && !token.release);
+    token=(upgrade_consent_t){8,42};
+    assert(!upgrade_take_install(&token,&offer,42) && !token.release);
+    for (int state=EPD_OTA_IDLE;state<=EPD_OTA_ERROR;state++) {
+        if (state==EPD_OTA_READY_TO_INSTALL) continue;
+        offer.state=state;
+        token=(upgrade_consent_t){7,42};
+        assert(!upgrade_take_install(&token,&offer,42));
+        assert(!!token.release==(state==EPD_OTA_VERIFYING || state==EPD_OTA_DOWNLOADING));
+    }
     assert(upgrade_hit(EPD_OTA_IDLE,false,60,550)==UPGRADE_CHECK);
     assert(upgrade_hit(EPD_OTA_IDLE,false,624,550)==UPGRADE_NONE);
-    assert(upgrade_hit(EPD_OTA_AVAILABLE,false,100,600)==UPGRADE_DOWNLOAD);
+    assert(upgrade_hit(EPD_OTA_AVAILABLE,false,100,600)==UPGRADE_CONFIRM);
     assert(upgrade_hit(EPD_OTA_VERIFYING,false,100,600)==UPGRADE_NONE);
     assert(upgrade_hit(EPD_OTA_DOWNLOADING,false,100,600)==UPGRADE_PAUSE);
     assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,false,100,600)==UPGRADE_CONFIRM);
     assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,false,400,850)==UPGRADE_NONE);
-    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,true,364,842)==UPGRADE_INSTALL);
+    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,true,364,842)==UPGRADE_DOWNLOAD);
     assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,true,363,842)==UPGRADE_NONE);
     assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,true,60,905)==UPGRADE_LATER);
-    assert(upgrade_hit(EPD_OTA_AVAILABLE,true,364,842)==UPGRADE_NONE);
+    assert(upgrade_hit(EPD_OTA_AVAILABLE,true,364,842)==UPGRADE_DOWNLOAD);
     assert(upgrade_hit(EPD_OTA_IDLE,false,36,662)==UPGRADE_TOGGLE);
     static uint8_t frame[MOGO_PIXELS/2];
     mogo_canvas_t view;
@@ -156,12 +175,28 @@ void energy_regression(void) {
         memset(frame,255,sizeof(frame));
         epd_ota_snapshot_t info={.state=state,.progress_pct=100,.has_offer=true};
         upgrade_draw(&view,&info,"0.1.1-alpha.1-dev",true,true,false,en);
-        if (state==EPD_OTA_READY_TO_INSTALL) {
+        if (state==EPD_OTA_AVAILABLE || state==EPD_OTA_READY_TO_INSTALL) {
             memset(frame,255,sizeof(frame));
             upgrade_draw(&view,&info,"0.1.1-alpha.1-dev",true,true,true,en);
             assert(mogo_gray(&view,400,850)==0);
         }
     }
+    assert(upgrade_hit(EPD_OTA_AVAILABLE,true,60,905)==UPGRADE_LATER);
+    assert(upgrade_hit(EPD_OTA_PAUSED,false,100,600)==UPGRADE_DOWNLOAD);
+    assert(!upgrade_progress_due(5,10,4999) && !upgrade_progress_due(5,9,5000));
+    assert(upgrade_progress_due(5,10,5000) && upgrade_progress_due(50,0,0));
+    static uint8_t expected[MOGO_PIXELS/2];
+    epd_ota_snapshot_t downloading={.state=EPD_OTA_DOWNLOADING,.progress_pct=20};
+    memset(frame,255,sizeof(frame));
+    upgrade_draw(&view,&downloading,"beta",true,true,false,false);
+    view.dirty=(mogo_rect_t){0};
+    upgrade_progress_delta(&view,20,57);
+    assert(view.dirty.y>=420 && view.dirty.y+view.dirty.h<=510);
+    memcpy(expected,frame,sizeof(frame));
+    downloading.progress_pct=57;
+    memset(frame,255,sizeof(frame));
+    upgrade_draw(&view,&downloading,"beta",true,true,false,false);
+    assert(!memcmp(frame,expected,sizeof(frame)));
     const uint32_t t=1797868800u; // 00:00 in UTC+8
     assert((t+8*3600)%86400==0);
     uint32_t ms=UINT32_MAX-32000u;

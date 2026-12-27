@@ -476,6 +476,16 @@ static void test_scaling(mogo_canvas_t *c) {
     system_preview(c,PREF_UPGRADE);
     upgrade_draw(c,&(epd_ota_snapshot_t){0},"0.1.1-alpha.9",true,true,false,false);
     preview(c,40);
+    epd_ota_snapshot_t update={.state=EPD_OTA_AVAILABLE,.has_offer=true,
+        .offer={.version_name="0.1.1-beta.4",.changelog="前光渐变更平滑，锁屏响应更快。修复引导字体下载、封面壁纸和书架偶尔为空的问题。优化翻页、跨章加载、进度跳转和 TXT 章节识别，减少 Wi-Fi 传输时的内存占用。"}};
+    system_preview(c,PREF_UPGRADE);
+    upgrade_draw(c,&update,"0.1.1-beta.3",true,true,true,en);
+    preview(c,94);
+    system_preview(c,PREF_UPGRADE);
+    update.state=EPD_OTA_DOWNLOADING;
+    update.progress_pct=57;
+    upgrade_draw(c,&update,"0.1.1-beta.3",true,true,false,en);
+    preview(c,95);
     system_preview(c,PREF_USAGE);
     unsigned blank=region_hash(c,42,200,580,142);
     ui_power_usage_draw(c,&(power_view_t){.level=86,.count=24},0,false,false);

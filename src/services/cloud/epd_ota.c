@@ -14,9 +14,13 @@
 #include "battery.h"
 #include "system_time.h"
 #include "epd_device_id.h"
-#include "x7p_ota_policy.h"
 #include "x7p_lab_config.h"
+#include "x7p_ota_policy.h"
 #include "x7p_public_ota.h"
+#ifdef X7P_PUBLIC_OTA
+#include "dfu_records.h"
+#include "ptab.h"
+#endif
 #include <dfs_fs.h>
 #define DIR FAT_DIR
 #include <ff.h>
@@ -58,6 +62,8 @@ typedef struct
 {
     bool initialized;
     uint8_t automatic;
+    bool prompt_pending;
+    x7p_compact_t compact;
     uint32_t card_session;
     int64_t last_checked;
     epd_ota_state_t state;
@@ -188,6 +194,7 @@ static int report_ota_status_cloud(uint32_t release_id, const char *state,
 
 static void set_state_locked(epd_ota_state_t st, epd_ota_error_t err)
 {
+    if (st != EPD_OTA_AVAILABLE) s_ota.prompt_pending = false;
     s_ota.state = st;
     s_ota.error = err;
     s_ota.revision++;
@@ -200,9 +207,10 @@ typedef struct
 {
     int fd;
     const char *part_path;
+    const x7p_compact_t *compact;
     const epd_http_stream_response_t *resp;
     uint64_t existing;
-    bool status_checked;
+    bool status_checked, range_seen, invalid_range;
     uint8_t *wbuf;
     size_t wlen;
     uint64_t written_total;
@@ -229,6 +237,18 @@ static bool ota_dl_cancelled(void *user)
     return s_ota.cancel_requested || s_ota.pause_requested;
 }
 
+static bool ota_dl_header(void *user, const char *name, const char *value)
+{
+    ota_dl_ctx_t *ctx = user;
+    if (strcasecmp(name, "Content-Range") || ctx->resp->status != 206) return true;
+    ctx->invalid_range = ctx->range_seen ||
+        !(ctx->compact->prefix ?
+            x7p_prefix_matches(value, ctx->existing, ctx->compact->prefix, ctx->compact->full_size) :
+            x7p_range_matches(value, ctx->existing, s_ota.total_bytes));
+    ctx->range_seen = true;
+    return !ctx->invalid_range;
+}
+
 static epd_http_stream_action_t ota_dl_on_body(void *user, const unsigned char *data,
                                                size_t size, bool *valid_data)
 {
@@ -242,12 +262,18 @@ static epd_http_stream_action_t ota_dl_on_body(void *user, const unsigned char *
         ctx->status_checked = true;
         if (status != 200 && status != 206)
             return EPD_HTTP_STREAM_ERROR;
+        if (status == 206 && (!ctx->range_seen || ctx->invalid_range))
+        {
+            ctx->invalid_range = true;
+            return EPD_HTTP_STREAM_ERROR;
+        }
         if (status == 200 && ctx->existing > 0)
         {
             /* Server ignored Range or If-Range mismatched: restart cleanly from offset 0. */
             storage_lock();
             if (ctx->fd >= 0) { close(ctx->fd); ctx->fd = -1; }
-            ctx->fd = open(ctx->part_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            ctx->fd = storage_session_valid(STORAGE_SD, s_ota.card_session)
+                    ? open(ctx->part_path, O_WRONLY | O_CREAT | O_TRUNC, 0644) : -1;
             storage_unlock();
             if (ctx->fd < 0) { ctx->io_error = true; return EPD_HTTP_STREAM_ERROR; }
             ctx->existing = 0;
@@ -265,6 +291,16 @@ static epd_http_stream_action_t ota_dl_on_body(void *user, const unsigned char *
         return EPD_HTTP_STREAM_ERROR;
     }
 
+    /* A mirror can ignore Range. Stop cleanly after the authenticated ZIP prefix. */
+    bool stop = false;
+    if (ctx->compact->prefix)
+    {
+        uint64_t pos = ctx->written_total + ctx->wlen;
+        if (pos >= ctx->compact->prefix) return EPD_HTTP_STREAM_ERROR;
+        size_t left = ctx->compact->prefix - pos;
+        if (status == 206 && size > left) return EPD_HTTP_STREAM_ERROR;
+        if (status == 200 && size >= left) { stop = true; size = left; }
+    }
     if (ctx->written_total + ctx->wlen > s_ota.total_bytes ||
         size > s_ota.total_bytes - ctx->written_total - ctx->wlen)
         return EPD_HTTP_STREAM_ERROR;
@@ -286,7 +322,7 @@ static epd_http_stream_action_t ota_dl_on_body(void *user, const unsigned char *
             epd_power_notify();
         }
     }
-    return EPD_HTTP_STREAM_CONTINUE;
+    return stop ? EPD_HTTP_STREAM_COMPLETE : EPD_HTTP_STREAM_CONTINUE;
 }
 
 static bool verify_downloaded_package(const char *path, const epd_ota_offer_t *offer,
@@ -482,6 +518,8 @@ static void run_ota_check_worker(bool automatic)
             epd_ota_confirm_boot_if_due();
             int64_t now = system_time_get_utc();
             rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
+            if (automatic && s_ota.automatic && s_ota.state == EPD_OTA_AVAILABLE)
+                s_ota.prompt_pending = true;
             s_ota.last_checked = now;
             rt_mutex_release(&s_ota.lock);
             if (now >= 1704067200LL)
@@ -517,6 +555,8 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
         return;
     }
     epd_ota_offer_t offer = s_ota.offer;
+    /* Offers are immutable throughout download, verification and install. */
+    const x7p_compact_t *compact = &s_ota.compact;
     set_state_locked(EPD_OTA_DOWNLOADING, EPD_OTA_ERR_NONE);
     rt_mutex_release(&s_ota.lock);
 
@@ -530,8 +570,7 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
     uint16_t port = 443u;
     char dl_path[192];
 #ifdef X7P_PUBLIC_OTA
-    const char *host = X7P_SITE;
-    rt_snprintf(dl_path, sizeof(dl_path), X7P_SITE_ROOT "%lu.zip", (unsigned long)offer.release_id);
+    const char *host;
 #else
     char host[128], prefix[64];
     if (!epd_cloud_get_endpoint(host, sizeof(host), &port, prefix, sizeof(prefix)))
@@ -547,7 +586,8 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
 #endif
 
     char final_path[128], part_path[136];
-    rt_snprintf(final_path, sizeof(final_path), "%s/ota_%lu.zip", OTA_SD_DIR, (unsigned long)offer.version_code);
+    rt_snprintf(final_path, sizeof(final_path), "%s/ota_%lu%s.zip", OTA_SD_DIR,
+                (unsigned long)offer.version_code, compact->prefix ? ".compact" : "");
     rt_snprintf(part_path, sizeof(part_path), "%s.part", final_path);
 
     storage_lock();
@@ -557,8 +597,22 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
     uint64_t existing = 0;
     bool cached = stat(final_path, &st) == 0 && (uint64_t)st.st_size == offer.package_size;
     if (cached) existing = offer.package_size;
-    else if (stat(part_path, &st) == 0 && st.st_size > 0 && (uint64_t)st.st_size < offer.package_size)
+    else if (stat(part_path, &st) == 0 && st.st_size > 0 && (uint64_t)st.st_size <= offer.package_size)
+    {
         existing = (uint64_t)st.st_size;
+        if (compact->prefix && existing >= compact->prefix && existing != offer.package_size)
+        {
+            unlink(part_path);
+            existing = 0;
+        }
+        /* A pause may coincide with the last block. Reuse only after full verification. */
+        if (existing == offer.package_size && storage_session_valid(STORAGE_SD, s_ota.card_session))
+        {
+            unlink(final_path);
+            cached = rename(part_path, final_path) == 0;
+            if (!cached) existing = 0;
+        }
+    }
     else
         unlink(part_path);
     struct dfs_filesystem *fs = dfs_filesystem_lookup(STORAGE_SD_ROOT);
@@ -572,7 +626,8 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
     storage_unlock();
     storage_info_t sinfo;
     if (!storage_info(STORAGE_SD, &sinfo) || sinfo.used > sinfo.total ||
-        !x7p_space_available(sinfo.total - sinfo.used, cluster, offer.package_size, existing, offer.image_sizes))
+        !x7p_download_space(sinfo.total - sinfo.used, cluster, offer.package_size, existing,
+                            offer.image_sizes, compact->prefix != 0))
     {
         rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
         set_state_locked(EPD_OTA_ERROR, EPD_OTA_ERR_NO_SPACE);
@@ -618,13 +673,12 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
     }
 
     epd_http_stream_response_t resp;
-    memset(&resp, 0, sizeof(resp));
-    resp.struct_size = sizeof(resp);
-    resp.version = EPD_HTTP_STREAM_VERSION;
+    resp = (epd_http_stream_response_t){0};
 
     ota_dl_ctx_t ctx = {
         .fd = fd,
         .part_path = part_path,
+        .compact = compact,
         .resp = &resp,
         .existing = existing,
         .status_checked = false,
@@ -639,83 +693,105 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
     s_ota.revision++;
     rt_mutex_release(&s_ota.lock);
 
-#ifdef X7P_PUBLIC_OTA
-    epd_http_header_t hdrs[2];
-    size_t hc = 0;
-    bool authenticated = true; /* Public reads carry no device credentials. */
-#else
-    char timestamp[24], signature[65];
-    bool authenticated = epd_cloud_download_auth(dl_path, timestamp, signature);
-    epd_http_header_t hdrs[5] = {
-        { "X-EPD-Chip-ID", epd_device_id_get() },
-        { "X-EPD-Timestamp", timestamp },
-        { "X-EPD-Signature", signature }
-    };
-    size_t hc = 3;
-#endif
-    char range_val[48], if_range_val[32];
-    if (existing > 0)
+    bool ok = false;
+    for (unsigned attempt = 0; !ota_dl_cancelled(NULL); ++attempt)
     {
-        rt_snprintf(range_val, sizeof(range_val), "bytes=%lu-", (unsigned long)existing);
-        hdrs[hc++] = (epd_http_header_t){ "Range", range_val };
-        if (epd_cloud_is_configured() && strlen(offer.package_sha256) >= 20u)
+        if (attempt)
         {
+            for (unsigned tick = 0; tick < attempt * 5 && !ota_dl_cancelled(NULL); ++tick)
+                rt_thread_mdelay(50);
+            if (ota_dl_cancelled(NULL) || !storage_session_valid(STORAGE_SD, s_ota.card_session)) break;
+            if (!network_ready())
+            {
+                wlan_service_lease_release(lease);
+                if (!ota_acquire_network(lease, ota_dl_cancelled, NULL))
+                {
+                    if (attempt >= 3) break;
+                    continue;
+                }
+            }
+        }
+        ctx.existing = ctx.written_total;
+        ctx.status_checked = ctx.range_seen = ctx.invalid_range = false;
+        resp = (epd_http_stream_response_t){ .struct_size=sizeof(resp), .version=EPD_HTTP_STREAM_VERSION };
+#ifdef X7P_PUBLIC_OTA
+        /* Alternate only between the two pinned routes, without device credentials. */
+        bool mirror = (attempt & 1u) != 0;
+        host = mirror ? X7P_CNB : X7P_SITE;
+        rt_snprintf(dl_path, sizeof(dl_path), mirror ? X7P_CNB_ROOT "%lu.zip" : X7P_SITE_ROOT "%lu.zip",
+                    (unsigned long)offer.release_id);
+        epd_http_header_t hdrs[1];
+        size_t hc = 0;
+#else
+        char timestamp[24], signature[65], if_range_val[32];
+        if (!epd_cloud_download_auth(dl_path, timestamp, signature)) break;
+        epd_http_header_t hdrs[5] = {
+            { "X-EPD-Chip-ID", epd_device_id_get() },
+            { "X-EPD-Timestamp", timestamp },
+            { "X-EPD-Signature", signature }
+        };
+        size_t hc = 3;
+#endif
+        char range_val[48];
+        if (ctx.existing || compact->prefix)
+        {
+            if (compact->prefix)
+                rt_snprintf(range_val, sizeof(range_val), "bytes=%lu-%lu", (unsigned long)ctx.existing,
+                            (unsigned long)(compact->prefix - 1));
+            else rt_snprintf(range_val, sizeof(range_val), "bytes=%lu-", (unsigned long)ctx.existing);
+            hdrs[hc++] = (epd_http_header_t){ "Range", range_val };
+#ifndef X7P_PUBLIC_OTA
             char sha20[21];
             memcpy(sha20, offer.package_sha256, 20u);
             sha20[20] = '\0';
             rt_snprintf(if_range_val, sizeof(if_range_val), "\"%s\"", sha20);
             hdrs[hc++] = (epd_http_header_t){ "If-Range", if_range_val };
-        }
-    }
-
-    epd_http_stream_request_t req;
-    memset(&req, 0, sizeof(req));
-    req.struct_size = sizeof(req);
-    req.version = EPD_HTTP_STREAM_VERSION;
-    req.options = EPD_HTTP_STREAM_FIRST_BODY_DATA;
-    req.host = host;
-    req.port = port;
-    req.path = dl_path;
-    req.method = "GET";
-    req.headers = hc > 0 ? hdrs : NULL;
-    req.header_count = hc;
-    req.connect_timeout_ms = 15000u;
-    req.send_idle_timeout_ms = 15000u;
-    req.first_data_timeout_ms = 30000u;
-    req.idle_timeout_ms = 30000u;
-    req.total_timeout_ms = 600000u;
-    req.cancelled = ota_dl_cancelled;
-    req.on_body = ota_dl_on_body;
-    req.user = &ctx;
-
-    req.body_limit = offer.package_size;
-    bool ok = authenticated && epd_http_stream_perform(&req, &resp) &&
-              resp.http_complete && !resp.verify_flags;
-#ifdef X7P_PUBLIC_OTA
-    if ((!ok || (resp.status != 200 && resp.status != 206)) &&
-        ctx.written_total == existing && !ctx.wlen && !ctx.io_error && !ota_dl_cancelled(NULL))
-    {
-        req.host = X7P_CNB;
-        rt_snprintf(dl_path, sizeof(dl_path), X7P_CNB_ROOT "%lu.zip", (unsigned long)offer.release_id);
-        resp = (epd_http_stream_response_t){ .struct_size=sizeof(resp), .version=EPD_HTTP_STREAM_VERSION };
-        ctx.status_checked = false;
-        ok = epd_http_stream_perform(&req, &resp) && resp.http_complete && !resp.verify_flags;
-    }
 #endif
-    bool flush_ok = true;
+        }
+        epd_http_stream_request_t req = {
+            .struct_size=sizeof(req), .version=EPD_HTTP_STREAM_VERSION,
+            .options=EPD_HTTP_STREAM_FIRST_BODY_DATA, .host=host, .port=port, .path=dl_path,
+            .method="GET", .headers=hc ? hdrs : NULL, .header_count=hc,
+            .connect_timeout_ms=15000u, .send_idle_timeout_ms=15000u, .first_data_timeout_ms=30000u,
+            .idle_timeout_ms=30000u, .total_timeout_ms=600000u, .cancelled=ota_dl_cancelled,
+            .on_header=ota_dl_header, .on_body=ota_dl_on_body, .user=&ctx,
+            .body_limit=compact->prefix ? compact->full_size : offer.package_size
+        };
+        bool complete = epd_http_stream_perform(&req, &resp) &&
+                        (resp.http_complete || (compact->prefix && resp.status == 200 && resp.protocol_complete));
+        if (!s_ota.cancel_requested && !ctx.io_error && !resp.verify_flags &&
+            (resp.status == 200 || resp.status == 206)) ota_dl_flush(&ctx);
+        if (compact->prefix && ctx.written_total == compact->prefix)
+        {
+            if (!complete || ctx.io_error || resp.verify_flags || ctx.invalid_range ||
+                (resp.status != 200 && resp.status != 206)) break;
+            memcpy(ctx.wbuf, compact->tail, compact->tail_size);
+            ctx.wlen = compact->tail_size;
+            ota_dl_flush(&ctx);
+        }
+        ok = complete && !resp.verify_flags && !ctx.io_error && !ctx.invalid_range &&
+             (resp.status == 200 || resp.status == 206) && ctx.written_total == offer.package_size;
+        if (ok || ctx.written_total >= offer.package_size || ctx.invalid_range ||
+            !x7p_download_retry(attempt, resp.status, resp.verify_flags != 0, ctx.io_error,
+                                ota_dl_cancelled(NULL))) break;
+    }
     if (ctx.fd >= 0)
     {
-        if (!s_ota.cancel_requested && !ctx.io_error &&
-            (resp.status == 200 || resp.status == 206))
-            flush_ok = ota_dl_flush(&ctx);
         storage_lock();
-        fsync(ctx.fd);
+        if (fsync(ctx.fd) < 0) ctx.io_error = true;
         close(ctx.fd);
         storage_unlock();
         ctx.fd = -1;
     }
     epd_app_free(wbuf);
 
+    if (ctx.io_error || !storage_session_valid(STORAGE_SD, s_ota.card_session))
+    {
+        rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
+        set_state_locked(EPD_OTA_ERROR, EPD_OTA_ERR_NO_SDCARD);
+        rt_mutex_release(&s_ota.lock);
+        return;
+    }
     if (s_ota.cancel_requested)
     {
         storage_lock(); unlink(part_path); storage_unlock();
@@ -733,7 +809,7 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
         rt_mutex_release(&s_ota.lock);
         return;
     }
-    if (!ok || !flush_ok || ctx.io_error || ctx.written_total != offer.package_size || (resp.status != 200 && resp.status != 206))
+    if (!ok)
     {
         if (resp.status == 416)
         {
@@ -749,8 +825,12 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
     }
 
     storage_lock();
-    unlink(final_path);
-    bool ren_ok = (rename(part_path, final_path) == 0);
+    bool ren_ok = storage_session_valid(STORAGE_SD, s_ota.card_session);
+    if (ren_ok)
+    {
+        unlink(final_path);
+        ren_ok = rename(part_path, final_path) == 0;
+    }
     storage_unlock();
     if (!ren_ok)
     {
@@ -768,14 +848,18 @@ verify_file:
     rt_mutex_release(&s_ota.lock);
 
     epd_ota_error_t verr = EPD_OTA_ERR_NONE;
-    if (!verify_downloaded_package(final_path, &offer, &verr))
+    if (!storage_session_valid(STORAGE_SD, s_ota.card_session) ||
+        !verify_downloaded_package(final_path, &offer, &verr) ||
+        !storage_session_valid(STORAGE_SD, s_ota.card_session))
     {
-        storage_lock(); unlink(final_path); storage_unlock();
+        storage_lock();
+        if (storage_session_valid(STORAGE_SD, s_ota.card_session)) unlink(final_path);
+        storage_unlock();
         report_ota_status_cloud(offer.release_id, "failed", epd_cloud_fw_version_code(),
                                 verr == EPD_OTA_ERR_SIGNATURE ? "sig_mismatch" : "sha256_mismatch");
         rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
         s_ota.downloaded_bytes = 0;
-        set_state_locked(EPD_OTA_ERROR, verr);
+        set_state_locked(EPD_OTA_ERROR, verr ? verr : EPD_OTA_ERR_NO_SDCARD);
         rt_mutex_release(&s_ota.lock);
         return;
     }
@@ -785,12 +869,6 @@ verify_file:
     copy_str(s_ota.local_zip_path, sizeof(s_ota.local_zip_path), final_path);
     set_state_locked(EPD_OTA_READY_TO_INSTALL, EPD_OTA_ERR_NONE);
     rt_mutex_release(&s_ota.lock);
-
-    char ntext[128];
-    rt_snprintf(ntext, sizeof(ntext),
-                ota_is_en() ? "%s ready; tap to restart & update" : "%s 已下载完成，点击重启更新",
-                offer.version_name);
-    publish_ota_notification(offer.version_name, ntext, false);
 }
 
 static void run_ota_download_worker(void)
@@ -818,7 +896,8 @@ static void run_ota_install_worker(void)
     /* Recheck the exact download after a possible card swap. */
     epd_ota_error_t verify_error = EPD_OTA_ERR_NONE;
     if (!storage_card_io_available() || !storage_session_valid(STORAGE_SD, s_ota.card_session) ||
-        !verify_downloaded_package(zip_path, &offer, &verify_error) || !storage_card_io_available())
+        !verify_downloaded_package(zip_path, &offer, &verify_error) || !storage_card_io_available() ||
+        !storage_session_valid(STORAGE_SD, s_ota.card_session))
     {
         rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
         set_state_locked(EPD_OTA_ERROR, verify_error ? verify_error : EPD_OTA_ERR_NO_SDCARD);
@@ -1000,6 +1079,68 @@ static uint32_t offer_number(const cJSON *obj, const char *field, uint32_t limit
     return item->valuedouble == n ? n : 0;
 }
 
+#if defined(X7P_PUBLIC_OTA) && defined(PKG_USING_MBEDTLS)
+/* Hash actual flash, not the app version. Users may have skipped a loader
+ * migration or installed a custom font in the resource partition. */
+static bool compact_base_matches(const epd_ota_offer_t *offer, const cJSON *item, unsigned mask)
+{
+    static const uint32_t addresses[] = { 0, BUILTIN_RESOURCE_START_ADDR, DFU_ACPU_FLASH_START_ADDR,
+        CUSTOM_EPD_WAVE_TABLE_START_ADDR, DFU_LOADER_START_ADDR, FLASH_TABLE_START_ADDR };
+    static const uint32_t limits[] = { 0, BUILTIN_RESOURCE_SIZE, DFU_ACPU_FLASH_SIZE,
+        CUSTOM_EPD_WAVE_TABLE_SIZE, DFU_LOADER_SIZE - 2 * DFU_SECTOR_SIZE, FLASH_TABLE_SIZE };
+    uint8_t expected[32], digest[32];
+    if (!hex_to_bytes(offer_string(item, "base"), expected, sizeof(expected))) return false;
+    uint8_t *buf = epd_app_alloc(8192, EPD_APP_PSRAM);
+    if (!buf) return false;
+    mbedtls_sha256_context hash;
+    mbedtls_sha256_init(&hash);
+    bool ok = mbedtls_sha256_starts_ret(&hash, 0) == 0;
+    for (unsigned i = 1; ok && i < DFU_PACKAGE_MAX_IMAGES; ++i)
+    {
+        if (mask & (1u << i)) continue;
+        uint32_t size = i < DFU_TARGET_DFU ? offer->image_sizes[i] :
+            offer_number(item, i == DFU_TARGET_DFU ? "dfu_size" : "ftab_size", limits[i]);
+        ok = size && size <= limits[i];
+        for (uint32_t off = 0; ok && off < size;)
+        {
+            uint32_t n = size - off;
+            if (n > 8192) n = 8192;
+            ok = dfu_flash_read(addresses[i] + off, buf, n) && !mbedtls_sha256_update_ret(&hash, buf, n);
+            off += n;
+        }
+    }
+    ok = ok && !mbedtls_sha256_finish_ret(&hash, digest) && !memcmp(expected, digest, sizeof(digest));
+    mbedtls_sha256_free(&hash);
+    epd_app_free(buf);
+    return ok;
+}
+
+static void select_compact(epd_ota_offer_t *offer, const cJSON *item, x7p_compact_t *compact)
+{
+    if (!cJSON_IsObject(item) || offer->image_sizes[DFU_TARGET_DFU]) return;
+    unsigned mask = offer_number(item, "mask", 14);
+    uint32_t prefix = offer_number(item, "prefix", OTA_ZIP_LIMIT);
+    const char *tail = offer_string(item, "tail");
+    size_t bytes = tail ? strlen(tail) / 2 : 0;
+    const char *sha = offer_string(item, "sha256"), *sig = offer_string(item, "sig");
+    uint8_t signature[64];
+    if (!(mask & 1u) || !prefix || !bytes || bytes > sizeof(compact->tail) ||
+        prefix + bytes >= offer->package_size || !hex_to_bytes(tail, compact->tail, bytes) ||
+        !is_valid_sha256_hex(sha) || !hex_to_bytes(sig, signature, sizeof(signature)) ||
+        !compact_base_matches(offer, item, mask)) return;
+    compact->full_size = offer->package_size;
+    compact->prefix = prefix;
+    compact->tail_size = bytes;
+    offer->package_size = prefix + bytes;
+    copy_str(offer->package_sha256, sizeof(offer->package_sha256), sha);
+    copy_str(offer->package_sig, sizeof(offer->package_sig), sig);
+    for (unsigned i = 1; i <= DFU_TARGET_WAVEFORM; ++i)
+        if (!(mask & (1u << i))) offer->image_sizes[i] = 0;
+}
+#endif
+
+static void accept_offer(const epd_ota_offer_t *offer, const x7p_compact_t *compact);
+
 void epd_ota_parse_offer(const cJSON *jota)
 {
     if (!cJSON_IsObject(jota))
@@ -1044,12 +1185,25 @@ void epd_ota_parse_offer(const cJSON *jota)
     }
 
     if (offer.release_id > 0 && offer.version_code > epd_cloud_fw_version_code() && offer.package_sha256[0])
+    {
+#if defined(X7P_PUBLIC_OTA) && defined(PKG_USING_MBEDTLS)
+        x7p_compact_t compact = {0};
+        select_compact(&offer, cJSON_GetObjectItemCaseSensitive(jota, "compact"), &compact);
+        accept_offer(&offer, &compact);
+#else
         epd_ota_on_checkin_offer(&offer);
+#endif
+    }
     else
         epd_ota_on_checkin_offer(NULL);
 }
 
 void epd_ota_on_checkin_offer(const epd_ota_offer_t *offer)
+{
+    accept_offer(offer, NULL);
+}
+
+static void accept_offer(const epd_ota_offer_t *offer, const x7p_compact_t *compact)
 {
     ensure_ota_zeroed();
     rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
@@ -1077,6 +1231,8 @@ void epd_ota_on_checkin_offer(const epd_ota_offer_t *offer)
     bool changed = (!s_ota.has_offer || s_ota.offer.version_code != offer->version_code);
     if (changed && s_ota.state == EPD_OTA_PAUSED)
         s_ota.downloaded_bytes = 0;
+    if (compact) s_ota.compact = *compact;
+    else memset(&s_ota.compact, 0, sizeof(s_ota.compact));
     s_ota.offer = *offer;
     s_ota.has_offer = true;
     s_ota.total_bytes = offer->package_size;
@@ -1101,7 +1257,10 @@ bool epd_ota_set_automatic(bool enabled)
     uint8_t value = enabled;
     if (!epd_ota_configured() ||
         !storage_record_save(OTA_PREF, OTA_PREF_MAGIC, 1, &value, sizeof(value))) return false;
+    rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
     s_ota.automatic = value;
+    if (!enabled) s_ota.prompt_pending = false;
+    rt_mutex_release(&s_ota.lock);
     return true;
 }
 
@@ -1179,7 +1338,23 @@ bool epd_ota_check_now(void)
     return start_ota_check(false);
 }
 
-bool epd_ota_start_download(void)
+bool epd_ota_prompt_pending(void)
+{
+    if (!s_ota_zeroed) return false;
+    rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
+    bool pending = s_ota.prompt_pending && s_ota.state == EPD_OTA_AVAILABLE;
+    rt_mutex_release(&s_ota.lock);
+    return pending;
+}
+
+void epd_ota_prompt_seen(uint32_t revision)
+{
+    rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
+    if (s_ota.revision == revision) s_ota.prompt_pending = false;
+    rt_mutex_release(&s_ota.lock);
+}
+
+static bool start_download(bool reviewed, uint32_t revision, uint32_t session)
 {
     ensure_ota_zeroed();
     if (!epd_ota_configured()) return false;
@@ -1190,19 +1365,30 @@ bool epd_ota_start_download(void)
     }
     if (!s_ota.worker) return false;
     rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
-    if (!s_ota.has_offer || s_ota.state == EPD_OTA_DOWNLOADING ||
-        s_ota.state == EPD_OTA_VERIFYING || s_ota.state == EPD_OTA_REBOOTING)
+    if (!s_ota.has_offer || (reviewed && (s_ota.revision != revision || session != storage_card_session())) ||
+        (s_ota.state != EPD_OTA_AVAILABLE && s_ota.state != EPD_OTA_PAUSED &&
+         s_ota.state != EPD_OTA_READY_TO_INSTALL))
     {
         rt_mutex_release(&s_ota.lock);
         return false;
     }
     s_ota.cancel_requested = false;
     s_ota.pause_requested = false;
-    s_ota.card_session = storage_card_session();
+    s_ota.card_session = session;
     set_state_locked(EPD_OTA_DOWNLOADING, EPD_OTA_ERR_NONE);
     rt_mutex_release(&s_ota.lock);
     rt_event_send(&s_ota.ev, EV_OTA_DOWNLOAD);
     return true;
+}
+
+bool epd_ota_start_download(void)
+{
+    return start_download(false, 0, storage_card_session());
+}
+
+bool epd_ota_start_reviewed(uint32_t revision, uint32_t session)
+{
+    return start_download(true, revision, session);
 }
 
 void epd_ota_pause_download(void)
