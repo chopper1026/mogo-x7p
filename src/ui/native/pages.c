@@ -54,7 +54,8 @@ static bool show_diagnostic;
 static power_view_t energy;
 static device_log_status_t log_view;
 static epd_ota_snapshot_t upgrade;
-static bool confirm_install, show_offer, upgrade_from_home;
+static upgrade_mode_t upgrade_mode;
+static bool show_offer, upgrade_from_home;
 static upgrade_consent_t upgrade_consent;
 static uint32_t progress_at, prompt_polled;
 static uint32_t upgrade_session;
@@ -890,7 +891,7 @@ touch_scope_t native_touch_scope(void) {
         if (page==N_WIFI) wifi_screen_scope(&s);
         if (page==N_USAGE) s.detail=show_diagnostic?2:usage.week;
         if (page==N_UPGRADE) {
-            s.detail=2*upgrade.state+confirm_install;
+            s.detail=3*upgrade.state+upgrade_mode;
             s.session=upgrade_session;
             s.layout=upgrade.revision;
         }
@@ -950,7 +951,8 @@ static void switch_page(native_page_t next,bool lock_changed)
     if (page==N_UPGRADE && next!=N_UPGRADE) {
         if (upgrade_consent.release) epd_ota_pause_download();
         upgrade_consent=(upgrade_consent_t){0};
-        show_offer=confirm_install=false;
+        show_offer=false;
+        upgrade_mode=UPGRADE_VIEW_MAIN;
     }
     tracking=false;
     side_edge=SIDE_NONE;
@@ -1004,7 +1006,7 @@ void native_open(native_page_t next)
         show_diagnostic=false;
     }
     if (next==N_UPGRADE) {
-        confirm_install=false;
+        upgrade_mode=UPGRADE_VIEW_MAIN;
         show_offer=true;
         upgrade_from_home=false;
     }
@@ -1188,7 +1190,10 @@ static void draw(bool background)
         if (page!=N_POWER) { uint32_t t0=tab_sub_start(); mogo_fill(canvas,(mogo_rect_t){0,0,WIDTH,HEIGHT},15); tab_sub_stop(CLEAR,t0); }
         if (page==N_USAGE || page==N_LOG_VIEW || page==N_UPGRADE) {
             home_status_draw(canvas,native_status_sample());
-            pref_header(canvas,english,pref_label(page==N_USAGE?PREF_USAGE:page==N_LOG_VIEW?PREF_LOG:PREF_UPGRADE,english));
+            const char *hdr=(page==N_UPGRADE && upgrade_mode==UPGRADE_VIEW_HISTORY)
+                ? TR("更新日志","Release notes")
+                : pref_label(page==N_USAGE?PREF_USAGE:page==N_LOG_VIEW?PREF_LOG:PREF_UPGRADE,english);
+            pref_header(canvas,english,hdr);
             if (page!=N_LOG_VIEW || upload.phase==SEND_IDLE) home_nav_draw(canvas,3);
         } else if (page==N_LIGHT || page==N_TRANSFER) {
             page_back_icon_at(canvas,34,51);
@@ -1310,20 +1315,26 @@ static void draw(bool background)
         case N_UPGRADE: {
             system_info_t device;
             system_info_identity(&device);
+            epd_ota_history_t history;
+            epd_ota_last_changelog(&history);
             uint32_t previous=upgrade.revision;
             epd_ota_get_snapshot(&upgrade);
-            if (previous!=upgrade.revision || upgrade_session!=storage_card_session()) confirm_install=false;
+            if (previous!=upgrade.revision || upgrade_session!=storage_card_session()) {
+                if (upgrade_mode==UPGRADE_VIEW_CONFIRM) upgrade_mode=UPGRADE_VIEW_MAIN;
+            }
             if (show_offer && upgrade.state!=EPD_OTA_CHECKING) {
-                confirm_install=upgrade.state==EPD_OTA_AVAILABLE;
+                upgrade_mode=upgrade.state==EPD_OTA_AVAILABLE?UPGRADE_VIEW_CONFIRM:UPGRADE_VIEW_MAIN;
                 show_offer=false;
             }
-            if (confirm_install) epd_ota_prompt_seen(upgrade.revision);
+            if (upgrade_mode==UPGRADE_VIEW_HISTORY && !history.valid) upgrade_mode=UPGRADE_VIEW_MAIN;
+            if (upgrade_mode==UPGRADE_VIEW_CONFIRM) epd_ota_prompt_seen(upgrade.revision);
             if (upgrade_consent.release && upgrade.state==EPD_OTA_READY_TO_INSTALL)
                 upgrade.state=EPD_OTA_VERIFYING;
             progress_at=native_ms();
             upgrade_session=storage_card_session();
-            upgrade_draw(canvas,&upgrade,device.ui_version,epd_ota_configured(),
-                         epd_ota_automatic(),confirm_install,english);
+            upgrade_draw(canvas,&upgrade,history.valid?&history:NULL,device.ui_version,
+                         device.build_date,epd_ota_configured(),epd_ota_automatic(),
+                         upgrade_mode,english);
             break;
         }
         case N_LOG_VIEW:
@@ -1550,22 +1561,24 @@ static void tap(point_t p)
             else if (tab==3) native_open(N_SETTINGS);
             return;
         }
-        if (!epd_ota_configured()) return;
+        bool configured=epd_ota_configured();
+        epd_ota_history_t history;
+        bool has_history=epd_ota_last_changelog(&history);
         epd_ota_snapshot_t current;
         epd_ota_get_snapshot(&current);
         if (current.state!=upgrade.state || current.offer.release_id!=upgrade.offer.release_id ||
             (current.state!=EPD_OTA_DOWNLOADING && current.revision!=upgrade.revision) ||
             storage_card_session()!=upgrade_session) {
-            confirm_install=false;
+            if (upgrade_mode==UPGRADE_VIEW_CONFIRM) upgrade_mode=UPGRADE_VIEW_MAIN;
             dirty=true;
             return;
         }
-        upgrade_action_t action=upgrade_hit(current.state,confirm_install,p.x,p.y);
-        if (action!=upgrade_hit(current.state,confirm_install,origin.x,origin.y)) return;
+        upgrade_action_t action=upgrade_hit(current.state,upgrade_mode,configured,has_history,p.x,p.y);
+        if (action!=upgrade_hit(current.state,upgrade_mode,configured,has_history,origin.x,origin.y)) return;
         switch (action) {
             case UPGRADE_CHECK: show_offer=ok=epd_ota_check_now(); break;
             case UPGRADE_DOWNLOAD:
-                confirm_install=false;
+                upgrade_mode=UPGRADE_VIEW_MAIN;
                 ok=epd_ota_start_reviewed(upgrade.revision,upgrade_session);
                 if (ok) upgrade_consent=(upgrade_consent_t){upgrade.offer.release_id,upgrade_session};
                 break;
@@ -1573,12 +1586,14 @@ static void tap(point_t p)
                 upgrade_consent=(upgrade_consent_t){0};
                 epd_ota_pause_download();
                 break;
-            case UPGRADE_CONFIRM: confirm_install=true; break;
+            case UPGRADE_CONFIRM: upgrade_mode=UPGRADE_VIEW_CONFIRM; break;
             case UPGRADE_LATER:
-                confirm_install=false;
+                upgrade_mode=UPGRADE_VIEW_MAIN;
                 if (upgrade_from_home) native_open(N_HOME_VIEW);
                 break;
             case UPGRADE_TOGGLE: ok=epd_ota_set_automatic(!epd_ota_automatic()); break;
+            case UPGRADE_HISTORY: upgrade_mode=UPGRADE_VIEW_HISTORY; break;
+            case UPGRADE_CLOSE_HISTORY: upgrade_mode=UPGRADE_VIEW_MAIN; break;
             default: return;
         }
         if (!ok) native_notice(TR("请检查设备状态","Check device status"));
@@ -1661,9 +1676,10 @@ static void tap(point_t p)
         return;
     }
     if (i<0) {
-        if (page==N_UPGRADE && confirm_install) {
-            confirm_install=false;
-            if (upgrade_from_home) native_open(N_HOME_VIEW);
+        if (page==N_UPGRADE && upgrade_mode!=UPGRADE_VIEW_MAIN) {
+            bool from_confirm=(upgrade_mode==UPGRADE_VIEW_CONFIRM);
+            upgrade_mode=UPGRADE_VIEW_MAIN;
+            if (from_confirm && upgrade_from_home) native_open(N_HOME_VIEW);
             dirty=true;
             return;
         }
@@ -2051,9 +2067,10 @@ static bool perform_edge_back(void) {
     case N_UPGRADE: {
         epd_ota_snapshot_t current;
         epd_ota_get_snapshot(&current);
-        if (confirm_install) {
-            confirm_install=false;
-            if (upgrade_from_home) native_open(N_HOME_VIEW);
+        if (upgrade_mode!=UPGRADE_VIEW_MAIN) {
+            bool from_confirm=(upgrade_mode==UPGRADE_VIEW_CONFIRM);
+            upgrade_mode=UPGRADE_VIEW_MAIN;
+            if (from_confirm && upgrade_from_home) native_open(N_HOME_VIEW);
             dirty=true;
             return true;
         }
@@ -2348,9 +2365,10 @@ void native_pages_process(void)
                 (current.state!=EPD_OTA_DOWNLOADING && current.revision!=upgrade.revision) ||
                 upgrade_session!=storage_card_session()) {
                 mark_background_dirty();
-            } else if (current.state==EPD_OTA_DOWNLOADING &&
+            } else if (current.state==EPD_OTA_DOWNLOADING && upgrade_mode==UPGRADE_VIEW_MAIN &&
                        upgrade_progress_due(upgrade.progress_pct,current.progress_pct,native_elapsed(progress_at))) {
-                upgrade_progress_delta(canvas,upgrade.progress_pct,current.progress_pct);
+                upgrade_progress_delta(canvas,upgrade.progress_pct,current.progress_pct,
+                                       current.downloaded_bytes,current.total_bytes);
                 upgrade=current;
                 progress_at=native_ms();
                 dirty=!native_present_partial(canvas);

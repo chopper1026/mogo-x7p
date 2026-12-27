@@ -473,19 +473,31 @@ static void test_scaling(mogo_canvas_t *c) {
     system_preview(c,PREF_LOG);
     log_view_draw(c,&(device_log_status_t){.ready=true},false,false,true,NULL);
     preview(c,39);
+    epd_ota_history_t history={.valid=true,.version_code=10134,.version_name="0.1.1-beta.4",
+        .date="2026-12-27",.changelog="前光渐变更平滑，锁屏响应更快。修复引导字体下载、封面壁纸和书架偶尔为空的问题。优化翻页、跨章加载、进度跳转和 TXT 章节识别，减少 Wi-Fi 传输时的内存占用。"};
     system_preview(c,PREF_UPGRADE);
-    upgrade_draw(c,&(epd_ota_snapshot_t){0},"0.1.1-alpha.9",true,true,false,false);
+    upgrade_draw(c,&(epd_ota_snapshot_t){.state=EPD_OTA_UP_TO_DATE},&history,"0.1.1-beta.4",
+                 "2026-12-27",true,true,UPGRADE_VIEW_MAIN,en);
     preview(c,40);
     epd_ota_snapshot_t update={.state=EPD_OTA_AVAILABLE,.has_offer=true,
-        .offer={.version_name="0.1.1-beta.4",.changelog="前光渐变更平滑，锁屏响应更快。修复引导字体下载、封面壁纸和书架偶尔为空的问题。优化翻页、跨章加载、进度跳转和 TXT 章节识别，减少 Wi-Fi 传输时的内存占用。"}};
+        .offer={.version_name="0.1.1-beta.5",.package_size=3984589,
+                .changelog="全新系统升级与 DFU 升级界面，支持查看最近一次更新日志。优化长按电源菜单与自动锁屏响应体验。修复部分 EPUB 插图页翻页残影问题。"}};
     system_preview(c,PREF_UPGRADE);
-    upgrade_draw(c,&update,"0.1.1-beta.3",true,true,true,en);
+    upgrade_draw(c,&update,&history,"0.1.1-beta.4","2026-12-27",true,true,UPGRADE_VIEW_CONFIRM,en);
     preview(c,94);
     system_preview(c,PREF_UPGRADE);
     update.state=EPD_OTA_DOWNLOADING;
     update.progress_pct=57;
-    upgrade_draw(c,&update,"0.1.1-beta.3",true,true,false,en);
+    update.downloaded_bytes=2271216;
+    update.total_bytes=3984589;
+    upgrade_draw(c,&update,&history,"0.1.1-beta.4","2026-12-27",true,true,UPGRADE_VIEW_MAIN,en);
     preview(c,95);
+    system_preview(c,PREF_UPGRADE);
+    mogo_fill(c,(mogo_rect_t){0,72,684,96},15);
+    pref_header(c,en,en?"Release notes":"更新日志");
+    upgrade_draw(c,&(epd_ota_snapshot_t){.state=EPD_OTA_UP_TO_DATE},&history,"0.1.1-beta.4",
+                 "2026-12-27",true,true,UPGRADE_VIEW_HISTORY,en);
+    preview(c,96);
     system_preview(c,PREF_USAGE);
     unsigned blank=region_hash(c,42,200,580,142);
     ui_power_usage_draw(c,&(power_view_t){.level=86,.count=24},0,false,false);
@@ -841,7 +853,7 @@ void test_settings(mogo_canvas_t *c) {
     assert(pref_wifi_hit(56,1010)==WIFI_PREV && pref_wifi_hit(612,1010)==WIFI_NEXT);
     preview(c,19);
     system_preview(c,PREF_UPGRADE);
-    upgrade_draw(c,&(epd_ota_snapshot_t){0},"0.1.1-alpha.9",false,true,false,false);
+    upgrade_draw(c,&(epd_ota_snapshot_t){0},NULL,"0.1.1-alpha.9","2026-12-27",false,true,UPGRADE_VIEW_MAIN,false);
     preview(c,20);
     system_preview(c,PREF_LOG);
     log_view_draw(c,&(device_log_status_t){.ready=true},false,false,false,NULL);

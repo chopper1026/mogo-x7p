@@ -79,6 +79,7 @@
 - [docs/development/assets/20261226-x7p-page-curl/](assets/20261226-x7p-page-curl)（2 项）
 - [docs/development/assets/20261227-x7p-highlights/highlights.png](assets/20261227-x7p-highlights/highlights.png)
 - [docs/development/assets/20261227-x7p-ota/upgrade.png](assets/20261227-x7p-ota/upgrade.png)
+- [docs/development/assets/20261227-x7p-ota-ui/](assets/20261227-x7p-ota-ui)（2 项）
 - [docs/development/assets/20261227-x7p-power-dialog/power-dialog.png](assets/20261227-x7p-power-dialog/power-dialog.png)
 - [docs/development/assets/20261227-x7p-quick-tone/tone.png](assets/20261227-x7p-quick-tone/tone.png)
 - [docs/development/assets/20261227-x7p-reader-paper/tools.png](assets/20261227-x7p-reader-paper/tools.png)
@@ -204,6 +205,7 @@
 - [docs/development/validation/20261226-x7p-shelf-return.md](validation/20261226-x7p-shelf-return.md)
 - [docs/development/validation/20261227-x7p-highlights.md](validation/20261227-x7p-highlights.md)
 - [docs/development/validation/20261227-x7p-night.md](validation/20261227-x7p-night.md)
+- [docs/development/validation/20261227-x7p-ota-ui.md](validation/20261227-x7p-ota-ui.md)
 - [docs/development/validation/20261227-x7p-ota.md](validation/20261227-x7p-ota.md)
 - [docs/development/validation/20261227-x7p-ota2.md](validation/20261227-x7p-ota2.md)
 - [docs/development/validation/20261227-x7p-power-dialog.md](validation/20261227-x7p-power-dialog.md)
@@ -332,6 +334,7 @@
 - [docs/development/changes/20261227-x7p-beta4.md](changes/20261227-x7p-beta4.md)
 - [docs/development/changes/20261227-x7p-highlights.md](changes/20261227-x7p-highlights.md)
 - [docs/development/changes/20261227-x7p-night.md](changes/20261227-x7p-night.md)
+- [docs/development/changes/20261227-x7p-ota-ui.md](changes/20261227-x7p-ota-ui.md)
 - [docs/development/changes/20261227-x7p-ota.md](changes/20261227-x7p-ota.md)
 - [docs/development/changes/20261227-x7p-ota2.md](changes/20261227-x7p-ota2.md)
 - [docs/development/changes/20261227-x7p-power-dialog.md](changes/20261227-x7p-power-dialog.md)

@@ -12,6 +12,7 @@
 #include "network.h"
 #include "wlan_service.h"
 #include "battery.h"
+#include "system_info.h"
 #include "system_time.h"
 #include "epd_device_id.h"
 #include "x7p_lab_config.h"
@@ -49,6 +50,10 @@
 #define OTA_PREF_MAGIC 0x31545541u
 #define OTA_CHECKED "/flash/mogo/ota-last.bin"
 #define OTA_TIME_MAGIC 0x314b4843u
+#define OTA_HISTORY_FILE "/flash/mogo/ota-history.bin"
+#define OTA_HISTORY_MAGIC 0x3147484fu
+#define OTA_STAGED_HISTORY_FILE "/flash/mogo/ota-history-next.bin"
+#define OTA_STAGED_HISTORY_MAGIC 0x314e484fu
 #define OTA_WRITE_BUF_SIZE (16u * 1024u)
 #define OTA_CONFIRM_MS     30000u
 
@@ -60,12 +65,21 @@
 
 typedef struct
 {
+    uint32_t version_code;
+    char version_name[32];
+    char date[16];
+    char changelog[512];
+} ota_history_disk_t;
+
+typedef struct
+{
     bool initialized;
     uint8_t automatic;
     bool prompt_pending;
     x7p_compact_t compact;
     uint32_t card_session;
     int64_t last_checked;
+    epd_ota_history_t history;
     epd_ota_state_t state;
     epd_ota_error_t error;
     uint32_t revision;
@@ -118,6 +132,67 @@ static void ensure_ota_zeroed(void)
         rt_event_init(&s_ota.ev, "epd_ota", RT_IPC_FLAG_FIFO);
         s_ota_zeroed = true;
     }
+}
+
+static bool ota_history_disk_valid(const ota_history_disk_t *rec)
+{
+    return rec && rec->version_name[0] != '\0' &&
+           rec->version_name[sizeof(rec->version_name) - 1u] == '\0' &&
+           rec->date[sizeof(rec->date) - 1u] == '\0' &&
+           rec->changelog[sizeof(rec->changelog) - 1u] == '\0';
+}
+
+static void ota_history_from_disk(epd_ota_history_t *dst, const ota_history_disk_t *src)
+{
+    memset(dst, 0, sizeof(*dst));
+    if (!ota_history_disk_valid(src)) return;
+    dst->valid = true;
+    dst->version_code = src->version_code;
+    copy_str(dst->version_name, sizeof(dst->version_name), src->version_name);
+    copy_str(dst->date, sizeof(dst->date), src->date);
+    copy_str(dst->changelog, sizeof(dst->changelog), src->changelog);
+}
+
+static void ota_stage_history(const epd_ota_offer_t *offer)
+{
+    if (!offer || !offer->version_name[0]) return;
+    ota_history_disk_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.version_code = offer->version_code;
+    copy_str(rec.version_name, sizeof(rec.version_name), offer->version_name);
+    copy_str(rec.changelog, sizeof(rec.changelog), offer->changelog);
+    struct tm tm;
+    if (system_time_get_local(&tm) && tm.tm_year + 1900 >= 2024)
+        rt_snprintf(rec.date, sizeof(rec.date), "%04d-%02d-%02d",
+                    tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    (void)storage_record_save(OTA_STAGED_HISTORY_FILE, OTA_STAGED_HISTORY_MAGIC,
+                              1, &rec, sizeof(rec));
+}
+
+static void ota_load_and_promote_history(void)
+{
+    ota_history_disk_t saved;
+    if (storage_record_load(OTA_HISTORY_FILE, OTA_HISTORY_MAGIC, 1, &saved, sizeof(saved)))
+        ota_history_from_disk(&s_ota.history, &saved);
+
+    ota_history_disk_t staged;
+    if (!storage_record_load(OTA_STAGED_HISTORY_FILE, OTA_STAGED_HISTORY_MAGIC, 1, &staged, sizeof(staged)))
+        return;
+
+    if (ota_history_disk_valid(&staged) && staged.version_code == epd_cloud_fw_version_code())
+    {
+        if (staged.date[0] == '\0')
+        {
+            system_info_t info;
+            system_info_identity(&info);
+            copy_str(staged.date, sizeof(staged.date), info.build_date);
+        }
+        if (storage_record_save(OTA_HISTORY_FILE, OTA_HISTORY_MAGIC, 1, &staged, sizeof(staged)))
+            ota_history_from_disk(&s_ota.history, &staged);
+    }
+    storage_lock();
+    unlink(OTA_STAGED_HISTORY_FILE);
+    storage_unlock();
 }
 
 static bool hex_to_bytes(const char *hex, uint8_t *out, size_t out_len)
@@ -915,11 +990,13 @@ static void run_ota_install_worker(void)
     bool saved = x7p_pending_valid(&pending, sizeof(pending)) &&
                  epd_device_encrypt_file(OTA_PENDING_PATH, DFU_PACKAGE_LAYOUT, &pending, sizeof(pending));
 #endif
+    if (saved) ota_stage_history(&offer);
     rt_err_t rc = saved ? epd_dfu_request(zip_path) : -RT_EIO;
     if (rc != RT_EOK)
     {
         storage_lock();
         unlink(OTA_PENDING_PATH);
+        unlink(OTA_STAGED_HISTORY_FILE);
         storage_unlock();
         rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
         set_state_locked(EPD_OTA_ERROR, EPD_OTA_ERR_DFU_REQUEST);
@@ -1030,6 +1107,7 @@ void epd_ota_init(void)
     ensure_ota_zeroed();
     if (s_ota.initialized) return;
     s_ota.initialized = true;
+    ota_load_and_promote_history();
     if (epd_ota_configured())
     {
         uint8_t value = 1;
@@ -1485,6 +1563,17 @@ void epd_ota_clear_cache(void)
     if (s_ota.state == EPD_OTA_READY_TO_INSTALL || s_ota.state == EPD_OTA_PAUSED)
         set_state_locked(s_ota.has_offer ? EPD_OTA_AVAILABLE : EPD_OTA_IDLE, EPD_OTA_ERR_NONE);
     rt_mutex_release(&s_ota.lock);
+}
+
+bool epd_ota_last_changelog(epd_ota_history_t *out)
+{
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    if (!s_ota_zeroed) return false;
+    rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
+    *out = s_ota.history;
+    rt_mutex_release(&s_ota.lock);
+    return out->valid;
 }
 
 void epd_ota_get_snapshot(epd_ota_snapshot_t *out)

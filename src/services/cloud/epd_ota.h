@@ -67,9 +67,21 @@ typedef struct
     char local_zip_path[128];
 } epd_ota_snapshot_t;
 
+typedef struct
+{
+    bool valid;
+    uint32_t version_code;
+    char version_name[32];
+    char date[16];          /* YYYY-MM-DD, empty if unknown */
+    char changelog[512];
+} epd_ota_history_t;
+
 /** Initialize OTA subsystem and check pending post-DFU boot confirmation. */
 void epd_ota_init(void);
 bool epd_ota_configured(void);
+
+/** Return metadata and release notes from the most recent completed OTA upgrade. */
+bool epd_ota_last_changelog(epd_ota_history_t *out);
 
 /** Signal a connection opportunity to the OTA worker. Never blocks on HTTPS. */
 void epd_ota_confirm_boot_if_due(void);

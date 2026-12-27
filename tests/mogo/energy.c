@@ -156,46 +156,63 @@ void energy_regression(void) {
         assert(!upgrade_take_install(&token,&offer,42));
         assert(!!token.release==(state==EPD_OTA_VERIFYING || state==EPD_OTA_DOWNLOADING));
     }
-    assert(upgrade_hit(EPD_OTA_IDLE,false,60,550)==UPGRADE_CHECK);
-    assert(upgrade_hit(EPD_OTA_IDLE,false,624,550)==UPGRADE_NONE);
-    assert(upgrade_hit(EPD_OTA_AVAILABLE,false,100,600)==UPGRADE_CONFIRM);
-    assert(upgrade_hit(EPD_OTA_VERIFYING,false,100,600)==UPGRADE_NONE);
-    assert(upgrade_hit(EPD_OTA_DOWNLOADING,false,100,600)==UPGRADE_PAUSE);
-    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,false,100,600)==UPGRADE_CONFIRM);
-    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,false,400,850)==UPGRADE_NONE);
-    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,true,364,842)==UPGRADE_DOWNLOAD);
-    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,true,363,842)==UPGRADE_NONE);
-    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,true,60,905)==UPGRADE_LATER);
-    assert(upgrade_hit(EPD_OTA_AVAILABLE,true,364,842)==UPGRADE_DOWNLOAD);
-    assert(upgrade_hit(EPD_OTA_IDLE,false,36,662)==UPGRADE_TOGGLE);
+    assert(upgrade_hit(EPD_OTA_IDLE,UPGRADE_VIEW_MAIN,true,false,162,418)==UPGRADE_CHECK);
+    assert(upgrade_hit(EPD_OTA_IDLE,UPGRADE_VIEW_MAIN,true,false,522,418)==UPGRADE_NONE);
+    assert(upgrade_hit(EPD_OTA_IDLE,UPGRADE_VIEW_MAIN,false,false,342,450)==UPGRADE_NONE);
+    assert(upgrade_hit(EPD_OTA_AVAILABLE,UPGRADE_VIEW_MAIN,true,false,342,450)==UPGRADE_CONFIRM);
+    assert(upgrade_hit(EPD_OTA_VERIFYING,UPGRADE_VIEW_MAIN,true,false,342,450)==UPGRADE_NONE);
+    assert(upgrade_hit(EPD_OTA_DOWNLOADING,UPGRADE_VIEW_MAIN,true,false,500,560)==UPGRADE_PAUSE);
+    assert(upgrade_hit(EPD_OTA_DOWNLOADING,UPGRADE_VIEW_MAIN,true,false,120,560)==UPGRADE_NONE);
+    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,UPGRADE_VIEW_MAIN,true,false,342,450)==UPGRADE_CONFIRM);
+    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,UPGRADE_VIEW_MAIN,true,false,400,920)==UPGRADE_TOGGLE);
+    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,UPGRADE_VIEW_CONFIRM,true,false,364,896)==UPGRADE_DOWNLOAD);
+    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,UPGRADE_VIEW_CONFIRM,true,false,363,896)==UPGRADE_NONE);
+    assert(upgrade_hit(EPD_OTA_READY_TO_INSTALL,UPGRADE_VIEW_CONFIRM,true,false,60,950)==UPGRADE_LATER);
+    assert(upgrade_hit(EPD_OTA_AVAILABLE,UPGRADE_VIEW_CONFIRM,true,false,364,896)==UPGRADE_DOWNLOAD);
+    assert(upgrade_hit(EPD_OTA_IDLE,UPGRADE_VIEW_MAIN,true,false,44,896)==UPGRADE_TOGGLE);
+    assert(upgrade_hit(EPD_OTA_DOWNLOADING,UPGRADE_VIEW_MAIN,true,false,44,932)==UPGRADE_TOGGLE);
+    assert(upgrade_hit(EPD_OTA_IDLE,UPGRADE_VIEW_MAIN,true,false,300,700)==UPGRADE_NONE);
+    assert(upgrade_hit(EPD_OTA_IDLE,UPGRADE_VIEW_MAIN,true,true,300,700)==UPGRADE_HISTORY);
+    assert(upgrade_hit(EPD_OTA_IDLE,UPGRADE_VIEW_MAIN,false,true,300,700)==UPGRADE_HISTORY);
+    assert(upgrade_hit(EPD_OTA_DOWNLOADING,UPGRADE_VIEW_MAIN,true,true,300,760)==UPGRADE_HISTORY);
+    assert(upgrade_hit(EPD_OTA_IDLE,UPGRADE_VIEW_HISTORY,true,true,342,950)==UPGRADE_CLOSE_HISTORY);
+    assert(upgrade_hit(EPD_OTA_IDLE,UPGRADE_VIEW_HISTORY,true,true,100,950)==UPGRADE_NONE);
     static uint8_t frame[MOGO_PIXELS/2];
     mogo_canvas_t view;
     assert(mogo_canvas_init(&view,frame,sizeof(frame)));
+    epd_ota_history_t last={.valid=true,.version_code=10134,.version_name="0.1.1-beta.4",
+        .date="2026-12-27",.changelog="优化系统升级界面并支持查看最近一次更新日志。"};
     for (int en=0;en<=1;en++) for (int state=0;state<=EPD_OTA_ERROR;state++) {
         memset(frame,255,sizeof(frame));
         epd_ota_snapshot_t info={.state=state,.progress_pct=100,.has_offer=true};
-        upgrade_draw(&view,&info,"0.1.1-alpha.1-dev",true,true,false,en);
+        upgrade_draw(&view,&info,&last,"0.1.1-beta.4","2026-12-27",true,true,UPGRADE_VIEW_MAIN,en);
         if (state==EPD_OTA_AVAILABLE || state==EPD_OTA_READY_TO_INSTALL) {
             memset(frame,255,sizeof(frame));
-            upgrade_draw(&view,&info,"0.1.1-alpha.1-dev",true,true,true,en);
-            assert(mogo_gray(&view,400,850)==0);
+            upgrade_draw(&view,&info,&last,"0.1.1-beta.4","2026-12-27",true,true,UPGRADE_VIEW_CONFIRM,en);
+            assert(mogo_gray(&view,400,930)==0);
         }
     }
-    assert(upgrade_hit(EPD_OTA_AVAILABLE,true,60,905)==UPGRADE_LATER);
-    assert(upgrade_hit(EPD_OTA_PAUSED,false,100,600)==UPGRADE_DOWNLOAD);
+    memset(frame,255,sizeof(frame));
+    upgrade_draw(&view,&(epd_ota_snapshot_t){.state=EPD_OTA_UP_TO_DATE},&last,"0.1.1-beta.4",
+                 "2026-12-27",true,true,UPGRADE_VIEW_HISTORY,false);
+    assert(mogo_gray(&view,550,260)==0);
+    assert(upgrade_hit(EPD_OTA_AVAILABLE,UPGRADE_VIEW_CONFIRM,true,false,60,950)==UPGRADE_LATER);
+    assert(upgrade_hit(EPD_OTA_PAUSED,UPGRADE_VIEW_MAIN,true,false,342,450)==UPGRADE_DOWNLOAD);
     assert(!upgrade_progress_due(5,10,4999) && !upgrade_progress_due(5,9,5000));
     assert(upgrade_progress_due(5,10,5000) && upgrade_progress_due(50,0,0));
     static uint8_t expected[MOGO_PIXELS/2];
-    epd_ota_snapshot_t downloading={.state=EPD_OTA_DOWNLOADING,.progress_pct=20};
+    epd_ota_snapshot_t downloading={.state=EPD_OTA_DOWNLOADING,.progress_pct=20,
+        .downloaded_bytes=800000,.total_bytes=4000000};
     memset(frame,255,sizeof(frame));
-    upgrade_draw(&view,&downloading,"beta",true,true,false,false);
+    upgrade_draw(&view,&downloading,&last,"0.1.1-beta.4","2026-12-27",true,true,UPGRADE_VIEW_MAIN,false);
     view.dirty=(mogo_rect_t){0};
-    upgrade_progress_delta(&view,20,57);
-    assert(view.dirty.y>=420 && view.dirty.y+view.dirty.h<=510);
+    upgrade_progress_delta(&view,20,57,2280000,4000000);
+    assert(view.dirty.y>=436 && view.dirty.y+view.dirty.h<=584);
     memcpy(expected,frame,sizeof(frame));
     downloading.progress_pct=57;
+    downloading.downloaded_bytes=2280000;
     memset(frame,255,sizeof(frame));
-    upgrade_draw(&view,&downloading,"beta",true,true,false,false);
+    upgrade_draw(&view,&downloading,&last,"0.1.1-beta.4","2026-12-27",true,true,UPGRADE_VIEW_MAIN,false);
     assert(!memcmp(frame,expected,sizeof(frame)));
     const uint32_t t=1797868800u; // 00:00 in UTC+8
     assert((t+8*3600)%86400==0);
