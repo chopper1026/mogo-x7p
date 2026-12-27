@@ -76,6 +76,7 @@
 - [docs/development/assets/20261225-x7p-power/diagnostic.png](assets/20261225-x7p-power/diagnostic.png)
 - [docs/development/assets/20261226-x7p-light-lock-font/](assets/20261226-x7p-light-lock-font)（2 项）
 - [docs/development/assets/20261226-x7p-page-curl/](assets/20261226-x7p-page-curl)（2 项）
+- [docs/development/assets/20261227-x7p-highlights/highlights.png](assets/20261227-x7p-highlights/highlights.png)
 - [docs/development/assets/20261227-x7p-power-dialog/power-dialog.png](assets/20261227-x7p-power-dialog/power-dialog.png)
 - [docs/development/assets/20261227-x7p-reader-paper/tools.png](assets/20261227-x7p-reader-paper/tools.png)
 - [docs/development/assets/20261227-x7p-standby/standby.png](assets/20261227-x7p-standby/standby.png)
@@ -198,6 +199,7 @@
 - [docs/development/validation/20261226-x7p-reader-retry.md](validation/20261226-x7p-reader-retry.md)
 - [docs/development/validation/20261226-x7p-reader-seek.md](validation/20261226-x7p-reader-seek.md)
 - [docs/development/validation/20261226-x7p-shelf-return.md](validation/20261226-x7p-shelf-return.md)
+- [docs/development/validation/20261227-x7p-highlights.md](validation/20261227-x7p-highlights.md)
 - [docs/development/validation/20261227-x7p-night.md](validation/20261227-x7p-night.md)
 - [docs/development/validation/20261227-x7p-power-dialog.md](validation/20261227-x7p-power-dialog.md)
 - [docs/development/validation/20261227-x7p-reader-paper.md](validation/20261227-x7p-reader-paper.md)
@@ -322,6 +324,7 @@
 - [docs/development/changes/20261226-x7p-reader-seek.md](changes/20261226-x7p-reader-seek.md)
 - [docs/development/changes/20261226-x7p-shelf-return.md](changes/20261226-x7p-shelf-return.md)
 - [docs/development/changes/20261227-x7p-beta4.md](changes/20261227-x7p-beta4.md)
+- [docs/development/changes/20261227-x7p-highlights.md](changes/20261227-x7p-highlights.md)
 - [docs/development/changes/20261227-x7p-night.md](changes/20261227-x7p-night.md)
 - [docs/development/changes/20261227-x7p-power-dialog.md](changes/20261227-x7p-power-dialog.md)
 - [docs/development/changes/20261227-x7p-reader-paper.md](changes/20261227-x7p-reader-paper.md)

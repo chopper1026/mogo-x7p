@@ -119,7 +119,7 @@
     "project/sf32lb57-epd-gyd7n6_hcpu/ptab.json": "b55342aa3a6b9f0a8d6092440376a97d3381c60f742d05b8609f1f794d79b8e9"
   },
   "product_panel_sha256": {
-    "src/boards/epd_e0470a03_57x/reference57/epd_e0470a03.c": "53110e58ddc5d45f6f38df11f7fcb3f6385dc73a66120c591065952e389f3a25",
+    "src/boards/epd_e0470a03_57x/reference57/epd_e0470a03.c": "f9180a82cd78146e629763699bc5341c571d01bbd45a2748965d9ca1601ff828",
     "src/boards/epd_e0470a03_57x/gyd7n6/reference_waveform.c": "27b85db319b1e6bd83ce22f76ce6bf72669ac4fbe88041506daee18aec607ff2"
   }
 }

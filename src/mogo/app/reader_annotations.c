@@ -26,8 +26,9 @@ bool an_select(annotation_ui_t *a,reader_selection_t *s,const mogo_page_map_t *m
     if (m->source[lo].start!=e->start || m->source[hi-1].end!=e->end) s->dict_eligible=false;
     return true;
 }
-static void menu(painter_t p,annotation_ui_t *a,const reader_selection_t *s,
-                 const highlights_t *h,mogo_rect_t b,bool english,int top) {
+void an_draw_menu(painter_t p,annotation_ui_t *a,const reader_selection_t *s,const mogo_page_map_t *m,
+                  const highlights_t *h,mogo_rect_t b,bool english) {
+    int top=m->body.bottom?m->body.top:READER_TOP;
     bool existing=a->mode==AN_EXISTING;
     bool note=a->current<hl_count(h) && *hl_text(h->index,h->index->entries[a->current].note);
     const char *words[]={"",T("划线","Highlight"),T("查词","Look up"),note?T("查看注释","Edit note"):T("写注释","Note"),
@@ -79,8 +80,24 @@ an_action_t an_hit(const annotation_ui_t *a,int x,int y) {
     }
     return AN_DISMISS;
 }
-void an_draw_ex(painter_t p,annotation_ui_t *a,const reader_selection_t *s,const mogo_page_map_t *m,
-                const highlights_t *h,unsigned chapter,bool dark,bool english,bool guides,bool vertical) {
+/* Cell widths exclude tracking and justification. Merge within one visual
+ * line, including overlapping advances, before inverting or underlining. */
+mogo_rect_t an_next_span(const mogo_page_map_t *m,size_t *at,size_t end,bool vertical) {
+    const book_layout_glyph_t *first=&m->cells[(*at)++];
+    mogo_rect_t r={first->x,first->y,first->width,first->height};
+    while (*at<end) {
+        const book_layout_glyph_t *g=&m->cells[*at];
+        if (vertical ? g->x!=r.x : g->y!=r.y) break;
+        if (g->x+g->width>r.x+r.w) r.w=g->x+g->width-r.x;
+        if (g->y+g->height>r.y+r.h) r.h=g->y+g->height-r.y;
+        if (g->x<r.x) { r.w+=r.x-g->x; r.x=g->x; }
+        if (g->y<r.y) { r.h+=r.y-g->y; r.y=g->y; }
+        ++*at;
+    }
+    return r;
+}
+void an_draw_marks(painter_t p,const annotation_ui_t *a,const mogo_page_map_t *m,
+                   const highlights_t *h,unsigned chapter,bool dark,bool guides,bool vertical) {
     int ink=dark?15:0;
     size_t cursor=0;
     for (unsigned i=0;i<hl_count(h) && cursor<m->count;i++) {
@@ -88,38 +105,42 @@ void an_draw_ex(painter_t p,annotation_ui_t *a,const reader_selection_t *s,const
         if (e->chapter>chapter) break;
         if (e->chapter<chapter || (a->mode==AN_ADJUST && i==a->current)) continue;
         while (cursor<m->count && m->source[cursor].end<=e->start) ++cursor;
-        while (cursor<m->count && m->source[cursor].start<e->end) {
-            book_layout_glyph_t g=m->cells[cursor++];
+        size_t end=cursor;
+        while (end<m->count && m->source[end].start<e->end) ++end;
+        while (cursor<end) {
+            mogo_rect_t g=an_next_span(m,&cursor,end,vertical);
             if (vertical) {
-                int lx=g.x>=8?g.x-(guides?5:4):g.x+g.width+2;
-                box(p,lx,g.y,2,g.height,ink);
-                box(p,lx-3,g.y,1,g.height,ink);
-                if (cursor==m->count || m->source[cursor].start>=e->end)
-                    box(p,lx-2,g.y+g.height+2,5,5,ink);
+                int lx=g.x>=8?g.x-(guides?5:4):g.x+g.w+2;
+                box(p,lx,g.y,2,g.h,ink);
+                box(p,lx-3,g.y,1,g.h,ink);
+                if (cursor==end)
+                    box(p,lx-2,g.y+g.h+2,5,5,ink);
             } else {
-                int y=g.y+g.height+(guides?1:2);
-                box(p,g.x,y,g.width,2,ink);
-                box(p,g.x,y+4,g.width,1,ink);
-                if (cursor==m->count || m->source[cursor].start>=e->end) box(p,g.x+g.width+2,y-1,5,5,ink);
+                int y=g.y+g.h+(guides?1:2);
+                box(p,g.x,y,g.w,2,ink);
+                box(p,g.x,y+4,g.w,1,ink);
+                if (cursor==end) box(p,g.x+g.w+2,y-1,5,5,ink);
             }
         }
     }
-    a->count=0;
-    if (!s->active || s->anchor>=m->count || s->focus>=m->count) return;
+}
+
+mogo_rect_t an_draw_range(painter_t p,const reader_selection_t *s,const mogo_page_map_t *m,
+                          bool dark,bool vertical,mogo_rect_t clip) {
+    int ink=dark?15:0;
+    if (!s->active || s->anchor>=m->count || s->focus>=m->count) return (mogo_rect_t){0};
     size_t lo=s->anchor<s->focus?s->anchor:s->focus,hi=s->anchor+s->focus-lo;
     int x0=MOGO_WIDTH,y0=MOGO_HEIGHT,x1=0,y1=0;
-    for (size_t i=lo;i<=hi;i++) {
-        book_layout_glyph_t g=m->cells[i];
+    for (size_t i=lo;i<=hi;) {
+        mogo_rect_t g=an_next_span(m,&i,hi+1,vertical);
         if (g.x<x0) x0=g.x;
         if (g.y<y0) y0=g.y;
-        if (g.x+g.width>x1) x1=g.x+g.width;
-        if (g.y+g.height>y1) y1=g.y+g.height;
-        // Reverse just the selected glyph cells on the portrait reading page.
-        for (int x=g.x;x<g.x+g.width && x<MOGO_WIDTH;x++) for (int y=g.y;y<g.y+g.height && y<MOGO_HEIGHT;y++) {
-            if (x<0 || y<0) continue;
-            uint8_t pair=p.c->bits[(x*MOGO_HEIGHT+y)>>1];
-            mogo_pixel(p.c,x,y,15-((pair>>((y&1)*4))&15));
-        }
+        if (g.x+g.w>x1) x1=g.x+g.w;
+        if (g.y+g.h>y1) y1=g.y+g.h;
+        int left=g.x>clip.x?g.x:clip.x,top=g.y>clip.y?g.y:clip.y;
+        int right=g.x+g.w<clip.x+clip.w?g.x+g.w:clip.x+clip.w;
+        int bottom=g.y+g.h<clip.y+clip.h?g.y+g.h:clip.y+clip.h;
+        mogo_invert(p.c,(mogo_rect_t){left,top,right-left,bottom-top});
     }
     book_layout_glyph_t first=m->cells[lo],last=m->cells[hi];
     if (vertical) {
@@ -131,12 +152,19 @@ void an_draw_ex(painter_t p,annotation_ui_t *a,const reader_selection_t *s,const
         rounded(p,first.x-12,first.y-9,14,14,7,ink);
         rounded(p,last.x+last.width-2,last.y+last.height-5,14,14,7,ink);
     }
-    if (!s->dragging && (a->mode==AN_SAVED || a->mode==AN_NEW || a->mode==AN_EXISTING))
-        menu(p,a,s,h,(mogo_rect_t){x0,y0,x1-x0,y1-y0},english,m->body.bottom?m->body.top:READER_TOP);
+    return (mogo_rect_t){x0,y0,x1-x0,y1-y0};
+}
+void an_draw_selection(painter_t p,annotation_ui_t *a,const reader_selection_t *s,const mogo_page_map_t *m,
+                       const highlights_t *h,bool dark,bool english,bool vertical,mogo_rect_t clip) {
+    a->count=0;
+    mogo_rect_t b=an_draw_range(p,s,m,dark,vertical,clip);
+    if (b.w && !s->dragging && (a->mode==AN_SAVED || a->mode==AN_NEW || a->mode==AN_EXISTING))
+        an_draw_menu(p,a,s,m,h,b,english);
 }
 void an_draw(painter_t p,annotation_ui_t *a,const reader_selection_t *s,const mogo_page_map_t *m,
              const highlights_t *h,unsigned chapter,bool dark,bool english,bool guides) {
-    an_draw_ex(p,a,s,m,h,chapter,dark,english,guides,false);
+    an_draw_marks(p,a,m,h,chapter,dark,guides,false);
+    an_draw_selection(p,a,s,m,h,dark,english,false,(mogo_rect_t){0,0,MOGO_WIDTH,MOGO_HEIGHT});
 }
 void an_edit(annotation_ui_t *a,const char *note) {
     a->mode=AN_EDITOR;

@@ -396,7 +396,46 @@ static void test_controls(void)
 }
 
 
+static void test_annotation_spans(void) {
+    static mogo_page_map_t m;
+    annotation_ui_t a={0};
+    highlights_t h={0};
+    h.index=calloc(1,sizeof(hl_index_t)+sizeof(hl_entry_t));
+    assert(h.index);
+    h.index->count=1;
+    h.index->entries[0].end=4;
+    reader_selection_t s={.active=true,.dragging=true,.anchor=3,.focus=0};
+    mogo_rect_t page={0,0,WIDTH,HEIGHT};
+    painter_t p={&c,glyph};
+    for (int vertical=0;vertical<2;vertical++) for (int dark=0;dark<2;dark++) {
+        int axis[]={100,130,145,80},ink=dark?15:0,paper=15-ink;
+        m.count=4;
+        for (int i=0;i<4;i++) {
+            int line=i==3?280:220;
+            m.cells[i]=(book_layout_glyph_t){i,1,vertical?line:axis[i],vertical?axis[i]:line,20,20};
+            m.source[i].start=i;
+            m.source[i].end=i+1;
+        }
+        mogo_fill(&c,page,paper);
+        an_draw_selection(p,&a,&s,&m,&h,dark,false,vertical,page);
+        /* Positive tracking and the overlap of the last pair must both be solid. */
+        for (int i=100;i<165;i++)
+            assert(mogo_gray(&c,vertical?230:i,vertical?i:230)==ink);
+        assert(mogo_gray(&c,vertical?260:120,vertical?120:260)==paper);
+        assert(mogo_gray(&c,vertical?290:90,vertical?90:290)==ink);
+        mogo_fill(&c,page,paper);
+        an_draw_marks(p,&a,&m,&h,0,dark,false,vertical);
+        for (int i=100;i<165;i++) {
+            assert(mogo_gray(&c,vertical?216:i,vertical?i:242)==ink);
+            assert(mogo_gray(&c,vertical?213:i,vertical?i:246)==ink);
+        }
+        assert(mogo_gray(&c,vertical?216:170,vertical?170:242)==paper);
+        assert(mogo_gray(&c,vertical?276:104,vertical?104:302)==ink);
+    }
+    free(h.index);
+}
 static void test_annotations(void) {
+    test_annotation_spans();
     static mogo_page_map_t m;
     annotation_ui_t a={0};
     reader_selection_t s={0};
@@ -413,11 +452,31 @@ static void test_annotations(void) {
         int w=glyph(&c,x,305,cp,2,0,15);
         m.cells[m.count]=(book_layout_glyph_t){i,3,x,305,w,58};
         m.source[m.count].start=i; m.source[m.count].end=i+3;
-        ++m.count; x+=w;
+        ++m.count; x+=w+6;
     }
-    h.index=calloc(1,sizeof(hl_index_t)+sizeof(hl_entry_t));
+    const char *dir=getenv("MOGO_READER_PREVIEW");
+    h.index=calloc(1,sizeof(hl_index_t)+sizeof(hl_entry_t)+1);
     assert(h.index);
-    h.index->count=1; h.index->entries[0].end=6;
+    h.index->count=1;
+    h.index->entries[0]=(hl_entry_t){.start=9,.end=30,.note=sizeof(hl_index_t)+sizeof(hl_entry_t)};
+    memcpy(window,pixels,sizeof pixels);
+    assert(reader_selection_select_range(&s,m.utf8,m.len,m.cells,m.count,0,1,9,30));
+    s.dragging=true;
+    an_draw_selection((painter_t){&c,glyph},&a,&s,&m,&h,false,false,false,(mogo_rect_t){0,0,WIDTH,HEIGHT});
+    dump_reader_pgm(dir,"selection");
+    for (int i=4;i<=9;i++) assert(mogo_gray(&c,m.cells[i].x-2,326)==0);
+    memcpy(pixels,window,sizeof pixels);
+    reader_selection_cancel(&s);
+    an_draw((painter_t){&c,glyph},&a,&s,&m,&h,0,false,false,false);
+    dump_reader_pgm(dir,"underlined");
+    for (int i=4;i<=9;i++) assert(mogo_gray(&c,m.cells[i].x-2,365)==0 && mogo_gray(&c,m.cells[i].x-2,369)==0);
+    assert(an_select(&a,&s,&m,&h,0,2));
+    an_draw_selection((painter_t){&c,glyph},&a,&s,&m,&h,false,false,false,(mogo_rect_t){0,0,WIDTH,HEIGHT});
+    assert(a.mode==AN_EXISTING && a.count==4);
+    dump_reader_pgm(dir,"existing");
+    an_reset(&a,&s);
+    memcpy(pixels,window,sizeof pixels);
+    h.index->entries[0].start=0; h.index->entries[0].end=6;
     reader_format_t guide={.line=3,.margin=1,.guide=BOOK_GUIDE_DEFAULT};
     reading_guides(&c,&m,&guide,false);
     an_draw((painter_t){&c,glyph},&a,&s,&m,&h,0,false,false,true);
@@ -431,7 +490,8 @@ static void test_annotations(void) {
     memcpy(window,pixels,sizeof window);
     mogo_changed_area(&c,window);
     assert(!c.dirty.w);
-    mogo_pixel(&c,24,103,0); mogo_pixel(&c,423,307,0);
+    mogo_pixel(&c,24,103,15-mogo_gray(&c,24,103));
+    mogo_pixel(&c,423,307,15-mogo_gray(&c,423,307));
     mogo_changed_area(&c,window);
     assert(c.dirty.x==24 && c.dirty.y==102 && c.dirty.w==400 && c.dirty.h==206);
     an_edit(&a,"下次经过石桥时，记得看看溪水流向哪里。");

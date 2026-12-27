@@ -94,26 +94,26 @@ static unsigned sessions,poses;
 bool epd_display_pipe_begin(uint8_t b,uint8_t w,uint8_t pre) {
     assert(!pipe_running);
     a2=!b && !w && !pre;
-    if (a2) {
-        if (decline) return false;
-        ++sessions;
-        poses=0;
-        memset(shadow,0x77,sizeof shadow);
-    } else assert(b==12 && w==14 && pre==2);
+    if (!a2) assert(b==12 && w==14 && pre==2);
+    if (decline) return false;
+    ++sessions;
+    poses=0;
+    memset(shadow,0x77,sizeof shadow);
     pipe_running=true;
     return true;
 }
 void epd_display_pipe_l8_portrait(const uint8_t *p,uint32_t stride,uint16_t x,uint16_t y,uint16_t r,uint16_t b) {
     assert(pipe_running && p && x<=r && y<=b && r<WIDTH && b<HEIGHT);
-    if (!a2) { assert(stride==4 && x==0 && y==0 && r==3 && b==3); return; }
-    assert(stride==(unsigned)(r-x+1) && (x==r || y==b));
+    assert(stride==(unsigned)(r-x+1));
+    if (a2) assert(x==r || y==b);
+    else assert(!x && !y && r==3 && b==3);
     for (int j=y;j<=b;j++) for (int i=x;i<=r;i++) {
         uint8_t pixel=p[(j-y)*stride+i-x];
-        assert(pixel==0 || pixel==255);
-        mogo_pixel(&injected,i,j,pixel/17);
+        if (a2) assert(pixel==0 || pixel==255);
+        mogo_pixel(&injected,i,j,pixel>=128?15:0);
     }
 }
-void epd_display_pipe_commit(void) { assert(pipe_running); if (a2) ++poses; }
+void epd_display_pipe_commit(void) { assert(pipe_running); ++poses; }
 void epd_display_pipe_request_stop(bool polish) { assert(polish); stop_at=now+12; }
 static EpdDrawMode last_submitted_mode;
 static unsigned submitted_modes;
@@ -396,8 +396,21 @@ int main(void) {
     }
     c.rotation=0;
     enabled=true;
+    uint8_t *strip=native_slider_buffer(patch);
+    assert(strip);
+    memset(strip,255,16);
+    unsigned prior_sessions=sessions;
+    assert(native_slider_send(patch) && !a2 && sessions==prior_sessions+1);
+    strip[6]=127;
+    strip[5]=128;
+    assert(native_slider_send(patch) && sessions==prior_sessions+1 && poses==2);
+    assert(mogo_gray(&injected,2,1)==0 && mogo_gray(&injected,1,1)==15);
+    native_slider_stop();
+    c.dirty=patch;
+    assert(native_present(&c) && !pipe_running);
     unsigned starts=sessions;
     decline=true;
+    assert(native_slider_buffer(patch) && !native_slider_send(patch));
     edge_feedback_show(&c,false,400);
     decline=false;
     c.dirty=patch;

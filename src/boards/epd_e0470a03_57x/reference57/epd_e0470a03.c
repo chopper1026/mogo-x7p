@@ -28,6 +28,7 @@
 #include "../../../mogo/display/home_ripple.h"
 #include "../epd_gray_pixels.h"
 #include "../../../mogo/display/gray_columns.h"
+#include "../../../mogo/display/reader_polish.h"
 #include "../epd_panel_pm.h"
 #include "../../board_pm.h"
 #ifdef RT_USING_PM
@@ -90,6 +91,19 @@ void epd_display_stage_frame(const uint8_t *phases, uint8_t count, epd_frame_tra
 _Static_assert(PANEL_HEIGHT == MOGO_WIDTH && PANEL_WIDTH == MOGO_HEIGHT &&
                EPD_LUT_PHASE_BYTES == RIPPLE_LUT_BYTES && EPD_LUT_PHASES_MAX == RIPPLE_LIMIT,
                "ripple panel geometry and phase storage");
+static const mogo_rect_t *reader_spans;
+static size_t reader_span_count;
+static bool reader_polish_deferred;
+
+bool epd_reader_polish_stage(const mogo_rect_t *spans, size_t count)
+{
+    bool deferred = reader_polish_deferred;
+    reader_polish_deferred = false;
+    reader_spans = spans;
+    reader_span_count = count;
+    return deferred;
+}
+
 static const uint8_t *staged_columns;
 void epd_home_columns_stage(const uint8_t *bits) { staged_columns = bits; }
 static ripple_direction_t staged_ripple;
@@ -2038,8 +2052,12 @@ static void LCD_WriteMultiplePixels(LCDC_HandleTypeDef *lcdc, const uint8_t *pix
         clear_polish_req = false;
         clear_fast_polish();
     }
-    bool will_polish = fast_polish_enabled && fast_polish_pending && shadow_known &&
-                       !epd_wave_binary_target();
+    /* Native GRAY4 never allocates the prepared L8 path's fast_erased_mask.
+     * Selection dismissal supplies its own spans for this scan only. */
+    bool can_polish = fast_polish_enabled && shadow_known && !epd_wave_binary_target();
+    bool reader_polish = reader_spans && can_polish &&
+        reader_polish_apply(reader_spans, reader_span_count, mixed, &frame_dirty, 0u);
+    bool will_polish = can_polish && (reader_polish || fast_polish_pending);
     bool need_depol = fast_depol_threshold > 0u && fast_depol_budget >= fast_depol_threshold &&
                       shadow_known && !epd_wave_binary_target() &&
                       epd_wave_get_mode() != 0 && epd_wave_get_mode() != 3;
@@ -2096,10 +2114,18 @@ static void LCD_WriteMultiplePixels(LCDC_HandleTypeDef *lcdc, const uint8_t *pix
                 uint8_t cand = (uint8_t)(((unsigned)g << 4) | 0x0fu);
                 if (!present_pairs[cand]) { slot = cand; break; }
             }
+            if (!slot && reader_polish)
+            {
+                slot = reader_polish_reserve(mixed, &frame_dirty, (unsigned)frames,
+                                             epd_wave_table_fill_lut, lut);
+                reader_polish_deferred = !slot;
+            }
         }
         if (slot)
         {
             unsigned polished = apply_fast_polish(slot);
+            if (reader_polish)
+                polished += reader_polish_apply(reader_spans, reader_span_count, mixed, &frame_dirty, slot);
             if (polished)
             {
                 polish_slot = slot;

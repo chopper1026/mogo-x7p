@@ -34,6 +34,7 @@
 #include "app/dashboard.h"
 #include "app/theme_screen.h"
 #include "display/theme_draw.h"
+#include "display/reader_polish.h"
 #include "app/journal_screen.h"
 #include "app/book_ticket.h"
 #include "app/book_lock_collage.h"
@@ -172,6 +173,14 @@ typedef struct {
     mogo_page_map_t map;
     reader_selection_t selection;
     annotation_ui_t annotation;
+    struct {
+        bool pending,fallback,show_menu;
+        size_t lo,hi;
+        uint32_t at;
+        mogo_rect_t damage,bounds;
+    } drag_selection;
+    mogo_rect_t du_restore;
+    struct { size_t start,end; } retracted[2];
     highlights_t highlights;
     uint32_t export_attempt;
     bool display_failed;
@@ -1962,7 +1971,21 @@ static bool bars_changed(home_t *h,uint32_t now) {
         (power && (old.charge.percent!=f.charge.percent || old.charge.charging!=f.charge.charging)) ||
         (date && (old.valid!=f.valid || old.day!=f.day || old.month!=f.month || old.weekday!=f.weekday));
 }
+static mogo_rect_t rect_union(mogo_rect_t a,mogo_rect_t b) {
+    if (!a.w) return b;
+    if (!b.w) return a;
+    int x=a.x<b.x?a.x:b.x,y=a.y<b.y?a.y:b.y;
+    int right=a.x+a.w>b.x+b.w?a.x+a.w:b.x+b.w;
+    int bottom=a.y+a.h>b.y+b.h?a.y+a.h:b.y+b.h;
+    return (mogo_rect_t){x,y,right-x,bottom-y};
+}
 static void paint(home_t *h,bool background) {
+    /* The binary preview thresholds gray pixels even where the final selection did not change. */
+    mogo_rect_t polish=rect_union(h->drag_selection.damage,h->du_restore);
+    h->du_restore=(mogo_rect_t){0};
+    if (h->drag_selection.damage.w) native_slider_stop();
+    memset(&h->drag_selection,0,sizeof h->drag_selection);
+    h->drag_selection.fallback=h->selecting;
     tab_mark(TT_PAINT);
     if (h->view!=h->last_view || h->position_pending || h->opening || h->display_failed)
         h->partial_frame=false;
@@ -1994,6 +2017,7 @@ static void paint(home_t *h,bool background) {
     if (editing && !h->prior_frame && mogo_available()>MOGO_PIXELS)
         h->prior_frame=mogo_alloc(MOGO_PIXELS/2);
     bool compare=h->prior_frame && !h->display_failed && !h->c.dirty.w && !h->position_pending;
+    bool adjust=reading && h->annotation.mode==AN_ADJUST && !h->selecting && h->prior_frame;
     if (compare) memcpy(h->prior_frame,h->c.bits,MOGO_PIXELS/2);
     if (reading && h->annotation.mode==AN_EDITOR) {
         const hl_index_t *index=h->highlights.index;
@@ -2065,9 +2089,17 @@ static void paint(home_t *h,bool background) {
         }
         turn_mark(TT_PAPER);
         chrome_draw_footer(painter,&h->typography.current.bars,&data);
-        an_draw_ex((painter_t){&h->c,glyph},&h->annotation,&h->selection,&h->map,&h->highlights,
-                   recent->pos.chapter,dark,h->language_en,h->typography.current.line!=0,
-                   h->engine.valid && h->engine.vertical);
+        bool vertical=h->engine.valid && h->engine.vertical;
+        an_draw_marks(painter,&h->annotation,&h->map,&h->highlights,recent->pos.chapter,
+                      dark,h->typography.current.line!=0,vertical);
+        /* Reuse the comparison buffer for the page under both adjustment handles. */
+        if (adjust) {
+            if (compare) mogo_changed_area(&h->c,h->prior_frame);
+            compare=false;
+            memcpy(h->prior_frame,h->c.bits,MOGO_PIXELS/2);
+        }
+        an_draw_selection(painter,&h->annotation,&h->selection,&h->map,&h->highlights,
+                          dark,h->language_en,vertical,(mogo_rect_t){0,0,WIDTH,HEIGHT});
         if (marked(h)) {
             int x=WIDTH-18,y=type.body.top>=22?type.body.top-22:0,ink=dark?15:0;
             fill(h,x,y,14,14,ink);
@@ -2123,6 +2155,7 @@ static void paint(home_t *h,bool background) {
         text(h,42,919,640,h->failed?TR("无法读取图书，请检查文件与存储卡","Cannot open this book"):TR("书位尚未保存","Progress not saved"),1,true);
     }
     if (compare) mogo_changed_area(&h->c,h->prior_frame);
+    h->c.dirty=rect_union(h->c.dirty,polish);
     /* The queued contact was made on the confirmed frame. Restore exactly
      * that canvas before processing it; a later idle pass retries the paint. */
     bool defer=background && compare && native_background_busy();
@@ -2132,9 +2165,41 @@ static void paint(home_t *h,bool background) {
         h->partial_frame=false;
         h->background_pending=true;
     }
-    if (h->prior_frame && !editing) { mogo_free(h->prior_frame); h->prior_frame=NULL; }
+    /* Once comparison is done the old frame can hold one span per cell.
+     * The panel consumes the list synchronously, only for this dismissal. */
+    _Static_assert(sizeof(mogo_rect_t)*MOGO_GLYPHS<=MOGO_PIXELS/2,"selection spans");
+    mogo_rect_t *spans=(mogo_rect_t *)h->prior_frame;
+    size_t count=0;
+    if (reading && spans && !editing && !h->c.rotation && !h->position_pending &&
+        !h->paused && !defer && !h->display_failed && !h->opening) {
+        for (unsigned j=0;j<2;j++) {
+            size_t i=h->retracted[j].start,end=h->retracted[j].end;
+            while (i<end && end<=h->map.count) {
+                mogo_rect_t r=an_next_span(&h->map,&i,end,h->engine.valid && h->engine.vertical);
+                spans[count++]=r;
+                h->c.dirty=rect_union(h->c.dirty,r);
+            }
+        }
+    }
+    memset(h->retracted,0,sizeof h->retracted);
+    if (h->prior_frame && !editing && !count) { mogo_free(h->prior_frame); h->prior_frame=NULL; }
     h->dirty=false;
+    mogo_rect_t retry=h->c.dirty;
+    if (count) epd_reader_polish_stage(spans,count);
     if (!h->paused && !defer) submit(h);
+    if (count) {
+        if (epd_reader_polish_stage(NULL,0) && !h->display_failed) {
+            /* No equivalent white transition in this temperature zone.
+             * Reuse the same spans on an unchanged partial frame. */
+            h->c.dirty=retry;
+            h->partial_frame=true;
+            epd_reader_polish_stage(spans,count);
+            submit(h);
+            epd_reader_polish_stage(NULL,0);
+        }
+        mogo_free(h->prior_frame);
+        h->prior_frame=NULL;
+    }
 }
 
 // Distinguish a normal position and a book-wide percent from a TOC row.
@@ -3143,6 +3208,7 @@ static void control(home_t *h,rc_action_t action) {
     }
 }
 static bool begin_selection(home_t *h,point_t p) {
+    h->annotation.preview_start=h->annotation.preview_end=0;
     const mogo_page_map_t *m=&h->map;
     unsigned chapter=h->settings.books->pos.chapter;
     uint32_t hit;
@@ -3161,7 +3227,18 @@ static void annotation_action(home_t *h,an_action_t command) {
     annotation_ui_t *a=&h->annotation;
     reader_selection_t *sel=&h->selection;
     highlights_t *hl=&h->highlights;
-    if (command==AN_DISMISS) { an_reset(a,sel); return; }
+    if (command==AN_DISMISS) {
+        if (sel->active && a->preview_end && a->mode!=AN_EDITOR) {
+            size_t lo=sel->anchor<sel->focus?sel->anchor:sel->focus;
+            size_t end=sel->anchor+sel->focus-lo+1;
+            h->retracted[0].start=a->preview_start;
+            h->retracted[0].end=lo<a->preview_end?lo:a->preview_end;
+            h->retracted[1].start=end>a->preview_start?end:a->preview_start;
+            h->retracted[1].end=a->preview_end;
+        }
+        an_reset(a,sel);
+        return;
+    }
     if (command==AN_LOOKUP && sel->dict_eligible) {
         a->mode=AN_NONE;
         lookup(h);
@@ -3596,7 +3673,7 @@ static void on_action(home_t *h,int action) {
     if (action==ANNOTATE) { annotation_action(h,AN_ADD); return; }
     if (h->annotation.mode!=AN_NONE) {
         if (action<0) {
-            if (action==BACK || h->annotation.mode!=AN_EDITOR) an_reset(&h->annotation,&h->selection);
+            if (action==BACK || h->annotation.mode!=AN_EDITOR) annotation_action(h,AN_DISMISS);
             return;
         }
         int x=action%WIDTH,y=action/WIDTH;
@@ -3634,7 +3711,7 @@ static void on_action(home_t *h,int action) {
         if (action<0) {
             dict_view_reset(&h->dict_view);
             h->show_entry=false;
-            reader_selection_cancel(&h->selection);
+            annotation_action(h,AN_DISMISS);
             return;
         }
         dict_action_t da=dict_view_hit(&h->dict_view,action%WIDTH,action/WIDTH);
@@ -3648,7 +3725,7 @@ static void on_action(home_t *h,int action) {
         } else if (da==DICT_ACT_CLOSE) {
             dict_view_reset(&h->dict_view);
             h->show_entry=false;
-            reader_selection_cancel(&h->selection);
+            annotation_action(h,AN_DISMISS);
         }
         return;
     }
@@ -3891,7 +3968,7 @@ static void on_action(home_t *h,int action) {
 }
 
 static void cancel_contact(home_t *h) {
-    if (h->controls.dragging) native_slider_stop();
+    if (h->controls.dragging || h->drag_selection.damage.w) native_slider_stop();
     if (h->controls.dragging || (h->view==DASHBOARD && h->pressed)) h->dirty=true;
     if (h->selecting) { an_reset(&h->annotation,&h->selection); h->dirty=true; }
     if ((h->annotation.mode==AN_EDITOR || shelf_keyboard_top(&h->shelf)>0 ||
@@ -4704,6 +4781,8 @@ void home_touch(touch_event_t event,point_t p) {
             if (abs(p.x-left->x)<=45 && abs(p.y-left->y)<=48) {
                 size_t i=sel->anchor; sel->anchor=sel->focus; sel->focus=i;
             } else if (abs(p.x-right->x-right->width)>45 || abs(p.y-right->y-right->height)>48) return;
+            h->drag_selection.lo=sel->anchor<sel->focus?sel->anchor:sel->focus;
+            h->drag_selection.hi=sel->anchor+sel->focus-h->drag_selection.lo;
             sel->extend_word=false;
             h->selecting=sel->dragging=true;
             return;
@@ -4794,22 +4873,30 @@ void home_touch(touch_event_t event,point_t p) {
     }
     if (event==N_HOLD && !h->selecting && a->mode==AN_NONE && h->view==READING &&
         !h->show_entry && s->panel==RC_BODY && !h->moved) {
-        h->selecting=begin_selection(h,p);
-        if (!h->selecting) h->pressed=false;
-        else { h->dirty=true; a->feedback=native_ms(); }
+        if (!begin_selection(h,p)) { h->pressed=false; return; }
+        if (a->mode==AN_EXISTING) {
+            /* Opening the menu changes the input scope. Its cancellation of
+             * this contact must not cancel the already completed selection. */
+            h->pressed=false;
+            h->dirty=true;
+            return;
+        }
+        h->selecting=true;
+        h->drag_selection.pending=true;
         return;
     }
     if (h->selecting) {
-        if (h->selection.dragging && (event==N_UP || native_elapsed(a->feedback)>=120)) {
-            a->feedback=native_ms();
-            if (reader_selection_move(&h->selection,h->map.utf8,h->map.len,h->map.cells,h->map.count,p.x,p.y))
-                h->dirty=true;
-        }
+        if (h->selection.dragging &&
+            reader_selection_move(&h->selection,h->map.utf8,h->map.len,h->map.cells,h->map.count,p.x,p.y))
+            h->drag_selection.pending=true;
         if (event==N_UP) {
             h->selecting=h->pressed=h->selection.dragging=false;
             if (a->mode==AN_ADJUST && h->moved) h->action=ANNOTATE;
             else if (a->mode==AN_ADJUST) an_reset(a,&h->selection);
-            else if (a->mode==AN_NONE) a->mode=AN_NEW;
+            else if (a->mode==AN_NONE) {
+                a->mode=AN_NEW;
+                h->drag_selection.show_menu=h->drag_selection.damage.w && !h->dirty;
+            }
             h->dirty=true;
         }
         return;
@@ -5062,7 +5149,7 @@ bool home_frame_ready(void) {
     return h && h->view!=READ_SYNC && h->submitted && !h->display_failed && !h->paused && !h->dirty &&
            !h->scan && !h->pressed && !h->action && !h->position_pending;
 }
-static bool slider_pipe_blit(const mogo_canvas_t *c,mogo_rect_t r) {
+static bool pipe_blit(const mogo_canvas_t *c,mogo_rect_t r) {
     if (!c || !c->bits || c->rotation) return false;
     uint8_t *strip=native_slider_buffer(r);
     if (!strip) return false;
@@ -5077,6 +5164,85 @@ static bool slider_pipe_blit(const mogo_canvas_t *c,mogo_rect_t r) {
     }
     return native_slider_send(r);
 }
+/* Include both old and new endpoints, their handles and every intervening
+ * cell. Round to complete GRAY4 pairs so restoring a strip preserves its edges. */
+static mogo_rect_t selection_patch(const mogo_page_map_t *m,size_t from,size_t to) {
+    if (from>to) { size_t swap=from; from=to; to=swap; }
+    mogo_rect_t r={0};
+    for (size_t i=from;i<=to;i++) {
+        book_layout_glyph_t g=m->cells[i];
+        r=rect_union(r,(mogo_rect_t){g.x,g.y,g.width,g.height});
+    }
+    int right=r.x+r.w+14,bottom=(r.y+r.h+15)&~1;
+    r.x=r.x>14?r.x-14:0;
+    r.y=r.y>14?(r.y-14)&~1:0;
+    r.w=(right<WIDTH?right:WIDTH)-r.x;
+    r.h=(bottom<HEIGHT?bottom:HEIGHT)-r.y;
+    return r;
+}
+static bool preview_selection(home_t *h) {
+    reader_selection_t *s=&h->selection;
+    size_t lo=s->anchor<s->focus?s->anchor:s->focus,hi=s->anchor+s->focus-lo;
+    if (h->c.rotation || h->c.dirty.w || hi>=h->map.count) return false;
+    mogo_rect_t r={0};
+    if (!h->drag_selection.damage.w && h->annotation.mode!=AN_ADJUST) {
+        if (!h->prior_frame && mogo_available()>MOGO_PIXELS) h->prior_frame=mogo_alloc(MOGO_PIXELS/2);
+        if (!h->prior_frame) return false;
+        memcpy(h->prior_frame,h->c.bits,MOGO_PIXELS/2);
+        r=selection_patch(&h->map,lo,hi);
+    } else {
+        if (!h->prior_frame) return false;
+        if (lo!=h->drag_selection.lo) r=selection_patch(&h->map,lo,h->drag_selection.lo);
+        if (hi!=h->drag_selection.hi) r=rect_union(r,selection_patch(&h->map,hi,h->drag_selection.hi));
+        if (!r.w) return true;
+    }
+    if (r.w<=0 || r.h<=0) return false;
+    for (int x=r.x;x<r.x+r.w;x++) {
+        size_t off=(x*HEIGHT+r.y)/2;
+        memcpy(h->c.bits+off,h->prior_frame+off,r.h/2);
+    }
+    mogo_canvas_t patch=h->c;
+    h->drag_selection.bounds=an_draw_range((painter_t){&patch,glyph},s,&h->map,
+        h->settings.dark,h->engine.valid && h->engine.vertical,r);
+    h->drag_selection.lo=lo;
+    h->drag_selection.hi=hi;
+    h->drag_selection.damage=rect_union(h->drag_selection.damage,r);
+    /* Use the slider's longer DU pulses for solid fills and reversals.
+     * Split page-sized jumps to fit the shared L8 window. */
+    while (r.h>0) {
+        mogo_rect_t strip=r;
+        if (strip.h>HEIGHT/2) strip.h=HEIGHT/2;
+        if (!pipe_blit(&patch,strip)) return false;
+        r.y+=strip.h;
+        r.h-=strip.h;
+    }
+    /* Keep only ranges actually published to DU, including a reversal
+     * across the anchor. The menu may outlive several normal paints. */
+    annotation_ui_t *a=&h->annotation;
+    if (!a->preview_end || lo<a->preview_start) a->preview_start=lo;
+    if (hi+1>a->preview_end) a->preview_end=hi+1;
+    return true;
+}
+/* Keep the DU selection on the glass. A lift can land ahead of the last
+ * throttled preview. Send that delta before drawing just the menu. */
+static bool finish_selection_preview(home_t *h) {
+    if (h->annotation.mode!=AN_NEW || !h->selection.active || h->c.dirty.w ||
+        h->display_failed || h->position_pending || h->view!=READING) return false;
+    if (h->drag_selection.pending && !preview_selection(h)) return false;
+    mogo_canvas_t patch=h->c;
+    an_draw_menu((painter_t){&patch,glyph},&h->annotation,&h->selection,&h->map,
+                 &h->highlights,h->drag_selection.bounds,h->language_en);
+    /* Include the menu in error recovery even if the canvas comparison
+     * finds it already drawn. Restore grayscale on the next regular paint. */
+    h->drag_selection.damage=rect_union(h->drag_selection.damage,patch.dirty);
+    if (!pipe_blit(&patch,patch.dirty)) return false;
+    native_slider_stop();
+    /* Publish the new hit targets now, before the next tap is queued. */
+    native_input_frame(true,false);
+    h->du_restore=h->drag_selection.damage;
+    memset(&h->drag_selection,0,sizeof h->drag_selection);
+    return true;
+}
 static bool reader_slider_pipe_preview(home_t *h) {
     rc_state_t *s=&h->controls;
     if (h->c.rotation) return false;
@@ -5090,7 +5256,7 @@ static bool reader_slider_pipe_preview(home_t *h) {
         rc_jump_drag_preview(&h->c,s,&view,glyph);
     } else rc_preview(&h->c,s->percent,glyph);
     for (unsigned i=0;i<n;i++) {
-        if (!slider_pipe_blit(&h->c,rects[i])) {
+        if (!pipe_blit(&h->c,rects[i])) {
             if (i) native_slider_stop();
             return false;
         }
@@ -5262,6 +5428,12 @@ void home_process(void) {
             now-h->last_input>=2500 && now-h->book->frame>=2500)
             checkpoint_idle(h,now);
     }
+    if (h->selecting && h->drag_selection.pending && !h->dirty &&
+        (!h->drag_selection.damage.w || native_elapsed(h->drag_selection.at)>=RC_PREVIEW_MS)) {
+        h->drag_selection.pending=false;
+        h->drag_selection.at=native_ms();
+        if (h->drag_selection.fallback || !preview_selection(h)) h->dirty=true;
+    }
     if (s->preview && s->dragging && !h->dirty && !h->position_pending &&
         !s->preview_fallback &&
         (!s->preview_submitted || native_elapsed(s->preview_at)>=RC_PREVIEW_MS)) {
@@ -5358,7 +5530,9 @@ void home_process(void) {
     }
     if (!h->paused && h->dirty) {
         h->background_pending=false;
-        if (sheet_only) {
+        if (h->drag_selection.show_menu && finish_selection_preview(h)) {
+            h->dirty=false;
+        } else if (sheet_only) {
             reader_overlay(h);
             h->dirty=false;
             h->partial_frame=true;

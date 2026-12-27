@@ -204,6 +204,35 @@ static void replay_regression(void) {
     open_at(BOOK_ROOT "/Input.txt");
     touch_bridge(true);
     during_frame=while_drawing;
+    buffered=BUFFER_IDLE;
+    /* Reopen a saved range via the actual input fence. The menu replaces
+     * the body scope while the original finger is still on the glass. */
+    point_t first=cell(1),last=cell(3);
+    unsigned before_menu=frames;
+    ++now; touch_sample(first.x,first.y); native_poll(); home_process();
+    now+=600; native_poll(); home_process();
+    now+=30; touch_step(last.x,last.y); native_poll(); home_process();
+    touch_lift(); native_poll(); home_process();
+    assert(active->annotation.mode==AN_NEW && frames==before_menu);
+    mogo_rect_t add=active->annotation.buttons[0];
+    assert(active->annotation.commands[0]==AN_ADD);
+    ++now; touch_tap(add.x+add.w/2,add.y+add.h/2); native_poll(); home_process();
+    assert(active->annotation.mode==AN_SAVED);
+    tap(260,700);
+    assert(active->annotation.mode==AN_NONE);
+    point_t word=cell(2);
+    ++now; touch_sample(word.x,word.y); native_poll(); home_process();
+    now+=600; native_poll(); home_process();
+    assert(active->annotation.mode==AN_EXISTING);
+    native_poll(); home_process();
+    touch_lift(); native_poll(); home_process();
+    assert(active->annotation.mode==AN_EXISTING && active->annotation.count==4);
+    mogo_rect_t note=active->annotation.buttons[0];
+    assert(active->annotation.commands[0]==AN_NOTE);
+    ++now; touch_tap(note.x+note.w/2,note.y+note.h/2); native_poll(); home_process();
+    assert(active->annotation.mode==AN_EDITOR);
+    home_key(false,true); home_process();
+    assert(active->annotation.mode==AN_NONE);
     reading_progress_t *p=&active->book->progress;
     unsigned turns=p->turns;
     busy_turn(BUFFER_NEXT,true);

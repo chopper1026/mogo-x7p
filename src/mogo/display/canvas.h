@@ -15,6 +15,7 @@ typedef struct {
 bool mogo_canvas_init(mogo_canvas_t *canvas, uint8_t *pixels, size_t capacity);
 bool mogo_touch_map(unsigned rotation, int *x, int *y);
 void mogo_pixel(mogo_canvas_t *c, int x, int y, uint8_t gray);
+void mogo_invert(mogo_canvas_t *c, mogo_rect_t r);
 void mogo_fill(mogo_canvas_t *c, mogo_rect_t r, uint8_t gray);
 bool mogo_present(mogo_canvas_t *c, uint8_t *l8, size_t stride, size_t capacity, mogo_rect_t *area);
 

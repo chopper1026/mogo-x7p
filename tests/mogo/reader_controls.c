@@ -69,6 +69,26 @@ static int64_t weather_utc;
 int64_t system_time_get_utc(void) { return weather_utc; }
 int32_t system_time_local_day(int64_t utc) { (void)utc; return test_day; }
 static mogo_rect_t damage;
+static const mogo_rect_t *polish_spans;
+static size_t polish_count;
+static unsigned polish_frames;
+static bool polish_retry;
+static point_t polish_hit,polish_skip;
+
+bool epd_reader_polish_stage(const mogo_rect_t *spans,size_t count) {
+    assert((spans!=NULL)==(count!=0) && (spans!=NULL)==(polish_spans==NULL));
+    polish_spans=spans;
+    polish_count=count;
+    return !count && polish_retry;
+}
+
+static bool polish_contains(point_t p) {
+    for (size_t i=0;i<polish_count;i++) {
+        mogo_rect_t r=polish_spans[i];
+        if (p.x>=r.x && p.x<r.x+r.w && p.y>=r.y && p.y<r.y+r.h) return true;
+    }
+    return false;
+}
 static char notice_text[128];
 
 uint32_t native_ms(void) { return now; }
@@ -96,6 +116,13 @@ bool native_present(mogo_canvas_t *c) {
     if (during_frame) {
         during_frame();
         native_input_frame(!fail_display,c->dirty.w==WIDTH && c->dirty.h==HEIGHT);
+    }
+    if (polish_count) {
+        assert(polish_contains(polish_hit) && !polish_contains(polish_skip));
+        assert(!active->selection.active && active->annotation.mode==AN_NONE);
+        assert(c->dirty.y<=polish_hit.y && c->dirty.y+c->dirty.h>polish_hit.y);
+        assert(c->dirty.x<=polish_hit.x && c->dirty.x+c->dirty.w>polish_hit.x);
+        ++polish_frames;
     }
     if (fail_display) return false;
     frames++;
@@ -772,7 +799,9 @@ static void hold_span(unsigned from,unsigned to) {
     point_t a=cell(from),b=cell(to);
     touch(N_DOWN,a.x,a.y);
     now+=600; touch(N_HOLD,a.x,a.y);
-    assert(active->selecting);
+    if (active->annotation.mode==AN_EXISTING)
+        assert(!active->selecting && !active->pressed && active->annotation.count);
+    else assert(active->selecting);
     now+=140; touch(N_MOVE,b.x,b.y);
     touch(N_UP,b.x,b.y);
     assert(!active->selecting && active->selection.active);
@@ -794,6 +823,16 @@ static void contains(const char *path,const char *needle) {
     buf[n]=0;
     assert(strstr(buf,needle));
 }
+static void check_selection_canvas(home_t *h) {
+    static uint8_t expected[MOGO_PIXELS/2];
+    assert(h->prior_frame && h->selection.active && !h->drag_selection.fallback);
+    memcpy(expected,h->prior_frame,sizeof expected);
+    mogo_canvas_t full={.bits=expected};
+    an_draw_selection((painter_t){&full,glyph},&h->annotation,&h->selection,&h->map,
+                      &h->highlights,h->settings.dark,h->language_en,h->engine.valid && h->engine.vertical,
+                      (mogo_rect_t){0,0,WIDTH,HEIGHT});
+    assert(!memcmp(expected,h->c.bits,sizeof expected));
+}
 static void annotations(void) {
     const char *path=BOOK_ROOT "/notes.txt";
     FILE *f=fopen(path,"wb"); assert(f);
@@ -806,15 +845,109 @@ static void annotations(void) {
     home_t *h=active;
     highlights_t *hl=&h->highlights;
     annotation_ui_t *a=&h->annotation;
+    point_t start=cell(23),far=cell(80),near=cell(26);
+    unsigned sent=test_slider_transfers(),normal=frames,cleaned=full_completed;
+    touch(N_DOWN,start.x,start.y);
+    now+=600; touch(N_HOLD,start.x,start.y);
+    assert(test_slider_transfers()==sent+1 && frames==normal && h->selecting);
+    now+=8; touch(N_MOVE,far.x,far.y);
+    assert(h->selection.focus==80 && test_slider_transfers()==sent+1);
+    now+=14; home_process();
+    assert(test_slider_transfers()==sent+2 && frames==normal);
+    check_selection_canvas(h);
+    int old_gray=mogo_gray(&h->c,far.x,far.y);
+    now+=22; touch(N_MOVE,near.x,near.y);
+    assert(h->selection.focus==26 && test_slider_transfers()==sent+3 && frames==normal);
+    assert(mogo_gray(&h->c,far.x,far.y)==15-old_gray);
+    check_selection_canvas(h);
+    unsigned positions[]={22,28,23,60,36,30,96,24};
+    for (size_t i=0;i<sizeof positions/sizeof *positions;i++) {
+        point_t to=cell(positions[i]);
+        now+=22; touch(N_MOVE,to.x,to.y);
+        assert(frames==normal);
+        check_selection_canvas(h);
+    }
+    sent=test_slider_transfers();
+    touch(N_CANCEL,near.x,near.y);
+    assert(!h->selection.active && !h->selecting && frames==normal+1);
+    assert(damage.y<=far.y && damage.y+damage.h>far.y);
+    test_slider_set_cold(true);
+    touch(N_DOWN,start.x,start.y);
+    now+=600; touch(N_HOLD,start.x,start.y);
+    assert(h->selecting && frames==normal+2 && test_slider_transfers()==sent);
+    touch(N_UP,near.x,near.y);
+    assert(h->selection.focus==26 && a->mode==AN_NEW && a->count);
+    tap(220,720);
+    test_slider_set_cold(false);
     hold_span(2,2);
+    /* Cancellation, cold fallback and stationary lookup do not flash. */
+    assert(full_completed==cleaned && !full_queued);
     assert(!strcmp(h->selection.query,"River") && a->count==2);
     choose(AN_LOOKUP); assert(h->show_entry); tap(305,400); assert(!h->show_entry);
-    hold_span(1,13);
+    /* First send a real DU reversal. A later tap closes the menu and must
+     * re-drive the discarded text even though it is white in both frames. */
+    for (unsigned pass=0;pass<2;pass++) {
+        normal=frames;
+        sent=test_slider_transfers();
+        unsigned before_polish=polish_frames;
+        polish_retry=pass!=0;
+        polish_hit=pass?cell(1):far;
+        polish_skip=start;
+        touch(N_DOWN,start.x,start.y);
+        now+=600; touch(N_HOLD,start.x,start.y);
+        now+=30; touch(N_MOVE,polish_hit.x,polish_hit.y);
+        now+=30; touch(N_MOVE,near.x,near.y);
+        assert(test_slider_transfers()>=sent+3);
+        sent=test_slider_transfers();
+        unsigned stops=test_slider_stops();
+        touch(N_UP,near.x,near.y);
+        assert(frames==normal && a->mode==AN_NEW && a->count && polish_frames==before_polish);
+        assert(test_slider_transfers()==sent+1 && test_slider_stops()==stops+1);
+        mogo_rect_t menu=test_slider_strip();
+        assert(menu.h<=100 && menu.y<=a->buttons[0].y && menu.y+menu.h>=a->buttons[0].y+84);
+        check_selection_canvas(h);
+        now+=100; home_process();
+        assert(frames==normal && a->mode==AN_NEW && test_slider_transfers()==sent+1);
+        tap(220,720);
+        assert(frames==normal+1+pass && !polish_count && polish_frames==before_polish+1+pass);
+        assert(!h->du_restore.w && damage.y<=menu.y && damage.y+damage.h>=menu.y+menu.h);
+        assert(!full_queued && full_completed==cleaned && damage.h<HEIGHT);
+        polish_retry=false;
+    }
+    unsigned after_polish=polish_frames;
+    hold_span(23,26);
+    tap(220,720);
+    assert(polish_frames==after_polish && !polish_count);
+    /* A rejected menu transfer must recover the menu and the selection. */
+    normal=frames;
+    touch(N_DOWN,start.x,start.y);
+    now+=600; touch(N_HOLD,start.x,start.y);
+    now+=30; touch(N_MOVE,near.x,near.y);
+    test_slider_set_cold(true);
+    touch(N_UP,near.x,near.y);
+    test_slider_set_cold(false);
+    assert(frames==normal+1 && a->mode==AN_NEW && a->count && !h->du_restore.w);
+    assert(damage.y<=a->buttons[0].y && damage.y+damage.h>=a->buttons[0].y+84);
+    tap(220,720);
+    /* Lift before the next preview. Send the final delta and the menu
+     * through DU, without a normal frame between selection and save. */
+    start=cell(1); near=cell(13); normal=frames;
+    touch(N_DOWN,start.x,start.y);
+    now+=600; touch(N_HOLD,start.x,start.y);
+    now+=30; touch(N_MOVE,far.x,far.y);
+    assert(frames==normal && !full_queued && full_completed==cleaned);
+    sent=test_slider_transfers();
+    now+=5; touch(N_UP,near.x,near.y);
+    assert(frames==normal && full_completed==cleaned && !full_queued);
+    assert(test_slider_transfers()>=sent+2 && test_slider_strip().h<=100);
+    check_selection_canvas(h);
+    assert(a->mode==AN_NEW && a->count==2 && !h->selecting);
     assert(!strcmp(h->selection.query,"River bank\nMoon"));
     fail_card=true; choose(AN_ADD);
     assert(!hl_count(hl) && a->mode==AN_NEW && !hl->index);
     fail_card=false; choose(AN_ADD);
     assert(hl_count(hl)==1 && !hl->pending && a->mode==AN_SAVED);
+    assert(full_completed==cleaned && !full_queued);
     assert(hl->index->entries[0].end==16 && hl->index->slot==2);
     contains(hl->output,"River bank\nMoon");
     contains(hl->output,"2026-12-21 12:15");
@@ -847,11 +980,15 @@ static void annotations(void) {
     h=active; hl=&h->highlights; a=&h->annotation;
     assert(!hl->pending);
     contains(hl->output,"注释：q你q");
+    cleaned=full_completed;
     hold_span(3,3); assert(a->mode==AN_EXISTING && a->count==4);
-    choose(AN_REDO); assert(a->mode==AN_ADJUST);
+    choose(AN_REDO); assert(a->mode==AN_ADJUST && full_completed==cleaned);
     book_layout_glyph_t last=h->map.cells[h->selection.focus];
     point_t end=cell(19);
+    sent=test_slider_transfers();
     drag(last.x+last.width,last.y+last.height,end.x,end.y);
+    assert(test_slider_transfers()>sent);
+    assert(full_completed==cleaned && damage.h>0 && damage.h<HEIGHT && !full_queued);
     assert(a->mode==AN_EXISTING && hl_count(hl)==1 && hl->index->entries[0].end==22);
     contains(hl->output,"River bank\nMoon light");
     contains(hl->output,"q你q");

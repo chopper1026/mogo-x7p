@@ -5,6 +5,7 @@
 | 目标硬件、模块边界、工具链和构建入口 | [项目架构](ARCHITECTURE.md) |
 | 当前能力、实现状态和验收证据 | [功能全景](FEATURES.md) |
 | 提交标题、分类顺序和验证要求 | [提交规范](COMMIT_CONVENTION.md) |
+| X7pro 划线快刷与注释菜单 | [变更](changes/20261227-x7p-highlights.md) · [画面与验证](validation/20261227-x7p-highlights.md) · [选区绘制](ARCHITECTURE.md#划线注释和摘录) |
 | X7pro 长按电源键菜单 | [变更](changes/20261227-x7p-power-dialog.md) · [界面与验证](validation/20261227-x7p-power-dialog.md) · [按键与显示](ARCHITECTURE.md#长按电源键) |
 | X7pro 自动锁屏与待机方式 | [变更](changes/20261227-x7p-standby.md) · [界面与验证](validation/20261227-x7p-standby.md) · [锁屏与计时](ARCHITECTURE.md#自动锁屏与待机方式) |
 | X7pro 夜间正文翻页与手动全刷 | [变更](changes/20261227-x7p-night.md) · [波形与验收](validation/20261227-x7p-night.md) · [刷新策略](ARCHITECTURE.md#夜间正文刷新) |

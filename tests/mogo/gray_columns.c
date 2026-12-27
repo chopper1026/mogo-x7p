@@ -65,10 +65,15 @@ static void check_fill(void) {
         for (int u=0;u<w;u++) for (int v=0;v<h;v++)
             if (ui_home_card_in_round_rect(u,v,w,h,r)) mogo_pixel(&d,x+u,y+v,ink);
         assert(!memcmp(bits,window,sizeof bits) && !memcmp(&c.dirty,&d.dirty,sizeof c.dirty));
+        c.dirty=d.dirty=(mogo_rect_t){0};
+        mogo_invert(&c,(mogo_rect_t){x,y,w,h});
+        for (int u=x;u<x+w;u++) for (int v=y;v<y+h;v++)
+            mogo_pixel(&d,u,v,15-mogo_gray(&d,u,v));
+        assert(!memcmp(bits,window,sizeof bits) && !memcmp(&c.dirty,&d.dirty,sizeof c.dirty));
     }
 }
 int main(void) {
     check_merge();
     check_fill();
-    puts("PASS packed column merge vs SDK GRAY4, dirty/coverage/delta, 1500 clipped, rotated and rounded fills");
+    puts("PASS packed column merge vs SDK GRAY4, dirty/coverage/delta, 1500 clipped, rotated and rounded fills + inversions");
 }

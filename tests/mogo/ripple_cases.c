@@ -2,6 +2,7 @@
 /* Exercise the production phase generator against the actual A03 BIN. */
 #include "display/home_ripple.h"
 #include "display/reader_night.h"
+#include "display/reader_polish.h"
 #include "reference_waveform.h"
 #include "epd_waveform_bin_reader.h"
 #include <assert.h>
@@ -243,12 +244,71 @@ static void verify_night_recovery(void) {
     verify_night(28,ref57_wave_get_frames());
 }
 
+static void verify_reader_polish(int temp) {
+    ref57_wave_set_temperature(temp);
+    assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));
+    if (ref57_wave_get_frames()<2u*ref57_wave_polish_half_phases()+1u)
+        assert(!ref57_wave_prepare_mode(5));
+    unsigned frames=ref57_wave_get_frames();
+    /* Exhaust every white destination. No original pixel may see a
+     * different pulse or a changed destination when freeing a slot. */
+    epd_gray_dirty_t dirty={0};
+    uint8_t pairs[128];
+    for (unsigned i=0;i<128;i++) pairs[i]=(uint8_t)((i%15)*16+15);
+    epd_gray_mark(&dirty,0);
+    uint8_t slot=reader_polish_reserve(pairs,&dirty,frames,ref57_wave_fill_lut,lut);
+    assert(!!slot==(temp>=16));
+    for (unsigned f=0;f<frames;f++) {
+        ref57_wave_fill_lut(lut,f);
+        for (unsigned i=0;i<128;i++) {
+            unsigned pair=(i%15)*16+15;
+            assert(lut[pair]==lut[pairs[i]] && (pairs[i]&15)==15);
+            if (i<64) assert(pairs[i]!=slot);
+            else assert(pairs[i]==pair);
+        }
+    }
+}
+
+static void verify_reader_spans(void) {
+    epd_gray_dirty_t dirty={0};
+    memset(mixed,0xff,sizeof mixed);
+    mogo_rect_t spans[]={{20,63,2,4},{0,0,1,1},{683,1215,1,1},{-1,5,4,6}};
+    unsigned p=(MOGO_WIDTH-21)*MOGO_HEIGHT+63;
+    mixed[p]=0xf0;
+    mixed[p+1]=0x0f;
+    mixed[p+2]=0xaa;
+    /* The native path has no erase mask. Probe without mutating the frame,
+     * then test the actual transition bytes sent to the panel. */
+    assert(!reader_polish_apply(spans,0,mixed,&dirty,0));
+    assert(reader_polish_apply(spans,4,mixed,&dirty,0));
+    assert(mixed[p+3]==0xff && epd_gray_find_block(&dirty,0,true)==EPD_GRAY_BLOCKS);
+    /* The ordinary gray merge already marked both real transitions. */
+    epd_gray_mark(&dirty,p);
+    epd_gray_mark(&dirty,p+1);
+    assert(reader_polish_apply(spans,4,mixed,&dirty,0xef)==7);
+    assert(!reader_polish_apply(spans,4,mixed,&dirty,0));
+    for (unsigned i=0;i<MOGO_PIXELS;i++) {
+        unsigned x=MOGO_WIDTH-1-i/MOGO_HEIGHT,y=i%MOGO_HEIGHT;
+        bool hit=(x==20 && y==66) || (x==21 && y>=63 && y<=66) ||
+                 (!x && !y) || (x==683 && y==1215);
+        uint8_t original=i==p?0xf0:i==p+1?0x0f:i==p+2?0xaa:0xff;
+        assert(mixed[i]==(hit?0xef:original));
+        if (hit) assert(epd_gray_find_block(&dirty,i/64,true)==i/64);
+    }
+    unsigned next=0,offset,length;
+    while (epd_gray_next_span(&dirty,&next,&offset,&length))
+        epd_gray_settle_span(mixed+offset,length);
+    for (unsigned i=0;i<MOGO_PIXELS;i++)
+        assert(mixed[i]==(i==p?0:i==p+2?0xaa:0xff));
+}
+
 int main(void) {
     FILE *file=fopen("src/boards/epd_e0470a03_57x/waveform/epd_waveform.bin","rb");
     assert(file);
     length=fread(bin,1,sizeof bin,file);
     fclose(file);
     ref57_wave_init();
+    verify_reader_spans();
     verify_night_run();
     verify_night_recovery();
     memset(mixed,0,sizeof mixed);
@@ -257,6 +317,7 @@ int main(void) {
     for (unsigned i=0;i<MOGO_PIXELS;i++) mixed[i]=i%256;
     int temps[]={-5,1,4,7,10,13,16,19,22,25,28,31,35,42};
     for (unsigned t=0;t<14;t++) {
+        if (t>=4) verify_reader_polish(temps[t]);
         ref57_wave_set_temperature(temps[t]);
         assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));
         unsigned n=ref57_wave_get_frames();

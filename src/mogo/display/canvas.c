@@ -55,6 +55,30 @@ void mogo_pixel(mogo_canvas_t *c, int x, int y, uint8_t gray) {
     if (*p!=v || c->track_writes) { *p=v; damage(c,a,b,1,1); }
 }
 
+/* Invert packed column pairs in place, preserving the partner of an odd
+ * boundary pixel. A selection can cover nearly the entire page. */
+void mogo_invert(mogo_canvas_t *c,mogo_rect_t r) {
+    if (!c || !c->bits || c->rotation>3 || r.w<=0 || r.h<=0) return;
+    int w=c->rotation&1 ? MOGO_HEIGHT:MOGO_WIDTH;
+    int h=c->rotation&1 ? MOGO_WIDTH:MOGO_HEIGHT;
+    int64_t right=(int64_t)r.x+r.w,bottom=(int64_t)r.y+r.h;
+    int x0=r.x<0?0:r.x,y0=r.y<0?0:r.y;
+    int x1=right>w?w:(int)right,y1=bottom>h?h:(int)bottom;
+    if (x0>=x1 || y0>=y1) return;
+    if (c->rotation) {
+        for (int x=x0;x<x1;x++) for (int y=y0;y<y1;y++)
+            mogo_pixel(c,x,y,15-mogo_gray(c,x,y));
+        return;
+    }
+    for (int x=x0;x<x1;x++) {
+        uint8_t *p=c->bits+x*(MOGO_HEIGHT/2);
+        if (y0&1) p[y0/2]^=0xf0;
+        for (int i=(y0+1)/2;i<y1/2;i++) p[i]^=0xff;
+        if (y1&1) p[y1/2]^=0x0f;
+    }
+    damage(c,x0,y0,x1-x0,y1-y0);
+}
+
 void mogo_fill(mogo_canvas_t *c, mogo_rect_t r, uint8_t gray) {
     if (!c || !c->bits || r.w<=0 || r.h<=0) return;
     int w=c->rotation&1 ? MOGO_HEIGHT:MOGO_WIDTH;
