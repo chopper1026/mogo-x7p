@@ -1834,6 +1834,7 @@ static void sample_menu(void) {
     quick.light=light.committed_percent!=0;
     quick.brightness=quick.light?light.committed_percent:previous_light;
     quick.temperature=light.mode==FRONTLIGHT_COOL?0:light.mode==FRONTLIGHT_WARM?100:50;
+    quick.english=english;
     quick.wifi=ui_settings_enabled(UI_SETTING_WIFI);
     quick.status=native_status_sample();
     menu_checked=native_ms();
@@ -1932,9 +1933,10 @@ static void finish_slider(bool commit,bool failed) {
     }
     quick_status_t old=quick;
     sample_menu();
+    bool unchanged=drag.item==Q_TEMPERATURE && !drag.submitted && old.temperature==quick.temperature;
     if (message || quick.notice || old.wifi!=quick.wifi || old.light!=quick.light || old.frontlight!=quick.frontlight ||
-        old.mode_available!=quick.mode_available || home_status_changed(old.status,quick.status) ||
-        !quick_update_slider(canvas,&quick,drag.item)) redraw_menu(message);
+        old.mode_available!=quick.mode_available || home_status_changed(old.status,quick.status)) redraw_menu(message);
+    else if (!unchanged && !quick_update_slider(canvas,&quick,drag.item)) redraw_menu(NULL);
 }
 static void menu_touch(touch_event_t event,point_t p) {
     int dx=abs(origin.x-p.x),dy=p.y-origin.y;

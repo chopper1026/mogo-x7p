@@ -80,7 +80,9 @@ static void screenshot_regression(void) {
     m.layout=(quick_layout_t)QUICK_DEFAULT;
     m.frontlight=true;
     assert(quick_level(Q_BRIGHTNESS,0)==1 && quick_level(Q_BRIGHTNESS,650)==100);
-    assert(quick_level(Q_TEMPERATURE,80)==0 && quick_level(Q_TEMPERATURE,342)==50 &&
+    assert(quick_level(Q_TEMPERATURE,80)==0 && quick_level(Q_TEMPERATURE,243)==0 &&
+           quick_level(Q_TEMPERATURE,244)==50 && quick_level(Q_TEMPERATURE,342)==50 &&
+           quick_level(Q_TEMPERATURE,439)==50 && quick_level(Q_TEMPERATURE,440)==100 &&
            quick_level(Q_TEMPERATURE,610)==100);
     mogo_canvas_t c;
     uint8_t *bits=malloc(MOGO_PIXELS/2);
@@ -93,8 +95,27 @@ static void screenshot_regression(void) {
     m.expanded=true;
     assert(quick_show(&c,&m,NULL) && damage.h==620 && m.shown_height==620);
     assert(quick_hit(&m,(point_t){200,424})==Q_BRIGHTNESS && quick_hit(&m,(point_t){200,524})==Q_TEMPERATURE);
+    assert(!quick_preview_slider(&m,Q_TEMPERATURE,342));
     assert(quick_update_slider(&c,&m,Q_BRIGHTNESS) && damage.h==80 && damage.y==384);
     assert(quick_update_slider(&c,&m,Q_TEMPERATURE) && damage.h==80 && damage.y==484);
+    /* Verify C+ segmented temperature track pixels across all 3 stops & both locales. */
+    mogo_canvas_t qtest;
+    uint8_t *qbits=malloc(MOGO_PIXELS/2);
+    assert(mogo_canvas_init(&qtest,qbits,MOGO_PIXELS/2));
+    for (int lang=0;lang<2;lang++) {
+        m.english=lang!=0;
+        const uint8_t stops[3]={0,50,100};
+        const int probe_x[3]={80,275,470};
+        for (int s=0;s<3;s++) {
+            m.temperature=stops[s];
+            quick_draw(&qtest,&m);
+            for (int seg=0;seg<3;seg++)
+                assert(mogo_gray(&qtest,probe_x[seg],505)==(seg==s?15:12));
+        }
+    }
+    m.english=false;
+    m.temperature=0;
+    free(qbits);
     m.expanded=false;
     assert(quick_show(&c,&m,NULL) && damage.h==620 && m.shown_height==404);
     assert(hash==storage_crc32(bits,MOGO_PIXELS/2) && quick_hide(&c,m.shown_height) && damage.h==404);

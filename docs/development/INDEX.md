@@ -5,6 +5,7 @@
 | 目标硬件、模块边界、工具链和构建入口 | [项目架构](ARCHITECTURE.md) |
 | 当前能力、实现状态和验收证据 | [功能全景](FEATURES.md) |
 | 提交标题、分类顺序和验证要求 | [提交规范](COMMIT_CONVENTION.md) |
+| X7pro 快捷栏三档色温分段条 | [变更](changes/20261227-x7p-quick-tone.md) · [画面与验证](validation/20261227-x7p-quick-tone.md) · [快捷栏与截屏](ARCHITECTURE.md#快捷栏与截屏) |
 | X7pro OTA 第二阶段与 DFU 配套迁移 | [变更](changes/20261227-x7p-ota2.md) · [验证](validation/20261227-x7p-ota2.md) · [发布策略](ARCHITECTURE.md#dfu-配套迁移和精简下载) |
 | X7pro OTA 第一阶段 | [变更](changes/20261227-x7p-ota.md) · [页面与验证](validation/20261227-x7p-ota.md) · [升级与恢复](ARCHITECTURE.md#升级与恢复) |
 | X7pro 划线快刷与注释菜单 | [变更](changes/20261227-x7p-highlights.md) · [画面与验证](validation/20261227-x7p-highlights.md) · [选区绘制](ARCHITECTURE.md#划线注释和摘录) |

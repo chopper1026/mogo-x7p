@@ -80,6 +80,7 @@
 - [docs/development/assets/20261227-x7p-highlights/highlights.png](assets/20261227-x7p-highlights/highlights.png)
 - [docs/development/assets/20261227-x7p-ota/upgrade.png](assets/20261227-x7p-ota/upgrade.png)
 - [docs/development/assets/20261227-x7p-power-dialog/power-dialog.png](assets/20261227-x7p-power-dialog/power-dialog.png)
+- [docs/development/assets/20261227-x7p-quick-tone/tone.png](assets/20261227-x7p-quick-tone/tone.png)
 - [docs/development/assets/20261227-x7p-reader-paper/tools.png](assets/20261227-x7p-reader-paper/tools.png)
 - [docs/development/assets/20261227-x7p-standby/standby.png](assets/20261227-x7p-standby/standby.png)
 - [docs/development/validation/figures/20261222-x7p-energy.png](validation/figures/20261222-x7p-energy.png)
@@ -206,6 +207,7 @@
 - [docs/development/validation/20261227-x7p-ota.md](validation/20261227-x7p-ota.md)
 - [docs/development/validation/20261227-x7p-ota2.md](validation/20261227-x7p-ota2.md)
 - [docs/development/validation/20261227-x7p-power-dialog.md](validation/20261227-x7p-power-dialog.md)
+- [docs/development/validation/20261227-x7p-quick-tone.md](validation/20261227-x7p-quick-tone.md)
 - [docs/development/validation/20261227-x7p-reader-paper.md](validation/20261227-x7p-reader-paper.md)
 - [docs/development/validation/20261227-x7p-standby.md](validation/20261227-x7p-standby.md)
 
@@ -333,5 +335,6 @@
 - [docs/development/changes/20261227-x7p-ota.md](changes/20261227-x7p-ota.md)
 - [docs/development/changes/20261227-x7p-ota2.md](changes/20261227-x7p-ota2.md)
 - [docs/development/changes/20261227-x7p-power-dialog.md](changes/20261227-x7p-power-dialog.md)
+- [docs/development/changes/20261227-x7p-quick-tone.md](changes/20261227-x7p-quick-tone.md)
 - [docs/development/changes/20261227-x7p-reader-paper.md](changes/20261227-x7p-reader-paper.md)
 - [docs/development/changes/20261227-x7p-standby.md](changes/20261227-x7p-standby.md)

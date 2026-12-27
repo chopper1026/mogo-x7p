@@ -39,7 +39,9 @@ bool light_drag_process(light_drag_t *d) {
         }
         d->applied=v;
     }
-    int pos=d->item==Q_TEMPERATURE?d->x:v;
+    /* Three-stop tone uses a single clean GRAY4 partial repaint on release. */
+    if (d->item==Q_TEMPERATURE) return true;
+    int pos=v;
     if (d->fallback || pos==d->painted || (d->submitted && native_elapsed(d->frame_at)<22)) return true;
     /* The driver can decline fast scans, notably in the cold. Preserve
      * live hardware control and let the ordinary release repaint settle it. */

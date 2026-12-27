@@ -13,7 +13,7 @@ typedef struct { uint8_t count,order[Q_NONE]; } quick_layout_t;
 typedef struct {
     home_status_t status;
     quick_layout_t layout;
-    bool wifi,frontlight,light,expanded,mode_available;
+    bool wifi,frontlight,light,expanded,mode_available,english;
     uint8_t brightness,temperature;
     int shown_height;
     const char *notice;

@@ -69,8 +69,9 @@ static int position(int x) {
     return x<=TRACK_X?0:x>=TRACK_X+TRACK_W?100:(x-TRACK_X)*100/TRACK_W;
 }
 int quick_level(quick_action_t item,int x) {
+    if (item==Q_TEMPERATURE)
+        return x<TRACK_X+TRACK_W/3?0:x<TRACK_X+2*TRACK_W/3?50:100;
     int v=position(x);
-    if (item==Q_TEMPERATURE) return v<25?0:v<75?50:100;
     return v?v:1;
 }
 quick_action_t quick_hit(const quick_status_t *m,point_t p) {
@@ -126,18 +127,124 @@ static void capsule(painter_t p,int cy,int index,int level) {
         for (int x=0;x<TRACK_W;x++) mogo_pixel(p.c,TRACK_X+x,cy-32+y,line[x]>>4);
     }
 }
+static unsigned isqrt32(unsigned v) {
+    unsigned r=0,bit=1u<<30;
+    while (bit>v) bit>>=2;
+    while (bit) {
+        if (v>=r+bit) { v-=r+bit; r=(r>>1)+bit; }
+        else r>>=1;
+        bit>>=2;
+    }
+    return r;
+}
+/* Distance in 1/16 px units from point (px,py) to segment (ax,ay)-(bx,by). */
+static int seg_dist16(int px,int py,int ax,int ay,int bx,int by) {
+    int dx=bx-ax,dy=by-ay,len2=dx*dx+dy*dy;
+    int t=len2?((px-ax)*dx+(py-ay)*dy)*256/len2:0;
+    if (t<0) t=0;
+    if (t>256) t=256;
+    int rx=px-(ax+dx*t/256),ry=py-(ay+dy*t/256);
+    return (int)isqrt32((unsigned)(rx*rx+ry*ry));
+}
+static int coverage16(int dist,int hw) {
+    if (dist<=hw-8) return 15;
+    if (dist>=hw+8) return 0;
+    return (hw+8-dist)*15/16;
+}
+static void tone_icon(mogo_canvas_t *c,int cx,int cy,int mode,int fg,int bg) {
+    /* 1/16 px fixed-point geometry for 22 px crisp GRAY4 tone icons:
+     * 0 = snowflake (cool), 1 = half-filled circle (mixed), 2 = 8-ray sun (warm). */
+    static const int16_t axes[3][2]={{0,160},{139,80},{-139,80}};
+    static const int16_t barbs[12][4]={
+        /* Each spoke gets two symmetric V-barbs at 60% radius in 1/16 px units. */
+        {0,96,-42,134},{0,96,42,134},{0,-96,-42,-134},{0,-96,42,-134},
+        {83,48,95,103},{83,48,136,31},{-83,-48,-95,-103},{-83,-48,-136,-31},
+        {-83,48,-95,103},{-83,48,-136,31},{83,-48,95,-103},{83,-48,136,-31}
+    };
+    static const int16_t rays[8][2]={
+        {16,0},{11,11},{0,16},{-11,11},{-16,0},{-11,-11},{0,-16},{11,-11}
+    };
+    for (int y=-12;y<=12;y++) for (int x=-12;x<=12;x++) {
+        int px=x*16,py=y*16,alpha=0;
+        if (mode==0) {
+            int best=1000;
+            for (int k=0;k<3;k++) {
+                int ax=axes[k][0],ay=axes[k][1];
+                int d=seg_dist16(px,py,-ax,-ay,ax,ay);
+                if (d<best) best=d;
+            }
+            for (int k=0;k<12;k++) {
+                int d=seg_dist16(px,py,barbs[k][0],barbs[k][1],barbs[k][2],barbs[k][3]);
+                if (d<best) best=d;
+            }
+            alpha=coverage16(best,15);
+        } else if (mode==1) {
+            int r=(int)isqrt32((unsigned)(px*px+py*py));
+            int ring=abs(r-148);
+            alpha=coverage16(ring,16);
+            if (px>=-8) {
+                int fill=coverage16(r,148);
+                int edge=px>=8?15:(px+8)*15/16;
+                int half=fill*edge/15;
+                if (half>alpha) alpha=half;
+            }
+        } else {
+            int r=(int)isqrt32((unsigned)(px*px+py*py));
+            alpha=coverage16(abs(r-72),15);
+            int best=1000;
+            for (int k=0;k<8;k++) {
+                int ux=rays[k][0],uy=rays[k][1];
+                int d=seg_dist16(px,py,ux*118/16,uy*118/16,ux*166/16,uy*166/16);
+                if (d<best) best=d;
+            }
+            int ray=coverage16(best,15);
+            if (ray>alpha) alpha=ray;
+        }
+        if (alpha>0) mogo_pixel(c,cx+x,cy+y,(bg*(15-alpha)+fg*alpha+7)/15);
+    }
+}
+static void temperature_bar(painter_t p,int cy,uint8_t level,bool english) {
+    int top=cy-TRACK_H/2;
+    int active=level<25?0:level<75?1:2;
+    const char *labels[3]={
+        english?"Cool":"冷光",
+        english?"Mixed":"混合",
+        english?"Warm":"暖光"
+    };
+    /* Native settings-style segmented gray track (GRAY4 12) with 1 px border (9). */
+    rounded(p,TRACK_X,top,TRACK_W,TRACK_H,TRACK_H/2,9);
+    rounded(p,TRACK_X+1,top+1,TRACK_W-2,TRACK_H-2,TRACK_H/2-1,12);
+    enum { PAD=5, INNER_W=TRACK_W-2*PAD, INNER_H=TRACK_H-2*PAD, ICON_W=22, ICON_GAP=10 };
+    int sx=TRACK_X+PAD+active*INNER_W/3;
+    int sw=TRACK_X+PAD+(active+1)*INNER_W/3-sx;
+    /* Floating selected white capsule with 2 px black outline. */
+    rounded(p,sx,top+PAD,sw,INNER_H,INNER_H/2,0);
+    rounded(p,sx+2,top+PAD+2,sw-4,INNER_H-4,INNER_H/2-2,15);
+    int px=ui_px(22);
+    if (px>28) px=28;
+    for (int i=0;i<3;i++) px=ui_fit_px(px,INNER_W/3-ICON_W-ICON_GAP-24,INNER_H-14,labels[i]);
+    for (int i=0;i<3;i++) {
+        int seg_l=TRACK_X+PAD+i*INNER_W/3;
+        int seg_w=TRACK_X+PAD+(i+1)*INNER_W/3-seg_l;
+        bool sel=i==active;
+        int fg=sel?0:2,bg=sel?15:12;
+        int tw=ui_fixed_run(NULL,0,0,px,labels[i],fg,bg,false);
+        int start=seg_l+(seg_w-(ICON_W+ICON_GAP+tw))/2;
+        tone_icon(p.c,start+ICON_W/2,cy,i,fg,bg);
+        ui_fixed_run(p.c,start+ICON_W+ICON_GAP,cy,px,labels[i],fg,bg,false);
+    }
+}
 static int slider_center(const quick_status_t *m,quick_action_t item) {
     return (item==Q_BRIGHTNESS?284:384)+(buttons(m,NULL)>4?140:0);
 }
 bool quick_preview_slider(const quick_status_t *m,quick_action_t item,int x) {
-    if (!sliders(m) || m->shown_height!=quick_height(m) ||
-        (item!=Q_BRIGHTNESS && !(item==Q_TEMPERATURE && m->mode_available))) return false;
+    if (!sliders(m) || m->shown_height!=quick_height(m) || item!=Q_BRIGHTNESS) return false;
     mogo_rect_t r={TRACK_X,slider_center(m,item)-32,TRACK_W,TRACK_H};
     uint8_t *pixels=native_slider_buffer(r);
     if (!pixels) return false;
-    int level=item==Q_TEMPERATURE?position(x):quick_level(item,x);
+    int level=quick_level(item,x);
     for (int y=0;y<r.h;y++)
-        capsule_row(pixels+y*r.w,y,item==Q_BRIGHTNESS?7:8,level);
+        capsule_row(pixels+y*r.w,y,7,level);
     return native_slider_send(r);
 }
 static void rotation_icon(mogo_canvas_t *fb, int cx, int cy, bool unlocked) {
@@ -189,7 +296,7 @@ void quick_draw(mogo_canvas_t *c,const quick_status_t *m) {
     if (sliders(m)) {
         int cy=slider_center(m,Q_BRIGHTNESS);
         capsule(p,cy,7,m->brightness);
-        if (m->mode_available) capsule(p,cy+100,8,m->temperature);
+        if (m->mode_available) temperature_bar(p,cy+100,m->temperature,m->english);
     }
     if (m->notice) label(p,WIDTH/2,80,WIDTH-40,m->notice,0);
     rounded(p,WIDTH/2-26,h-24,52,6,3,0);
@@ -216,7 +323,7 @@ static bool overlay(mogo_canvas_t *c,quick_status_t *menu,const char *message,qu
     if (slider) {
         box(p,r.x,r.y,r.w,r.h,15);
         if (item==Q_BRIGHTNESS) capsule(p,cy,7,menu->brightness);
-        else capsule(p,cy,8,menu->temperature);
+        else temperature_bar(p,cy,menu->temperature,menu->english);
     } else if (menu) quick_draw(c,menu);
     else {
         rounded(p,r.x,r.y,r.w,r.h,20,0);
