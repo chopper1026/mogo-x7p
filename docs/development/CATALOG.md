@@ -42,6 +42,7 @@
 - [docs/development/assets/20261223-x7p-turn-trace/samples.csv](assets/20261223-x7p-turn-trace/samples.csv)
 - [docs/ota/0.1.1-beta.4.txt](../ota/0.1.1-beta.4.txt)
 - [docs/ota/0.1.1-beta.5.txt](../ota/0.1.1-beta.5.txt)
+- [docs/ota/0.1.1-beta.6.txt](../ota/0.1.1-beta.6.txt)
 
 ## 计划与探索
 
@@ -355,6 +356,7 @@
 - [docs/development/changes/20261227-x7p-reader-paper.md](changes/20261227-x7p-reader-paper.md)
 - [docs/development/changes/20261227-x7p-standby.md](changes/20261227-x7p-standby.md)
 - [docs/development/changes/20261228-x7p-beta5.md](changes/20261228-x7p-beta5.md)
+- [docs/development/changes/20261230-x7p-beta6.md](changes/20261230-x7p-beta6.md)
 - [docs/development/changes/20261230-x7p-interaction.md](changes/20261230-x7p-interaction.md)
 - [docs/development/changes/20261230-x7p-motion.md](changes/20261230-x7p-motion.md)
 - [docs/development/changes/20261230-x7p-response.md](changes/20261230-x7p-response.md)
