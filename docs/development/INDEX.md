@@ -5,6 +5,7 @@
 | 目标硬件、模块边界、工具链和构建入口 | [项目架构](ARCHITECTURE.md) |
 | 当前能力、实现状态和验收证据 | [功能全景](FEATURES.md) |
 | 提交标题、分类顺序和验证要求 | [提交规范](COMMIT_CONVENTION.md) |
+| X7pro 设置页图标对齐 | [变更](changes/20261230-x7p-settings-align.md) · [四页预览与像素对照](validation/20261230-x7p-settings-align.md) · [布局与命中](ARCHITECTURE.md#设置主页与个人资料) |
 | X7pro 0.1.1-beta.5 | [更新日志与验证范围](changes/20261228-x7p-beta5.md) · [发布流程](validation/20261225-x7p-beta.md) |
 | X7pro 系统升级与 DFU 升级页重设计 | [变更](changes/20261227-x7p-ota-ui.md) · [画面与验证](validation/20261227-x7p-ota-ui.md) · [升级与恢复](ARCHITECTURE.md#升级与恢复) |
 | X7pro 快捷栏三档色温分段条 | [变更](changes/20261227-x7p-quick-tone.md) · [画面与验证](validation/20261227-x7p-quick-tone.md) · [快捷栏与截屏](ARCHITECTURE.md#快捷栏与截屏) |

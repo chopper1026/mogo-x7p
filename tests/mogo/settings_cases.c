@@ -726,24 +726,26 @@ static void test_connections(mogo_canvas_t *c) {
 }
 void test_settings(mogo_canvas_t *c) {
     settings_init();
-    static const int rows[][4]={{0,452,86,3},{1,286,82,3},{1,598,82,2},{2,282,74,3},
-        {2,566,74,4},{3,286,78,3},{3,588,78,2}};
+    /* Every tab starts with three rows. Connect uses the next two slots
+     * for a single profile card, Personal extends down by two more rows. */
+    static const int centers[]={325,403,481,627,705,783,861};
+    static const int counts[PREF_TABS]={3,5,7,5};
     const pref_action_t actions[]={PREF_WIFI,PREF_BT,PREF_TIME,PREF_FONT,PREF_FULL,PREF_RIPPLE,PREF_LOCK_WAIT,
         PREF_SLEEP,PREF_SHELF,PREF_WALL,PREF_SIGNATURE,PREF_GESTURES,PREF_PAPER,PREF_GRID,PREF_QUICK,
         PREF_LANGUAGE,PREF_GUIDE,PREF_UPGRADE,PREF_USAGE,PREF_LOG};
     assert(sizeof actions/sizeof *actions==PREF_COUNT-PREF_WIFI);
     int next=PREF_WIFI;
-    for (unsigned g=0;g<sizeof rows/sizeof *rows;g++) {
-        const int *r=rows[g];
-        for (int i=0;i<r[3];i++,next++) {
-            int y=r[1]+i*r[2];
+    for (int tab=0;tab<PREF_TABS;tab++) {
+        for (int i=0;i<counts[tab];i++,next++) {
+            int cy=centers[i];
             assert((int)actions[next-PREF_WIFI]==next);
-            assert((int)pref_hit(r[0],36,y)==next && (int)pref_hit(r[0],647,y+r[2]-1)==next);
-            assert(!pref_hit(r[0],35,y) && !pref_hit(r[0],648,y));
+            assert((int)pref_hit(tab,36,cy-39)==next && (int)pref_hit(tab,647,cy+38)==next);
+            assert(!pref_hit(tab,35,cy) && !pref_hit(tab,648,cy));
         }
-        assert(!pref_hit(r[0],120,r[1]-1) && !pref_hit(r[0],120,r[1]+r[2]*r[3]));
+        assert(!pref_hit(tab,120,285) && !pref_hit(tab,120,520) && !pref_hit(tab,120,587));
+        assert(!pref_hit(tab,120,tab==2?900:744));
     }
-    assert(next==PREF_COUNT && pref_hit(0,60,277)==PREF_PROFILE);
+    assert(next==PREF_COUNT && pref_hit(0,36,588)==PREF_PROFILE && pref_hit(0,647,743)==PREF_PROFILE);
     assert(pref_swipe(0,42,300,320,320)==3 && pref_swipe(3,320,600,100,600)==0);
     assert(pref_swipe(1,0,1096,300,1100)<0 && pref_swipe(2,0,300,125,500)<0);
     for (int lang=0;lang<2;lang++) {
@@ -779,6 +781,14 @@ void test_settings(mogo_canvas_t *c) {
             assert(!settings_body_changed(i));
             assert(c->dirty.w && c->dirty.y>=160 && c->dirty.y+c->dirty.h<=1112);
             assert(mogo_gray(c,304+22*i,1080)==0);
+            /* Check the actual GRAY4 badge edges independently of hit testing. */
+            for (int row=0;row<counts[i];row++) {
+                int cy=centers[row];
+                assert(mogo_gray(c,81,cy-24)==15 && mogo_gray(c,81,cy-23)==12);
+                assert(mogo_gray(c,81,cy+22)==12 && mogo_gray(c,81,cy+23)==15);
+                assert(mogo_gray(c,57,cy)==15 && mogo_gray(c,58,cy)==12);
+                assert(mogo_gray(c,103,cy)==12 && mogo_gray(c,104,cy)==15);
+            }
             preview(c,i);
         }
         const pref_action_t details[]={PREF_PROFILE,PREF_TIME,PREF_FONT,PREF_LOCK_WAIT,PREF_SLEEP,

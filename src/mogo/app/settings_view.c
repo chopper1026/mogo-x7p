@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-/* E4P app_device_settings geometry and grayscale palette on the X7pro canvas. */
+/* Native X7pro settings with the E4P grayscale palette. */
 #include "settings_view.h"
 #include "chart_paint.h"
 #include "reader_input.h"
@@ -26,20 +26,27 @@ static const item_t items[PREF_COUNT]={
     [PREF_UPGRADE]={13,"系统升级","System update"},
     [PREF_USAGE]={14,"电源使用情况","Battery usage"}, [PREF_LOG]={15,"日志调试","Diagnostics"}
 };
+/* Keep badge backgrounds, dividers and arrows stationary across tab changes. */
+enum { PREF_ROW_H=78 };
+static const int group_top[2]={286,588};
 typedef struct {
-    int label,top,h;
     pref_action_t first,last;
     const char *zh,*en;
 } group_t;
 static const group_t groups[PREF_TABS][2]={
-    {{414,452,86,PREF_WIFI,PREF_TIME,"连接与时间","Connections & time"}},
-    {{248,286,82,PREF_FONT,PREF_RIPPLE,"画面与刷新","Screen & refresh"},
-     {560,598,82,PREF_LOCK_WAIT,PREF_SLEEP,"休眠与锁屏","Sleep & lock"}},
-    {{244,282,74,PREF_SHELF,PREF_SIGNATURE,"外观与锁屏","Appearance & lock screen"},
-     {530,566,74,PREF_GESTURES,PREF_QUICK,"交互与布局","Interaction & layout"}},
-    {{248,286,78,PREF_LANGUAGE,PREF_UPGRADE,"通用与维护","General & maintenance"},
-     {550,588,78,PREF_USAGE,PREF_LOG,"电源管理","Power management"}}
+    {{PREF_WIFI,PREF_TIME,"连接与时间","Connections & time"},
+     {PREF_PROFILE,PREF_PROFILE,"设备名称与头像","Device name & avatar"}},
+    {{PREF_FONT,PREF_RIPPLE,"画面与刷新","Screen & refresh"},
+     {PREF_LOCK_WAIT,PREF_SLEEP,"休眠与锁屏","Sleep & lock"}},
+    {{PREF_SHELF,PREF_SIGNATURE,"外观与锁屏","Appearance & lock screen"},
+     {PREF_GESTURES,PREF_QUICK,"交互与布局","Interaction & layout"}},
+    {{PREF_LANGUAGE,PREF_UPGRADE,"通用与维护","General & maintenance"},
+     {PREF_USAGE,PREF_LOG,"电源管理","Power management"}}
 };
+
+static int group_row_height(const group_t *g) {
+    return g->first==PREF_PROFILE?2*PREF_ROW_H:PREF_ROW_H;
+}
 
 const char *pref_label(pref_action_t a,bool english) { return T(items[a].zh,items[a].en); }
 pref_action_t pref_hit(unsigned tab,int x,int y) {
@@ -54,11 +61,10 @@ pref_action_t pref_hit(unsigned tab,int x,int y) {
             edge+=12;
         }
     }
-    if (!tab && y>=252 && y<384) return PREF_PROFILE;
     for (int j=0;j<2;j++) {
         const group_t *g=&groups[tab][j];
-        if (!g->h || y<g->top) continue;
-        int row=(y-g->top)/g->h;
+        if (y<group_top[j]) continue;
+        int row=(y-group_top[j])/group_row_height(g);
         if (row<=(int)g->last-(int)g->first) return g->first+row;
     }
     return PREF_NONE;
@@ -142,22 +148,21 @@ void pref_draw(mogo_canvas_t *c,const pref_view_t *v) {
         pill(c,dot,1076,w,10,5,i==tab?0:11);
         dot+=w+12;
     }
-    if (!tab) {
-        panel(c,36,252,612,132,28,8,11);
-        avatar(c,60,277);
-        ui_line_px(c,166,296,350,48,ui_px(30),v->value[PREF_PROFILE],ALIGN_LEFT,0,15,UI_VALUE);
-        line(c,166,345,350,19,T("设备名称与头像","Device name & avatar"),ALIGN_LEFT,15);
-        line(c,596,318,72,20,T("编辑","Edit"),ALIGN_RIGHT,15);
-        arrow(c,318);
-    }
     int zoom=ui_zoom();
     for (int j=0;j<2;j++) {
         const group_t *g=&groups[tab][j];
-        if (!g->h) continue;
-        ui_line(c,50,g->label+17,584,32,18,T(g->zh,g->en),ALIGN_LEFT,0,15);
-        pref_card(c,g->top,(g->last-g->first+1)*g->h);
+        int top=group_top[j],h=group_row_height(g);
+        ui_line(c,50,top-21,584,32,18,T(g->zh,g->en),ALIGN_LEFT,0,15);
+        pref_card(c,top,(g->last-g->first+1)*h);
         for (pref_action_t a=g->first;a<=g->last;a++) {
-            int y=g->top+(a-g->first)*g->h,cy=y+g->h/2;
+            int y=top+(a-g->first)*h,cy=y+h/2;
+            if (a==PREF_PROFILE) {
+                avatar(c,60,cy-41);
+                ui_line_px(c,166,cy,350,48,ui_px(30),v->value[a],ALIGN_LEFT,0,15,UI_VALUE);
+                line(c,596,cy,72,20,T("编辑","Edit"),ALIGN_RIGHT,15);
+                arrow(c,cy);
+                continue;
+            }
             if (a!=g->first) mogo_fill(c,(mogo_rect_t){120,y,508,1},9);
             badge(c,cy,items[a].icon);
             if (zoom>=150 && v->value[a] && *v->value[a] && a!=PREF_FULL) {
@@ -167,7 +172,7 @@ void pref_draw(mogo_canvas_t *c,const pref_view_t *v) {
                 continue;
             }
             int limit=v->value[a] && *v->value[a] && a!=PREF_FULL?303:416;
-            int used=ui_line_px(c,120,cy,limit,g->h-12,zoom/4,pref_label(a,english),ALIGN_LEFT,0,15,UI_FIT);
+            int used=ui_line_px(c,120,cy,limit,h-12,zoom/4,pref_label(a,english),ALIGN_LEFT,0,15,UI_FIT);
             if (a==PREF_FULL) pref_toggle(c,550,cy,v->full);
             else {
                 ui_line_px(c,594,cy,458-used,52,zoom/5,v->value[a],ALIGN_RIGHT,0,15,UI_VALUE);
