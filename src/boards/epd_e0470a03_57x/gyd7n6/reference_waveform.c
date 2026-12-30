@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * E0470A03 only. 28 C is the validated table setting, not a sensor reading.
+ * E0470A03 on GYD7N6. The temperature selects a table, not a sensor reading.
  */
 #include <stdbool.h>
 #include <rtthread.h>
@@ -43,7 +43,10 @@ typedef struct
 
 static int ready;
 static int selected_mode = 3;
-static int wave_temp_c = 28;
+/* Only the display task changes the active value. Debug requests may arrive
+ * while a frame is being trimmed, scanned, or recovered via INIT + GC16. */
+static volatile int requested_temp_c = EPD_DEFAULT_TEMP_C;
+static int wave_temp_c = EPD_DEFAULT_TEMP_C;
 static uint8_t du_b_cfg = FAST_DU_B_DEFAULT;
 static uint8_t du_w_cfg = FAST_DU_W_DEFAULT;
 static uint8_t du_pre_cfg = FAST_DU_PRE_DEFAULT;
@@ -480,7 +483,7 @@ static int prepare_text(void)
     int white_done = 0, black_done = 0;
 
     if (text_frames) return 0;
-    gray_frames = waveform_bin_reader_get_frames(28, WAVE_MODE_PARTIAL);
+    gray_frames = waveform_bin_reader_get_frames(wave_temp_c, WAVE_MODE_PARTIAL);
     if (gray_frames < TEXT_ERASE_FRAMES + 2 || gray_frames > TEXT_MAX_FRAMES)
         return -RT_ERROR;
     for (f = 0; f < gray_frames; ++f)
@@ -494,7 +497,7 @@ static int prepare_text(void)
         }
     }
 
-    du_frames = waveform_bin_reader_get_frames(28, (WAVE_TABLE_MODE_T)1);
+    du_frames = waveform_bin_reader_get_frames(wave_temp_c, (WAVE_TABLE_MODE_T)1);
     if (!du_frames || du_frames > gray_frames) return -RT_ERROR;
     for (f = 0; f < du_frames; ++f)
     {
@@ -541,7 +544,8 @@ void ref57_wave_init(void)
 {
     text_frames = 0;
     selected_mode = 3;
-    wave_temp_c = 28;
+    requested_temp_c = wave_temp_c = EPD_DEFAULT_TEMP_C;
+    active_base_frames = active_rail_extra = 0;
     du_b_cfg = FAST_DU_B_DEFAULT;
     du_w_cfg = FAST_DU_W_DEFAULT;
     du_pre_cfg = FAST_DU_PRE_DEFAULT;
@@ -571,10 +575,10 @@ void ref57_wave_set_temperature(int temp_c)
 {
     if (temp_c < -20) temp_c = -20;
     if (temp_c > 65) temp_c = 65;
-    wave_temp_c = temp_c;
+    requested_temp_c = temp_c;
 }
 
-int ref57_wave_get_temperature(void) { return wave_temp_c; }
+int ref57_wave_get_temperature(void) { return requested_temp_c; }
 
 void ref57_wave_set_fast_profile(uint8_t du_b, uint8_t du_w, uint8_t du_pre,
                                  uint8_t a2_b, uint8_t a2_w, uint8_t a2_pre,
@@ -700,25 +704,19 @@ static void refresh_polish_half(int temp_c)
 
 uint8_t ref57_wave_polish_half_phases(void)
 {
-    if (!ready) return 18u;
-    int z = temp_zone_index(wave_temp_c);
-    if (polish_cal_zone != z)
-    {
-        refresh_polish_half(wave_temp_c);
-        if (selected_mode == 0 || selected_mode == 1 || selected_mode == 3 ||
-            selected_mode == EPD_WAVE_GL16_FAST || selected_mode == WAVE_MODE_PARTIAL)
-            (void)waveform_bin_reader_get_frames(wave_temp_c, (WAVE_TABLE_MODE_T)selected_mode);
-    }
+    /* A diagnostic read must never replace the BIN under an active scan. */
     return polish_half_cached;
 }
 
-int ref57_wave_prepare_mode(int mode)
+static int prepare_scan(int mode)
 {
     selected_mode = -1;
     active_fast_b = active_fast_w = active_fast_pre = active_fast_frames = 0;
     active_rail_extra = 0u;
     active_base_frames = 0u;
     if (!ready) return -RT_ERROR;
+    int z = temp_zone_index(wave_temp_c);
+    if (polish_cal_zone != z) refresh_polish_half(wave_temp_c);
     if (mode == EPD_WAVE_DU_FAST || mode == EPD_WAVE_A2_ULTRA)
     {
         bool is_a2 = mode == EPD_WAVE_A2_ULTRA;
@@ -759,40 +757,28 @@ int ref57_wave_prepare_mode(int mode)
     selected_mode = mode;
     if (mode == WAVE_MODE_PARTIAL || mode == WAVE_MODE_FULL)
     {
-        int z = temp_zone_index(wave_temp_c);
-        bool recal = false;
         if (erase_cal_zone != z || erase_cal_mode != mode)
         {
             erase_ready = prepare_balanced_erase(wave_temp_c, mode);
             erase_cal_zone = z;
             erase_cal_mode = mode;
-            recal = true;
         }
         if (mode == WAVE_MODE_PARTIAL && repaint_cal_zone != z)
         {
             gray_repaint_ready = prepare_gray_repaint(wave_temp_c);
             repaint_cal_zone = z;
-            recal = true;
         }
-        if (recal) (void)waveform_bin_reader_get_frames(wave_temp_c, (WAVE_TABLE_MODE_T)mode);
     }
-    else if (mode == EPD_WAVE_GL16_FAST)
+    else if (mode == EPD_WAVE_GL16_FAST && fast_cal_zone != z)
     {
-        int z = temp_zone_index(wave_temp_c);
-        if (fast_cal_zone != z)
-        {
-            fast_erase_ready = prepare_fast_erase(wave_temp_c);
-            fast_cal_zone = z;
-            (void)waveform_bin_reader_get_frames(wave_temp_c, (WAVE_TABLE_MODE_T)mode);
-        }
+        fast_erase_ready = prepare_fast_erase(wave_temp_c);
+        fast_cal_zone = z;
     }
     if (mode == EPD_WAVE_TEXT) return prepare_text();
-    if (mode == WAVE_MODE_FULL)
-    {
-        int z = temp_zone_index(wave_temp_c);
-        if (polish_cal_zone != z) refresh_polish_half(wave_temp_c);
-    }
+    /* Calibration may load other modes. Select the actual table last and
+     * keep its length stable until the next scan is prepared. */
     active_base_frames = waveform_bin_reader_get_frames(wave_temp_c, (WAVE_TABLE_MODE_T)mode);
+    if (!active_base_frames) return -RT_ERROR;
     if (mode == WAVE_MODE_FULL && full_lel > EPD_WAVE_LEL_FAST && active_base_frames >= 4u)
     {
         uint32_t t_fast = 388u + EPD_WAVE_LEL_FAST;
@@ -804,6 +790,22 @@ int ref57_wave_prepare_mode(int mode)
     return 0;
 }
 
+int ref57_wave_prepare_mode(int mode)
+{
+    int requested = requested_temp_c;
+    if (temp_zone_index(requested) != temp_zone_index(wave_temp_c))
+        text_frames = 0;
+    wave_temp_c = requested;
+    return prepare_scan(mode);
+}
+
+int epd_wave_continue_frame(int mode)
+{
+    if (prepare_scan(mode)) return -RT_ERROR;
+    uint32_t frames = ref57_wave_get_frames();
+    return frames ? (int)frames : -RT_ERROR;
+}
+
 int ref57_wave_get_selected_mode(void) { return selected_mode; }
 
 uint32_t ref57_wave_get_frames(void)
@@ -812,11 +814,11 @@ uint32_t ref57_wave_get_frames(void)
     if (selected_mode == EPD_WAVE_DU_FAST || selected_mode == EPD_WAVE_A2_ULTRA)
         return active_fast_frames;
     if (selected_mode == EPD_WAVE_TEXT) return text_frames;
+    if (!active_base_frames) return 0;
     if (selected_mode == EPD_WAVE_GL16_FAST && fast_erase_ready &&
         fast_cal_zone == temp_zone_index(wave_temp_c) && fast_frames)
         return fast_frames;
-    uint32_t base = waveform_bin_reader_get_frames(wave_temp_c, (WAVE_TABLE_MODE_T)selected_mode);
-    active_base_frames = base;
+    uint32_t base = active_base_frames;
     if (base >= 4u && selected_mode == 0)
         return base + 2u * (uint32_t)active_rail_extra + (uint32_t)full_extra_b + (uint32_t)full_extra_w;
     if (base >= 4u && selected_mode == 3)
@@ -827,6 +829,11 @@ uint32_t ref57_wave_get_frames(void)
 WAVE_HOT void ref57_wave_fill_lut(uint32_t *lut, uint32_t frame_num)
 {
     unsigned i;
+    if (frame_num >= ref57_wave_get_frames())
+    {
+        for (i = 0; i < 256u; ++i) lut[i] = 0xff000000u;
+        return;
+    }
     if (selected_mode == EPD_WAVE_DU_FAST || selected_mode == EPD_WAVE_A2_ULTRA)
     {
         unsigned drive_b = active_fast_b;
@@ -868,11 +875,6 @@ WAVE_HOT void ref57_wave_fill_lut(uint32_t *lut, uint32_t frame_num)
     }
     if (selected_mode == EPD_WAVE_TEXT)
     {
-        if (frame_num >= text_frames)
-        {
-            for (i = 0; i < 256; ++i) lut[i] = 0xff000000u;
-            return;
-        }
         const uint8_t *codes = text_luts[frame_num];
         for (i = 0; i < 256; i += 4)
         {

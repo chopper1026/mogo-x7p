@@ -13,6 +13,7 @@
 static uint8_t bin[262144],mixed[MOGO_PIXELS];
 static size_t length,base;
 static uint32_t count,lut[256];
+static int table_temperature;
 static home_ripple_t ripple;
 static unsigned word(size_t pos) {
     assert(pos+4<=length);
@@ -26,6 +27,7 @@ uint32_t waveform_bin_reader_get_frames(int temp,WAVE_TABLE_MODE_T mode) {
     size_t at=word(12+8*mode);
     for (unsigned i=0;i<word(8+8*mode);i++,at+=16) {
         if (temp<(int32_t)word(at) || temp>=(int32_t)word(at+4)) continue;
+        table_temperature=temp;
         base=word(at+12);
         count=word(at+8);
         assert(base+count*64<=length);
@@ -242,7 +244,66 @@ static void verify_night_recovery(void) {
     }
     ref57_wave_init();
     assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));
-    verify_night(28,ref57_wave_get_frames());
+    verify_night(21,ref57_wave_get_frames());
+}
+
+static void verify_phase_bounds(unsigned frames) {
+    assert(frames && ref57_wave_get_frames()==frames);
+    const uint32_t invalid[]={frames,UINT32_MAX};
+    for (unsigned i=0;i<2;i++) {
+        memset(lut,0xff,sizeof lut);
+        ref57_wave_fill_lut(lut,invalid[i]);
+        for (unsigned p=0;p<256;p++) assert(lut[p]==0xff000000u);
+    }
+}
+
+/* Reproduce a temperature request between phase trimming and scan. The raw
+ * mode 4 table is only 29 phases, while the generated one contains 37. */
+static void verify_temperature_latch(void) {
+    static uint32_t expected[37][256];
+    epd_wave_table();
+    assert(epd_wave_get_temperature()==21 && epd_wave_get_tempzone()==8);
+    epd_wave_submit_frame(EPD_DRAW_MODE_FULL);
+    assert(epd_wave_prepare_frame(true)==62);
+    epd_wave_finish_frame(NULL,0,true);
+    for (int pass=0;pass<2;pass++) {
+        int from=pass?28:21, to=pass?21:28;
+        epd_wave_submit_frame(EPD_DRAW_MODE_PARTIAL);
+        assert(epd_wave_prepare_frame(true)==37);
+        assert(table_temperature==from && count==29);
+        for (unsigned f=0;f<37;f++) epd_wave_table_fill_lut(expected[f],f);
+        if (pass) epd_wave_set_tempzone(-1);
+        else epd_wave_set_tempzone(10);
+        assert(epd_wave_get_temperature()==to);
+        assert(ref57_wave_polish_half_phases()==18);
+        verify_phase_bounds(37);
+        for (unsigned f=0;f<37;f++) {
+            epd_wave_table_fill_lut(lut,f);
+            assert(!memcmp(lut,expected[f],sizeof lut));
+        }
+        assert(epd_wave_continue_frame(5)==(pass?44:48));
+        assert(table_temperature==from);
+        assert(epd_wave_continue_frame(3)==41 && table_temperature==from);
+        assert(epd_wave_continue_frame(0)==(pass?58:62));
+        assert(table_temperature==from);
+        epd_wave_finish_frame(NULL,0,true);
+    }
+    assert(epd_wave_get_tempzone()==8);
+    const int modes[]={EPD_WAVE_TEXT,5,0,3,1,EPD_WAVE_DU_FAST,EPD_WAVE_A2_ULTRA};
+    const unsigned lengths[]={48,48,62,41,20,17,11};
+    for (unsigned i=0;i<sizeof modes/sizeof modes[0];i++) {
+        assert(!ref57_wave_prepare_mode(modes[i]));
+        verify_phase_bounds(lengths[i]);
+    }
+    epd_wave_set_temperature(28);
+    assert(!ref57_wave_prepare_mode(EPD_WAVE_TEXT));
+    verify_phase_bounds(44);
+    epd_wave_set_temperature(16);
+    assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));
+    epd_wave_set_temperature(21);
+    verify_phase_bounds(47);
+    assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));
+    verify_phase_bounds(37);
 }
 
 static void verify_submission_policy(void) {
@@ -355,6 +416,7 @@ int main(void) {
     assert(file);
     length=fread(bin,1,sizeof bin,file);
     fclose(file);
+    verify_temperature_latch();
     verify_submission_policy();
     verify_reader_spans();
     verify_night_run();

@@ -13,9 +13,6 @@
 #include <finsh.h>
 #endif
 #include "board.h"
-#ifdef HAL_TSEN_MODULE_ENABLED
-#include "bf0_hal_tsen.h"
-#endif
 #include "drv_io.h"
 #include "drv_lcd.h"
 #include "mem_section.h"
@@ -220,10 +217,6 @@ static void dvfs_restore_high(void)
 #endif
 static bool direct_active;
 static int32_t direct_changed;
-static int tsen_last_raw_c = 28;
-static int tsen_ambient_c = 28;
-static bool tsen_valid, temp_manual_override;
-static rt_tick_t tsen_sampled_at;
 static uint32_t lut[HAL_LCDC_LOOKUP_TABLE_SIZE >> 2];
 static struct rt_semaphore finished;
 static rt_thread_t finish_thread;
@@ -320,41 +313,6 @@ static void stats_finish_request(bool success)
     rt_hw_interrupt_enable(level);
 }
 
-static void epd_sample_ambient_temp(bool post_deep_sleep)
-{
-#ifdef HAL_TSEN_MODULE_ENABLED
-    rt_tick_t now = rt_tick_get();
-    if (tsen_valid &&
-        (rt_tick_t)(now - tsen_sampled_at) < rt_tick_from_millisecond(60000u))
-        return;
-    TSEN_HandleTypeDef htsen;
-    memset(&htsen, 0, sizeof(htsen));
-    htsen.Instance = hwp_tsen;
-    if (HAL_TSEN_Init(&htsen) != HAL_OK) return;
-    int raw = HAL_TSEN_Read(&htsen);
-    HAL_TSEN_DeInit(&htsen);
-    if (raw <= -30 || raw >= 85) return;
-    tsen_last_raw_c = raw;
-    tsen_sampled_at = now;
-    if (!tsen_valid || post_deep_sleep)
-    {
-        /* Right after boot or DEEP sleep SoC die sits ~2 C above panel ambient. */
-        tsen_ambient_c = raw - 2;
-        tsen_valid = true;
-    }
-    else
-    {
-        /* Active SoC/Wi-Fi self-heating raises die temp by 4..10 C: follow cooling
-         * promptly, and only raise ambient estimate conservatively. */
-        if (raw - 4 < tsen_ambient_c) tsen_ambient_c = raw - 4;
-        else if (raw - 8 > tsen_ambient_c) tsen_ambient_c = raw - 8;
-    }
-    if (!temp_manual_override) epd_wave_set_temperature(tsen_ambient_c);
-#else
-    (void)post_deep_sleep;
-#endif
-}
-
 #if defined(RT_USING_FINSH) && defined(EPD_DEBUG_CONSOLE)
 static const char *stats_mode_name(int mode)
 {
@@ -432,9 +390,7 @@ static void epd_wave_tune(int argc, char **argv)
     ref57_wave_get_full_boost(&full_w, &full_b);
     if (argc >= 2 && !strcmp(argv[1], "auto_temp"))
     {
-        temp_manual_override = false;
-        tsen_valid = false;
-        epd_sample_ambient_temp(true);
+        epd_wave_set_temperature(EPD_DEFAULT_TEMP_C);
     }
 #ifdef EPD_SCAN_DVFS
     else if (argc >= 2 && !strcmp(argv[1], "dvfs"))
@@ -510,7 +466,7 @@ static void epd_wave_tune(int argc, char **argv)
     }
     else if (argc >= 2 && !strcmp(argv[1], "temp"))
     {
-        if (argc == 3) { temp_manual_override = true; epd_wave_set_temperature(atoi(argv[2])); }
+        if (argc == 3) epd_wave_set_temperature(atoi(argv[2]));
     }
     else if (argc >= 2 && !strcmp(argv[1], "vcom"))
     {
@@ -561,7 +517,6 @@ static void epd_wave_tune(int argc, char **argv)
         ref57_wave_set_fast_params((uint8_t)d, (uint8_t)a, p != 0);
         if (argc >= 5)
         {
-            temp_manual_override = true;
             epd_wave_set_temperature(atoi(argv[4]));
         }
     }
@@ -569,14 +524,14 @@ static void epd_wave_tune(int argc, char **argv)
     ref57_wave_get_full_boost(&full_w, &full_b);
     unsigned eff_pol = polish_half_phases ? polish_half_phases : ref57_wave_polish_half_phases();
     unsigned fhz = full_refresh_hz_x10();
-    rt_kprintf("epd_wave du=%u/%u+%u a2=%u/%u+%u gl_bw_preshake=%u polish=%u(%uB%uW%s) depol=%lu/%lu mode_override=%d temp_c=%d zone=%d tsen_raw=%d vcom_mv=%u full_hz=%u.%u(lel=%u) wboost=%u/%u standby_hot=%u vcom_ka_ms=%lu skipped=%lu\n",
+    rt_kprintf("epd_wave du=%u/%u+%u a2=%u/%u+%u gl_bw_preshake=%u polish=%u(%uB%uW%s) depol=%lu/%lu mode_override=%d temp_c=%d zone=%d vcom_mv=%u full_hz=%u.%u(lel=%u) wboost=%u/%u standby_hot=%u vcom_ka_ms=%lu skipped=%lu\n",
                (unsigned)du_b, (unsigned)du_w, (unsigned)du_pre,
                (unsigned)a2_b, (unsigned)a2_w, (unsigned)a2_pre,
                (unsigned)bw_preshake, (unsigned)fast_polish_enabled,
                eff_pol, eff_pol, polish_half_phases ? "" : ":auto",
                (unsigned long)fast_depol_budget, (unsigned long)fast_depol_threshold,
                epd_wave_get_mode(), epd_wave_get_temperature(), epd_wave_get_tempzone(),
-               tsen_last_raw_c, (unsigned)tps_get_vcom(),
+               (unsigned)tps_get_vcom(),
                fhz / 10u, fhz % 10u, (unsigned)ref57_wave_get_full_lel(),
                (unsigned)full_w, (unsigned)full_b,
                (unsigned)standby_hot_enabled,
@@ -762,14 +717,12 @@ static int start_power_on(LCDC_HandleTypeDef *lcdc, bool *cold)
     BSP_LCD_PowerUp();
     /* SDK DEEP sleep stops the clocks without issuing LCD CTRL_RESUME.
      * Restore the TCON before enabling panel power. */
-    bool woke_deep = resume_pending;
     if (resume_pending)
     {
         if (HAL_LCDC_Resume(lcdc) != HAL_OK) goto fail;
         HAL_LCDC_SetROIArea(lcdc, 0, 0, PANEL_WIDTH - 1, PANEL_HEIGHT - 1);
         resume_pending = false;
     }
-    epd_sample_ambient_temp(woke_deep);
 #ifdef EPD_SCAN_DVFS
     /* Keep HCLK at 240 MHz during panel scan (only the 150 ms passive rail
      * discharge drops to 48 MHz D1) so SDMMC1/SDMMC2 never enter the 144 MHz
@@ -1327,7 +1280,7 @@ static void finish_request(void)
         shadow_known = true;
         recovery_init = scan_started = false;
         finishing = false;
-        int frames = ref57_wave_prepare_mode(0) == 0 ? (int)ref57_wave_get_frames() : -RT_ERROR;
+        int frames = epd_wave_continue_frame(0);
         request_timing.prepare += rt_tick_get() - started;
         launch_scan(lcdc, frames);
         return;
@@ -1966,8 +1919,6 @@ static void LCD_Init(LCDC_HandleTypeDef *lcdc)
     vcom_active = false;
     standby_hot = false;
     standby_hot_enabled = true;
-    temp_manual_override = false;
-    tsen_valid = false;
     panel_lcdc = lcdc;
     lcdc_config = epd_e0470a03_gyd7n6_config;
     lcdc->Init = lcdc_config;
@@ -2004,7 +1955,6 @@ static void LCD_Init(LCDC_HandleTypeDef *lcdc)
     frame_transition = EPD_FRAME_NORMAL;
     app_lut_active = false;
     epd_wave_table();
-    epd_sample_ambient_temp(true);
     initialized = tps_init(EPD_VCOM_MV) == RT_EOK;
     tps_enter_sleep();
     BSP_EPD_BusIdle();
@@ -2139,21 +2089,24 @@ static void LCD_WriteMultiplePixels(LCDC_HandleTypeDef *lcdc, const uint8_t *pix
     }
     polish_slot = 0u;
     polish_phase_start = 0u;
+    uint32_t want_half = 0;
     if (mode == 0 || mode == 3 || clear_first)
         clear_fast_polish();
-    else if (will_polish && !app_lut_active &&
+    else if (frames > 0 && will_polish && !app_lut_active &&
              (mode == EPD_WAVE_GL16_FAST || mode == 5 || mode == EPD_WAVE_TEXT))
     {
-        uint32_t want_half = polish_half_phases ? polish_half_phases : ref57_wave_polish_half_phases();
+        want_half = polish_half_phases ? polish_half_phases : ref57_wave_polish_half_phases();
         /* Promote this settle frame to vendor GL16 (mode 5, zero full-screen flash)
-         * when GL16_FAST (29f) is too short for the factory zero-DC white rail
+         * when GL16_FAST is too short for the factory zero-DC white rail
          * saturation pulse (e.g. 18B/18W + 1 HOLD = 37f at 21..38 C). */
-        if (mode != 5 && (uint32_t)frames < 2u * want_half + 1u &&
-            ref57_wave_prepare_mode(5) == 0)
+        if (mode != 5 && (uint32_t)frames < 2u * want_half + 1u)
         {
-            frames = (int)ref57_wave_get_frames();
+            frames = epd_wave_continue_frame(5);
             mode = ref57_wave_get_selected_mode();
         }
+    }
+    if (want_half && frames > 0)
+    {
         uint8_t slot = 0u;
         if (!changed)
         {
@@ -2200,6 +2153,7 @@ static void LCD_WriteMultiplePixels(LCDC_HandleTypeDef *lcdc, const uint8_t *pix
             {
                 collecting = false;
                 commit_pixels();
+                epd_wave_finish_frame(mixed, sizeof(mixed), true);
                 frame_succeeded = true;
                 if (lcdc->XferCpltCallback) lcdc->XferCpltCallback(lcdc);
                 return;
@@ -2242,7 +2196,7 @@ static void LCD_WriteMultiplePixels(LCDC_HandleTypeDef *lcdc, const uint8_t *pix
     if (frames > 0 && (clear_first || (!shadow_known && !init_only)))
     {
         recovery_init = true;
-        frames = ref57_wave_prepare_mode(3) == 0 ? (int)ref57_wave_get_frames() : -RT_ERROR;
+        frames = epd_wave_continue_frame(3);
     }
     request_timing.prepare += rt_tick_get() - request_started;
     launch_scan(lcdc, frames);
@@ -2352,7 +2306,10 @@ static const uint8_t *pipe_repaint_map(const uint8_t *indices)
 
 static void launch_scan(LCDC_HandleTypeDef *lcdc, int frames)
 {
-    if (!initialized || frames <= 0)
+    /* Staged/ripple LUTs carry their own phase count. Reject stale lengths
+     * before powering the panel or walking the phases for HOLD trimming. */
+    if (!initialized || frames <= 0 ||
+        (!app_lut_active && (uint32_t)frames != ref57_wave_get_frames()))
     {
         failed = true;
         finish_scan();

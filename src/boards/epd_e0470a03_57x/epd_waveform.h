@@ -22,6 +22,9 @@ typedef enum
     EPD_DRAW_MODE_A2 = 6,
 } EpdDrawMode;
 
+/* GYD7N6 has no reliable panel thermometer. Zone 8 covers [21, 24) C. */
+#define EPD_DEFAULT_TEMP_C 21
+
 void epd_wave_table(void);//初始化wave table
 
 uint32_t epd_wave_table_get_frames(int temperature, EpdDrawMode mode);
@@ -34,7 +37,7 @@ void epd_wave_set_mode(int mode);
 /* 获取当前波形模式 */
 int epd_wave_get_mode(void);
 
-/* 手动设置温度区间 (0~13)，设置为 -1 表示自动遍历 */
+/* 手动设置温度区间 (0~13)，设置为 -1 恢复板级默认温区 */
 void epd_wave_set_tempzone(int zone);
 
 /* 获取当前温度区间索引 */
@@ -68,7 +71,9 @@ int epd_wave_prepare_frame(bool changed);
 const uint8_t *epd_wave_gray_repaint_indices(void);
 /* Report the whole request, including recovery scans, exactly once. */
 void epd_wave_finish_frame(uint8_t *pixels, size_t pixel_count, bool success);
-/* Update panel ambient temperature estimate (Celsius) for waveform selection. */
+/* Prepare another scan of this request without sampling a new temperature. */
+int epd_wave_continue_frame(int mode);
+/* Requested temperature for the next frame, including debug overrides. */
 void epd_wave_set_temperature(int temp_c);
 int epd_wave_get_temperature(void);
 #endif

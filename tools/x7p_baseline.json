@@ -119,11 +119,11 @@
     "project/sf32lb57-epd-gyd7n6_hcpu/ptab.json": "b55342aa3a6b9f0a8d6092440376a97d3381c60f742d05b8609f1f794d79b8e9"
   },
   "product_panel_sha256": {
-    "src/boards/epd_e0470a03_57x/reference57/epd_e0470a03.c": "c0adfce10d017759c26ca76342a50dfc7faccf3e551642282557df3829614eea",
-    "src/boards/epd_e0470a03_57x/gyd7n6/reference_waveform.c": "27b85db319b1e6bd83ce22f76ce6bf72669ac4fbe88041506daee18aec607ff2",
+    "src/boards/epd_e0470a03_57x/reference57/epd_e0470a03.c": "b83a80dbde17c2653e26077afe902c61266bf190644434cb268e28652776cef6",
+    "src/boards/epd_e0470a03_57x/gyd7n6/reference_waveform.c": "831389b1c3043785f0b3934c9bcc84a3a5ae21e4fb44fdbd39774b4690b65d03",
     "src/boards/epd_e0470a03_57x/epd_display_chunks.h": "3ce3988a3179361a235a4c4dfc0b438fd720bc9b5856a8932d1826e04117ca48",
-    "src/boards/epd_e0470a03_57x/epd_waveform.h": "e79d4e4fd78c67db922dd652966f7f7e8b78aa71a8bb514fbb26134f47f6fa00",
-    "src/boards/epd_e0470a03_57x/gyd7n6/epd_policy.c": "0fa52bcbc48e42c9ad249d3674a3a23a155d05bc1366a78b70afda4fab0b31e4"
+    "src/boards/epd_e0470a03_57x/epd_waveform.h": "1dabd8b5ce466c6be2b618026dcea1285ecdff7c6af51e7bc2bd84b5dd2e31b0",
+    "src/boards/epd_e0470a03_57x/gyd7n6/epd_policy.c": "11b2d6bb382c35faafedaeff3dc7b5e0fe150247d4d1afcb1c432bd2a90c4037"
   },
   "product_touch_sha256": {
     "boards/sf32lb57-epd-gyd7n6/bsp_touch_ft5446.c": "b6cd0d102b13112de06a2c83d4d4091c43af2507f7fa3af80409aa81bb3eb178"

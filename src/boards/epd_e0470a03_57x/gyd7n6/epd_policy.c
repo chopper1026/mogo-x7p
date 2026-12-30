@@ -62,7 +62,8 @@ int epd_wave_get_tempzone(void)
 void epd_wave_set_tempzone(int zone)
 {
     static const int8_t mid[14] = {-5, 1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 35, 42};
-    if (zone >= 0 && zone < 14) ref57_wave_set_temperature(mid[zone]);
+    if (zone == -1) epd_wave_set_temperature(EPD_DEFAULT_TEMP_C);
+    else if (zone >= 0 && zone < 14) epd_wave_set_temperature(mid[zone]);
 }
 
 void epd_wave_request_full(void)
@@ -104,7 +105,7 @@ static bool skip_unchanged_frame(void)
 
 uint32_t epd_wave_table_get_frames(int temperature, EpdDrawMode mode)
 {
-    (void)temperature; /* This board uses the calibrated 28 C table. */
+    (void)temperature; /* SDK argument. The board owns waveform selection. */
     rt_base_t level = rt_hw_interrupt_disable();
     if (count)
     {
@@ -163,7 +164,7 @@ bool epd_wave_quantize_input(uint8_t *pixels, size_t pixel_count)
 int epd_wave_prepare_frame(bool changed)
 {
     if (!changed && skip_unchanged_frame()) return 0;
-    uint32_t frames = epd_wave_table_get_frames(28, EPD_DRAW_MODE_AUTO);
+    uint32_t frames = epd_wave_table_get_frames(epd_wave_get_temperature(), EPD_DRAW_MODE_AUTO);
     return frames ? (int)frames : -RT_ERROR;
 }
 
