@@ -76,6 +76,7 @@
 | F-BOOT | 启动恢复、槽确认与出厂自检 / Recovery and factory flows | 部分实现 | [beta.2 清装首启](validation/20261225-x7p-cross-flash.md)已验证实机断连续传和无线清理，物理拔电与第三方固件迁移待验。v2 单槽原位更新，请求版本 3。alpha.4 原厂切换、首启和点击进入首页已测。alpha.5 和 [alpha.28](validation/20261222-x7p-board.md) 插卡软复位已测。断电恢复、回退和自检待验 | [快速刷机与单板启动](validation/20261222-x7p-fast-flash.md) · [单板实测](validation/20261221-x7p-board-check.md)与 DFU 主机测试 |
 | F-DIAG | 阅读性能、资源快照与电量日志 / Diagnostics | 原厂能力待对齐 | 平台 ULOG 默认警告及以上，工程计时按需编译，机内故障记录保留 | [字体校验与固件检查](validation/20261225-x7p-tf-clean.md) |
 | F-SYSLOG | 可开关系统诊断日志与离线归因 / Opt-in system diagnostic logging | 部分实现 | 停用卡根目录故障副本，保留[按开关写卡](validation/20261225-x7p-tf-clean.md)、结构化事件、双环和轮转，含[无线阶段与错误码](validation/20261230-x7p-wireless.md)、[休眠计数与电压](validation/20261225-x7p-power.md)。10104 [修复滑块和首次创建](validation/20261222-x7p-logfix.md)，实板已写入并上传，开关可读性、故障归因和异步写入待验 | [本机诊断](validation/20261222-x7p-syslog.md) |
+| F-PUBLIC-REPORT | 公开版日志与升级回报 / Voluntary reports | 本地通过，待实机 | 日志逐次确认，升级回执默认关闭，官网按临时任务号合并 | [验证范围](changes/20261230-opt-in-receipts.md) |
 | F-LOGUPLOAD | 系统日志直传 / Diagnostic uploads | 部分实现 | 局域网版已接用户确认、认证分块、取消与回执。10102 实板首写异常，10104 [区分空日志及写入错误](validation/20261222-x7p-logfix.md)，实板上传 171 字节成功，取消和换卡待验 | [主机验证](validation/20261222-x7p-logsend.md) |
 
 ### 官网交付工具

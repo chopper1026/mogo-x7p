@@ -1,5 +1,6 @@
 # mogo-x7p 开发指南
 
+- [公开版诊断上传与自愿升级回报](changes/20261230-opt-in-receipts.md)
 - [已签名固件交付官网草稿](changes/20261230-platform-draft.md)
 
 | 需要了解的内容 | 查阅位置 |

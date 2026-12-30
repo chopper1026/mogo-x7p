@@ -98,7 +98,7 @@ bool epd_ota_set_automatic(bool enabled);
 void epd_ota_auto_process(void);
 bool epd_ota_release_card(void);
 bool epd_ota_start_download(void);
-bool epd_ota_start_reviewed(uint32_t revision, uint32_t session);
+bool epd_ota_start_reviewed(uint32_t revision, uint32_t session, bool share_once);
 bool epd_ota_prompt_pending(void);
 void epd_ota_prompt_seen(uint32_t revision);
 void epd_ota_pause_download(void);

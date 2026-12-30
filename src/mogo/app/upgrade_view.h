@@ -7,12 +7,17 @@ typedef enum {
     UPGRADE_VIEW_MAIN = 0,
     UPGRADE_VIEW_CONFIRM,
     UPGRADE_VIEW_HISTORY,
+    UPGRADE_VIEW_SHARE,
 } upgrade_mode_t;
 
 typedef enum {
     UPGRADE_NONE, UPGRADE_CHECK, UPGRADE_DOWNLOAD, UPGRADE_PAUSE, UPGRADE_CONFIRM,
-    UPGRADE_LATER, UPGRADE_TOGGLE, UPGRADE_HISTORY, UPGRADE_CLOSE_HISTORY
+    UPGRADE_SHARE_ONCE, UPGRADE_LATER, UPGRADE_TOGGLE, UPGRADE_HISTORY, UPGRADE_CLOSE_HISTORY
 } upgrade_action_t;
+
+static inline bool upgrade_confirming(upgrade_mode_t mode) {
+    return mode==UPGRADE_VIEW_CONFIRM || mode==UPGRADE_VIEW_SHARE;
+}
 
 upgrade_action_t upgrade_hit(epd_ota_state_t state, upgrade_mode_t mode,
                              bool configured, bool has_history, int x, int y);

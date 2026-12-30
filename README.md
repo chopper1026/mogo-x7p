@@ -29,7 +29,7 @@
 
 墨云芯 X7pro 上的独立 mogo 阅读固件，当前源码版本为 [0.1.1-beta.6](docs/development/changes/20261230-x7p-beta6.md)。主核和副核均已移除 LVGL 运行时，触摸和显示直接使用原厂设备接口。[签名包版本检查](docs/development/validation/20261222-x7p-version.md)已通过主机测试。可从「设置 → 系统 → 电源使用情况」查看[近 24 小时和近 7 天图表](docs/development/validation/20261222-x7p-energy.md)，已接入[触摸积压处理与连续翻页](docs/development/validation/20261222-x7p-replay.md)。X7P 独立保存数据，已取消跨机型转换和设置备份，见[数据隔离验证](docs/development/validation/20261222-x7p-independent.md)。各功能的实现情况与验证记录见[功能矩阵](docs/development/FEATURES.md)。最近一次实板回读和首帧见[局域网版验证](docs/development/validation/20261222-x7p-lab.md)。此前的 [alpha.28 整片回读、首页与电量图表实测](docs/development/validation/20261222-x7p-board.md)单独记录。[首次引导页实测](docs/development/validation/20261221-x7p-board-check.md)仅适用于 alpha.4，首版功能尚未全部验收。
 
-在「设置 → 系统 → 日志调试」可开启本机[诊断日志](docs/development/validation/20261222-x7p-syslog.md)。默认关闭。请核对[开关状态文字和已写行数](docs/development/validation/20261222-x7p-logfix.md)。无线网络和传书页的诊断记录只包含页面、阶段与错误码，不记录网络名称、口令或地址。启用后日志写入 TF 卡 `/.mogo-x7p/logs/`，清空需要连续确认两次。离线版不上传。局域网测试版可点「上传至 X7P 测试服务」，核对大小后确认。仅发送本机诊断格式的两份日志，完成后显示接收编号。本地文件保留。电脑端文件位于 `outputs/x7p-lab/private/logs/`，不提供远程读取。见[直传与回执验证](docs/development/validation/20261222-x7p-logsend.md)。
+在「设置 → 系统 → 日志调试」可开启本机[诊断日志](docs/development/validation/20261222-x7p-syslog.md)。默认关闭。请核对[开关状态文字和已写行数](docs/development/validation/20261222-x7p-logfix.md)。无线网络和传书页的诊断记录只包含页面、阶段与错误码，不记录网络名称、口令或地址。启用后日志写入 TF 卡 `/.mogo-x7p/logs/`，清空需要连续确认两次。离线版不上传。支持官网直传的公开版可选择「上传系统日志至 Mogo 官网」，核对本次内容和大小，确认后通过 Wi-Fi 发送。完成后可将编号写入反馈，官网仅保留日志 30 天。局域网测试版可点「上传至 X7P 测试服务」，核对大小后确认。仅发送本机诊断格式的两份日志，完成后显示接收编号。本地文件保留。电脑端文件位于 `outputs/x7p-lab/private/logs/`，不提供远程读取。见[直传与回执验证](docs/development/validation/20261222-x7p-logsend.md)。
 
 首次设置后直接进入 mogo 首页。书架扫描 TF 卡 `/books` 下的 TXT、EPUB、MOBI 和 AZW3。点击正文左右区域、滑动或使用侧键翻页，从底部上滑后点工具栏最右侧的“退出”，返回开书来源。长按选词使用 `/dictionaries` 中的 `chinese.mgdict`、`english-zh.mgdict` 或 `english-en.mgdict`。当前仅有基础正文排版，具体限制见[功能表](docs/development/FEATURES.md)。
 
@@ -81,7 +81,7 @@
 
 点天气卡片的城市名选择城市，点卡片正文进入天气设置。可输入中文或拼音搜索，或点击“自动定位”请求近似位置。除最小卡片外可切换今日和明日。自动刷新仅在首页显示天气卡片且已选城时运行，满 6 小时、跨日缺少明日预报或已失效时尝试更新。同步背景需要可用的 TF 卡，清除需再点一次确认。
 
-「设置 → 系统 → 系统升级」显示当前版本。联网版可手动检查、暂停与继续下载。自动检查默认开启，唤醒时每 12 小时检查一次，可临时连接已保存的 Wi-Fi。发现新版本后在空闲时提示，只有用户确认才会下载并安装。参见[隔离测试服务的初始化、启动和签名包验证](docs/development/validation/20261222-x7p-lab.md)。设备注册和日志上传限局域网通道。公开版无需注册，不上传设备标识和升级回执。含入网令牌的测试固件只保存在本机。
+「设置 → 系统 → 系统升级」显示当前版本。联网版可手动检查、暂停与继续下载。自动检查默认开启，唤醒时每 12 小时检查一次，可临时连接已保存的 Wi-Fi。发现新版本后在空闲时提示，只有用户确认才会下载并安装。参见[隔离测试服务的初始化、启动和签名包验证](docs/development/validation/20261222-x7p-lab.md)。公开版无需注册。支持[自愿回报](docs/development/changes/20261230-opt-in-receipts.md)的版本在每次更新时默认不勾选分享选项。勾选后向官网发送型号、目标版本、随机任务号、下载线路及升级结果，重启后可在任务开始后 24 小时内补报。不上传固定设备标识。含入网令牌的测试固件只保存在本机。
 
 天气和三类背景默认走 Mogo 官网 HTTPS，局域网升级配置不改变该线路。主站连接故障或网关异常时，天气查询可切换至国内 HTTP 备用线路，成功后优先使用 15 分钟。此时搜索词、城市编号、定位请求及天气结果可能明文传输。自动定位提示选城时请手动搜索。背景资源按签名索引或官网清单摘要校验，使用签名备用线路前请校准时间。详见[联网边界](docs/development/ARCHITECTURE.md#天气)及[页面和验证记录](docs/development/validation/20261225-x7p-official-themes.md)。
 

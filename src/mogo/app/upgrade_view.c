@@ -3,6 +3,10 @@
 #include "chart_paint.h"
 #include "../../../assets/mogo/upgrade.inc"
 #include <stdio.h>
+#if __has_include("x7p_lab_config.h")
+#include "x7p_lab_config.h"
+#endif
+
 #include <string.h>
 
 #define TR(zh,en) (english?(en):(zh))
@@ -23,8 +27,11 @@ upgrade_action_t upgrade_hit(epd_ota_state_t state,upgrade_mode_t mode,
     if (mode==UPGRADE_VIEW_HISTORY) {
         return hit_rect(x,y,(mogo_rect_t){192,920,300,68})?UPGRADE_CLOSE_HISTORY:UPGRADE_NONE;
     }
-    if (mode==UPGRADE_VIEW_CONFIRM) {
-        if (state!=EPD_OTA_AVAILABLE && state!=EPD_OTA_READY_TO_INSTALL) return UPGRADE_NONE;
+    if (upgrade_confirming(mode)) {
+        if (state!=EPD_OTA_AVAILABLE && state!=EPD_OTA_READY_TO_INSTALL && state!=EPD_OTA_PAUSED) return UPGRADE_NONE;
+#ifdef X7P_PUBLIC_OTA
+        if (hit_rect(x,y,(mogo_rect_t){44,767,596,104})) return UPGRADE_SHARE_ONCE;
+#endif
         if (hit_rect(x,y,(mogo_rect_t){44,896,276,76})) return UPGRADE_LATER;
         return hit_rect(x,y,(mogo_rect_t){364,896,276,76})?UPGRADE_DOWNLOAD:UPGRADE_NONE;
     }
@@ -39,7 +46,11 @@ upgrade_action_t upgrade_hit(epd_ota_state_t state,upgrade_mode_t mode,
     if (!hit_rect(x,y,(mogo_rect_t){162,418,360,68})) return UPGRADE_NONE;
     switch (state) {
         case EPD_OTA_READY_TO_INSTALL: case EPD_OTA_AVAILABLE: return UPGRADE_CONFIRM;
+#ifdef X7P_PUBLIC_OTA
+        case EPD_OTA_PAUSED: return UPGRADE_CONFIRM;
+#else
         case EPD_OTA_PAUSED: return UPGRADE_DOWNLOAD;
+#endif
         case EPD_OTA_VERIFYING: case EPD_OTA_REBOOTING: case EPD_OTA_CHECKING: return UPGRADE_NONE;
         default: return UPGRADE_CHECK;
     }
@@ -261,7 +272,7 @@ static void draw_auto_card(mogo_canvas_t *fb,int top,bool automatic,bool english
 /* ---- Mode 2: New version confirmation screen ---- */
 
 static void draw_confirm_view(mogo_canvas_t *fb,const epd_ota_snapshot_t *s,
-                              const char *version,bool english) {
+                              const char *version,bool english,bool share) {
     draw_hero_emblem(fb,342,236,56,44,EPD_OTA_AVAILABLE,true);
     char heading[64];
     snprintf(heading,sizeof heading,TR("发现新版本 %s","New version %s"),s->offer.version_name);
@@ -284,6 +295,16 @@ static void draw_confirm_view(mogo_canvas_t *fb,const epd_ota_snapshot_t *s,
     mogo_fill(fb,(mogo_rect_t){74,492,536,2},13);
 
     const char *notes=*s->offer.changelog?s->offer.changelog:TR("本次更新暂无说明","No release notes");
+#ifdef X7P_PUBLIC_OTA
+    ui_wrap(fb,(mogo_rect_t){74,510,536,174},22,notes,5,ALIGN_LEFT,1);
+    ui_line(fb,342,722,544,36,19,TR("自动重启两次，请保持供电并插好 TF 卡","Two restarts. Keep power and TF card connected."),ALIGN_CENTER,3,15);
+    rounded((painter_t){.c=fb},60,767,564,86,16,14);
+    const char *label=share?TR("[x] 仅本次向官网发送升级回执","[x] Share this update with Mogo"):
+                            TR("[ ] 仅本次向官网发送升级回执","[ ] Share this update with Mogo");
+    ui_line(fb,342,789,548,34,21,label,ALIGN_CENTER,0,14);
+    ui_line(fb,342,827,548,30,18,TR("型号、目标版本、随机任务号、线路及结果","Model, version, random task ID, route and result"),ALIGN_CENTER,3,14);
+#else
+    (void)share;
     ui_wrap(fb,(mogo_rect_t){74,512,536,232},22,notes,7,ALIGN_LEFT,1);
 
     rounded((painter_t){.c=fb},70,766,544,64,16,14);
@@ -291,6 +312,7 @@ static void draw_confirm_view(mogo_canvas_t *fb,const epd_ota_snapshot_t *s,
             TR("升级将自动重启两次，请保持供电并插好 TF 卡","Two restarts required. Keep power and TF card connected."),
             ALIGN_CENTER,3,14);
 
+#endif
     draw_pill_btn(fb,(mogo_rect_t){44,896,276,76},25,TR("稍后提醒","Later"),false);
     draw_pill_btn(fb,(mogo_rect_t){364,896,276,76},25,TR("立即更新","Update now"),true);
 }
@@ -342,9 +364,9 @@ void upgrade_draw(mogo_canvas_t *fb,const epd_ota_snapshot_t *s,
         draw_history_view(fb,history,version,english);
         return;
     }
-    if (mode==UPGRADE_VIEW_CONFIRM &&
-        (s->state==EPD_OTA_AVAILABLE || s->state==EPD_OTA_READY_TO_INSTALL)) {
-        draw_confirm_view(fb,s,version,english);
+    if (upgrade_confirming(mode) &&
+        (s->state==EPD_OTA_AVAILABLE || s->state==EPD_OTA_READY_TO_INSTALL || s->state==EPD_OTA_PAUSED)) {
+        draw_confirm_view(fb,s,version,english,mode==UPGRADE_VIEW_SHARE);
         return;
     }
 

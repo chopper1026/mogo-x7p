@@ -25,6 +25,17 @@ with tempfile.TemporaryDirectory(prefix='x7p-ota-') as tmp:
     def section(start, end):
         pos = source.index(start)
         return source[pos:source.index(end, pos)]
+    ui = (root/'src/mogo/app/upgrade_view.c').read_text()
+    (out/'report.inc').write_text(
+        section('static int public_report', '#endif') +
+        section('static void confirm_boot_worker', 'static void ota_worker_entry') +
+        ui[ui.index('static bool hit_rect'):ui.index('/* ---- Scheme A')])
+    exe = out/'report'
+    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-DX7P_PUBLIC_OTA',
+                    '-I'+tmp,'-Isrc/services/cloud','-Isrc/services','-Isrc/mogo',
+                    '-Imodules/common/http','tests/ota_report.c','-o',exe],cwd=root,check=True)
+    subprocess.run([exe],cwd=out,check=True,timeout=10)
+
     (out/'selector.inc').write_text(
         section('static void copy_str', 'static void ensure_ota_zeroed') +
         section('static bool hex_to_bytes', 'static bool ota_is_en') +

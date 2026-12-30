@@ -270,7 +270,8 @@ static bool request_valid(http_reader_t *reader)
     const epd_http_request_t *request = reader->request;
     if (!valid_host(request->host) || !request->path || request->path[0] != '/' ||
         (request->method && strcmp(request->method, "GET") && strcmp(request->method, "POST")) ||
-        (request->body_size && !request->body) || (request->header_count && !request->headers))
+        (request->body_size && !request->body && !request->next_body) ||
+        (request->next_body && (request->body || !request->method || strcmp(request->method, "POST"))) || (request->header_count && !request->headers))
         return fail(reader, "request-invalid", -RT_EINVAL);
     for (const unsigned char *p = (const unsigned char *)request->path; *p; ++p)
         if (*p <= 32 || *p >= 127 || *p == '#') return fail(reader, "request-path", -RT_EINVAL);
@@ -673,7 +674,17 @@ static bool send_request(http_reader_t *reader)
         ok = tls_write(reader, headers, used);
     }
     epd_app_free(headers);
-    return ok && tls_write(reader, reader->request->body, reader->request->body_size);
+    const epd_http_request_t *r = reader->request;
+    if (!ok || !r->next_body) return ok && tls_write(reader, r->body, r->body_size);
+    for (size_t left = r->body_size; left; )
+    {
+        const void *block = NULL;
+        size_t count = r->next_body(r->user, &block);
+        if (!block || !count || count > left) return fail(reader, "request-body", -RT_EINVAL);
+        if (!tls_write(reader, block, count)) return false;
+        left -= count;
+    }
+    return true;
 }
 
 static bool number(const char *value, unsigned base, size_t *result, const char **end)

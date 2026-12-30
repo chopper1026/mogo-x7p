@@ -7,6 +7,10 @@
 #include "epd_ota.h"
 #include "x7p_public_ota.h"
 #include "x7p_ota_policy.h"
+#include "x7p_public_report.h"
+#ifdef X7P_PUBLIC_OTA
+static bool share;
+#endif
 
 #define OTA_WRITE_BUF_SIZE 4
 #define STORAGE_SD 1
@@ -53,7 +57,13 @@ bool epd_http_stream_perform(const epd_http_stream_request_t *r,epd_http_stream_
 #ifdef X7P_PUBLIC_OTA
     assert(!strcmp(r->host,i%2?X7P_CNB:X7P_SITE));
     assert(!strcmp(r->path,i%2?X7P_CNB_ROOT "77.zip":X7P_SITE_ROOT "77.zip"));
-    unsigned start=0;
+    unsigned start=share && !(i%2);
+    if (start) {
+        assert(r->header_count && !strcmp(r->headers[0].name,"X-Mogo-Ota-Task"));
+        assert(!strcmp(r->headers[0].value,"12345678-1234-4234-8234-123456789012"));
+    }
+    if (i%2 || !share)
+        for (size_t k=0;k<r->header_count;k++) assert(!strcmp(r->headers[k].name,"Range"));
 #else
     assert(auth==calls && !strcmp(r->host,"lab"));
     unsigned start=3;
@@ -118,7 +128,30 @@ static void download(void) {
     memset(&s_ota,0,sizeof(s_ota));
     s_ota.total_bytes=8;
     s_ota.card_session=card=1;
+#ifdef X7P_PUBLIC_OTA
+    x7p_report_t active,*report=&active;
+    const char *random="12345678123442348234123456789012";
+    assert(x7p_report_start(report,share,random,"0.1.1-beta.7",77,1800000000)==share);
+#endif
 #include "download.inc"
+#ifdef X7P_PUBLIC_OTA
+    char json[256];
+    if (!share || scenario==CERTIFICATE || scenario==EXHAUSTED) {
+        assert(!report->routes && !x7p_report_body(report,1800000001,X7P_INSTALLED,json,sizeof json));
+    } else if (scenario==SUFFIX) {
+        assert(report->routes==(X7P_DIRECT|X7P_MIRROR));
+        assert(x7p_report_body(report,1800000001,X7P_SOURCE_ONLY,json,sizeof json));
+        assert(strstr(json,"OFFICIAL_CNB") && !strstr(json,"outcome"));
+        assert(x7p_report_body(report,1800000001,X7P_INSTALLED,json,sizeof json));
+        assert(strstr(json,"\"consent\":true") && strstr(json,"\"outcome\":\"INSTALLED\""));
+        assert(!x7p_report_body(report,1800086400,X7P_INSTALLED,json,sizeof json));
+        report->routes=X7P_MIRROR;
+        assert(x7p_report_body(report,1800000001,X7P_VERSION_MISMATCH,json,sizeof json));
+        assert(strstr(json,"\"source\":\"CNB\"") && strstr(json,"VERSION_MISMATCH"));
+        report->version[0]='"';
+        assert(!x7p_report_body(report,1800000001,X7P_INSTALLED,json,sizeof json));
+    }
+#endif
     bool short_ok=scenario==COMPACT || scenario==IGNORED;
     assert(ok==(scenario==SUFFIX || scenario==RESTART || scenario==RECONNECT || short_ok));
     if (scenario==RECONNECT) assert(connection==2);
@@ -139,6 +172,11 @@ int main(void) {
     for (scenario=SUFFIX;scenario<=RECONNECT;scenario++) {
 #ifndef X7P_PUBLIC_OTA
         if (scenario>=COMPACT && scenario<=BAD_PREFIX) continue;
+#endif
+#ifdef X7P_PUBLIC_OTA
+        share=true;
+        download();
+        share=false;
 #endif
         download();
     }

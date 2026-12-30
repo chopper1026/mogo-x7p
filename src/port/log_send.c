@@ -17,7 +17,19 @@
 #include <stdio.h>
 #include <sys/stat.h>
 
+#if __has_include("x7p_lab_config.h")
+#include "x7p_lab_config.h"
+#endif
+#ifdef X7P_PUBLIC_OTA
+#include "cloud/x7p_public_ota.h"
+#include "cloud/x7p_public_random.h"
+#include "epd_app_profile.h"
+#include "epd_http.h"
+#include "mbedtls/sha256.h"
+#define RECEIPT_FILE STORAGE_FLASH_ROOT "/mogo/log-public.bin"
+#else
 #define RECEIPT_FILE STORAGE_FLASH_ROOT "/mogo/log-receipt.bin"
+#endif
 #define RECEIPT_MAGIC 0x31524358u
 #define LOG_API "/api/v1/logs/"
 typedef struct { uint32_t created; char code[10]; } receipt_t;
@@ -26,7 +38,13 @@ static sleep_guard_owner_t guard={.id="mogo_log_send"};
 static log_send_view_t result;
 static unsigned busy,stop,sent;
 
-bool log_send_available(void) { return epd_cloud_is_configured(); }
+bool log_send_available(void) {
+#ifdef X7P_PUBLIC_OTA
+    return true;
+#else
+    return epd_cloud_is_configured();
+#endif
+}
 bool log_send_busy(void) { return __atomic_load_n(&busy,__ATOMIC_ACQUIRE)!=0; }
 void log_send_cancel(void) { __atomic_store_n(&stop,1,__ATOMIC_RELEASE); }
 static bool cancelled(void) { return __atomic_load_n(&stop,__ATOMIC_ACQUIRE)!=0; }
@@ -49,6 +67,7 @@ void log_send_last(char code[10]) {
         memcpy(code,last.code,sizeof last.code);
 }
 
+#ifndef X7P_PUBLIC_OTA
 static cJSON *post(const char *path,const void *data,size_t size,bool binary,int *status) {
     char *body=NULL;
     size_t bytes=0;
@@ -64,6 +83,8 @@ static cJSON *post(const char *path,const void *data,size_t size,bool binary,int
     if (body) epd_app_free(body);
     return root;
 }
+
+#endif
 
 // Reopen under the card lock for each chunk. No handle or storage lock crosses HTTPS.
 static size_t read_part(const char *path,uint32_t offset,uint32_t total,char *data) {
@@ -83,6 +104,7 @@ static size_t read_part(const char *path,uint32_t offset,uint32_t total,char *da
     return size;
 }
 
+#ifndef X7P_PUBLIC_OTA
 static log_send_phase_t transmit(const char *ticket,char *data,uint32_t sizes[2]) {
     char path[96];
     int status;
@@ -128,6 +150,106 @@ static log_send_phase_t transmit(const char *ticket,char *data,uint32_t sizes[2]
     epd_json_delete(root);
     return ok?SEND_DONE:SEND_INVALID;
 }
+#else
+typedef struct {
+    char *data;
+    const uint32_t *sizes;
+    unsigned file, offset, position;
+    log_parser_t parser;
+    log_send_phase_t error;
+} public_log_t;
+
+static bool stopped(void *arg) {
+    (void)arg;
+    return cancelled() || !same_card();
+}
+
+/* Repeat validation during transmission in case the card was modified after hashing. */
+static size_t next_log(void *arg,const void **block) {
+    public_log_t *s=arg;
+    const char *paths[]={SYSLOG_BACKUP_PATH,SYSLOG_PATH};
+    if (stopped(arg)) return 0;
+    while (s->file<2 && s->offset==s->sizes[s->file]) {
+        s->file++;
+        s->offset=0;
+        s->parser=(log_parser_t){0};
+    }
+    if (s->file==2) return 0;
+    size_t n=read_part(paths[s->file],s->offset,s->sizes[s->file],s->data);
+    if (!n) { s->error=SEND_CARD; return 0; }
+    s->offset+=n;
+    if (!log_part_valid(&s->parser,s->data,n) ||
+        (s->offset==s->sizes[s->file] && !s->parser.event)) {
+        s->error=SEND_INVALID;
+        return 0;
+    }
+    s->position+=n;
+    *block=s->data;
+    return n;
+}
+static size_t send_log(void *arg,const void **block) {
+    size_t n=next_log(arg,block);
+    if (n) __atomic_store_n(&sent,((public_log_t *)arg)->position,__ATOMIC_RELEASE);
+    return n;
+}
+static log_send_phase_t public_upload(char *data,const uint32_t *sizes) {
+    char id[33],hash[65];
+    unsigned char digest[32];
+    public_log_t stream={.data=data,.sizes=sizes};
+    mbedtls_sha256_context sha;
+    mbedtls_sha256_init(&sha);
+    bool ok=mbedtls_sha256_starts_ret(&sha,0)==0;
+    while (ok && stream.position<result.size) {
+        const void *block=NULL;
+        size_t n=next_log(&stream,&block);
+        ok=n && !mbedtls_sha256_update_ret(&sha,block,n);
+    }
+    ok=ok && !mbedtls_sha256_finish_ret(&sha,digest);
+    mbedtls_sha256_free(&sha);
+    if (cancelled()) return SEND_CANCELLED;
+    if (!same_card()) return SEND_CARD;
+    if (!ok) return stream.error?stream.error:SEND_FAILED;
+    if (!x7p_random_id(id)) return SEND_FAILED;
+    x7p_hex(hash,digest,sizeof digest);
+    const epd_http_header_t headers[]={
+        {"Content-Type","application/octet-stream"},{"X-Mogo-Device","mogo-x7p"},
+        {"X-Mogo-Firmware",EPD_FW_VERSION},{"X-Mogo-Consent","1"},
+        {"X-Content-SHA256",hash},{"Idempotency-Key",id}
+    };
+    stream=(public_log_t){.data=data,.sizes=sizes};
+    epd_http_request_t req={.host=X7P_SITE,.path="/api/v2/diagnostic-logs",.method="POST",
+        .headers=headers,.header_count=sizeof headers/sizeof *headers,.body_size=result.size,
+        .body_limit=2048,.timeout_ms=180000,.cancelled=stopped,.user=&stream,.next_body=send_log};
+    epd_http_response_t resp={0};
+    bool complete=epd_http_perform(&req,&resp);
+    cJSON *root=NULL;
+    log_send_phase_t phase=SEND_FAILED;
+    if (cancelled()) phase=SEND_CANCELLED;
+    else if (!same_card()) phase=SEND_CARD;
+    else if (stream.error) phase=stream.error;
+    else if (resp.status==429 || resp.status==507) phase=SEND_FULL;
+    else if (complete && resp.status==201 && stream.position==result.size && resp.body) {
+        phase=SEND_INVALID;
+        if (epd_json_parse(resp.body,resp.size,&root)==EPD_JSON_OK && cJSON_IsObject(root)) {
+            const cJSON *code=cJSON_GetObjectItemCaseSensitive(root,"code");
+            const cJSON *size=cJSON_GetObjectItemCaseSensitive(root,"size");
+            const cJSON *created=cJSON_GetObjectItemCaseSensitive(root,"createdEpoch");
+            if (cJSON_IsString(code) && log_receipt_code(code->valuestring) &&
+                cJSON_IsNumber(size) && size->valuedouble==result.size &&
+                cJSON_IsNumber(created) && created->valuedouble>=1704067200 && created->valuedouble<4102444800.0) {
+                receipt_t r={.created=(uint32_t)created->valuedouble};
+                memcpy(r.code,code->valuestring,sizeof r.code);
+                memcpy(result.code,r.code,sizeof r.code);
+                (void)storage_record_save(RECEIPT_FILE,RECEIPT_MAGIC,1,&r,sizeof r);
+                phase=SEND_DONE;
+            }
+        }
+    }
+    if (root) epd_json_delete(root);
+    epd_http_response_clear(&resp);
+    return phase;
+}
+#endif
 static log_send_phase_t upload(char *data) {
     uint32_t size[2]={0};
     storage_lock();
@@ -136,6 +258,9 @@ static log_send_phase_t upload(char *data) {
     if (!same_card() || size[0]>SYSLOG_FILE_LIMIT || size[1]>SYSLOG_FILE_LIMIT ||
         size[0]+size[1]!=result.size || !result.size) return SEND_CARD;
     if (cancelled()) return SEND_CANCELLED;
+#ifdef X7P_PUBLIC_OTA
+    return public_upload(data,size);
+#else
     char request[64],ticket[25]={0};
     int status;
     snprintf(request,sizeof request,"{\"size\":%lu}",(unsigned long)result.size);
@@ -154,6 +279,7 @@ static log_send_phase_t upload(char *data) {
         if (root) epd_json_delete(root);
     }
     return state;
+#endif
 }
 static bool wait_cancelled(void *arg) { (void)arg; return cancelled(); }
 

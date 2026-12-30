@@ -2,6 +2,9 @@
 // Deferred execution, real file reads and parsing, controlled endpoint replies.
 #define SYSLOG_DIR "."
 #include "cloud_fixture.h"
+#ifdef X7P_PUBLIC_OTA
+#define epd_app_alloc(n,p) malloc(n)
+#endif
 #include "../../src/port/log_send.c"
 
 static int scenario,chunk,cancel,finish;
@@ -18,6 +21,36 @@ bool storage_record_load(const char *p,uint32_t m,uint32_t v,void *b,size_t n) {
     memcpy(b,&receipt,n);return true;
 }
 int64_t system_time_get_utc(void) { return now; }
+#ifdef X7P_PUBLIC_OTA
+void epd_http_response_clear(epd_http_response_t *resp) { free(resp->body); }
+bool epd_http_perform(const epd_http_request_t *r,epd_http_response_t *resp) {
+    assert(!locked && guard.held && log_send_busy() && !strcmp(r->method,"POST"));
+    assert(!strcmp(r->host,X7P_SITE) && !strcmp(r->path,"/api/v2/diagnostic-logs"));
+    assert(r->header_count==6 && !strcmp(r->headers[1].value,"mogo-x7p"));
+    assert(!strcmp(r->headers[2].value,"fixture") && !strcmp(r->headers[3].value,"1"));
+    assert(strlen(r->headers[5].value)==32 && !r->body);
+    if (scenario==1) { resp->status=429; return true; }
+    while (used<r->body_size) {
+        const void *block=NULL;
+        size_t n=r->next_body(r->user,&block);
+        assert(!locked && n && n<=LOG_PART_BYTES && used+n<=sizeof captured);
+        memcpy(captured+used,block,n); used+=n; chunk++;
+        if (scenario==2) card_id++;
+        if (scenario==3) log_send_cancel();
+        if (scenario==5 || r->cancelled(r->user)) { cancel++; return false; }
+    }
+    char hash[65];
+    unsigned char digest[32];
+    assert(!mbedtls_sha256_ret((unsigned char *)captured,used,digest,0));
+    x7p_hex(hash,digest,32);
+    assert(used==r->body_size && !strcmp(hash,r->headers[4].value));
+    finish++;
+    resp->status=201;
+    resp->body=malloc(160);
+    resp->size=snprintf(resp->body,160,"{\"code\":\"2345-X7PA\",\"createdEpoch\":1800000000,\"size\":%zu}",used+(scenario==4));
+    return true;
+}
+#else
 bool epd_cloud_signed_request(const char *method,const char *path,const void *body,size_t n,
                               const char *type,const char *encoding,int *status,char **out,size_t *len) {
     assert(!locked && guard.held && log_send_busy() && !strcmp(method,"POST") && !encoding);
@@ -50,6 +83,7 @@ bool epd_cloud_signed_request(const char *method,const char *path,const void *bo
     memcpy(*out,json,*len+1);
     return true;
 }
+#endif
 static unsigned sample(const char *file,int records) {
     FILE *out=fopen(file,"wb");
     assert(out);

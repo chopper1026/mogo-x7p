@@ -19,6 +19,12 @@
 #include "x7p_ota_policy.h"
 #include "x7p_public_ota.h"
 #ifdef X7P_PUBLIC_OTA
+#include "epd_app_profile.h"
+#include "epd_http.h"
+#include "x7p_public_report.h"
+#include "x7p_public_random.h"
+#define PUBLIC_REPORT_FILE "/flash/mogo/ota-public-result.bin"
+#define PUBLIC_REPORT_MAGIC 0x31525058u
 #include "dfu_records.h"
 #include "ptab.h"
 #endif
@@ -97,7 +103,11 @@ typedef struct
     uint32_t last_mandatory_prompt_ver;
 
     /* Pending post-DFU confirmation */
-    bool boot_pending_confirm;
+#ifdef X7P_PUBLIC_OTA
+    bool share_once;
+    x7p_report_t active_report, boot_report;
+#endif
+    _Atomic bool boot_pending_confirm;
     x7p_receipt_t receipt;
     uint32_t pending_release_id;
     uint32_t pending_target_ver;
@@ -248,9 +258,37 @@ bool epd_ota_configured(void)
 #endif
 }
 
+#ifdef X7P_PUBLIC_OTA
+static int public_report(const x7p_report_t *r, x7p_outcome_t result)
+{
+    char body[240];
+    int n=x7p_report_body(r,system_time_get_utc(),result,body,sizeof body);
+    if (!n || !network_ready()) return 0;
+    const epd_http_header_t type={"Content-Type","application/json"};
+    epd_http_request_t req={.host=X7P_SITE,.path="/api/v2/statistics/ota-events",.method="POST",
+        .headers=&type,.header_count=1,.body=body,.body_size=(size_t)n,.body_limit=1024,.timeout_ms=5000};
+    epd_http_response_t resp={0};
+    int status=epd_http_perform(&req,&resp)?resp.status:0;
+    epd_http_response_clear(&resp);
+    return status;
+}
+
+static void discard_boot_report(void)
+{
+    s_ota.boot_pending_confirm=false;
+    storage_lock();
+    unlink(PUBLIC_REPORT_FILE);
+    storage_unlock();
+}
+#endif
+
 static int report_ota_status_cloud(uint32_t release_id, const char *state,
                                     uint32_t from_ver, const char *err_detail)
 {
+#ifdef X7P_PUBLIC_OTA
+    (void)release_id; (void)state; (void)from_ver; (void)err_detail;
+    return 0;
+#else
     if (!epd_cloud_is_configured() || !network_ready() || release_id == 0) return false;
     char body[320];
     int n = rt_snprintf(body, sizeof(body),
@@ -265,6 +303,7 @@ static int report_ota_status_cloud(uint32_t release_id, const char *state,
                                    "application/json", NULL, &st, &resp, &rlen);
     if (resp) epd_app_free(resp);
     return sent ? st : 0;
+#endif
 }
 
 static void set_state_locked(epd_ota_state_t st, epd_ota_error_t err)
@@ -709,6 +748,18 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
         rt_mutex_release(&s_ota.lock);
         return;
     }
+#ifdef X7P_PUBLIC_OTA
+    // A pause can retain the previous routes only for this reviewed offer.
+    x7p_report_t *report=&s_ota.active_report;
+    if (!s_ota.share_once || report->target!=offer.version_code ||
+        strcmp(report->version,offer.version_name) || !x7p_report_valid(report,system_time_get_utc()))
+    {
+        char random[33];
+        bool consent=s_ota.share_once && !cached && x7p_random_id(random);
+        x7p_report_start(report,consent,consent?random:NULL,offer.version_name,
+                         offer.version_code,system_time_get_utc());
+    }
+#endif
     if (cached) goto verify_file;
 
     if (!ota_acquire_network(lease, ota_dl_cancelled, NULL))
@@ -795,8 +846,10 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
         host = mirror ? X7P_CNB : X7P_SITE;
         rt_snprintf(dl_path, sizeof(dl_path), mirror ? X7P_CNB_ROOT "%lu.zip" : X7P_SITE_ROOT "%lu.zip",
                     (unsigned long)offer.release_id);
-        epd_http_header_t hdrs[1];
+        epd_http_header_t hdrs[2];
         size_t hc = 0;
+        if (!mirror && report->task[0])
+            hdrs[hc++] = (epd_http_header_t){ "X-Mogo-Ota-Task", report->task };
 #else
         char timestamp[24], signature[65], if_range_val[32];
         if (!epd_cloud_download_auth(dl_path, timestamp, signature)) break;
@@ -836,6 +889,11 @@ static void run_ota_download_with_lease(wlan_lease_t *lease)
                         (resp.http_complete || (compact->prefix && resp.status == 200 && resp.protocol_complete));
         if (!s_ota.cancel_requested && !ctx.io_error && !resp.verify_flags &&
             (resp.status == 200 || resp.status == 206)) ota_dl_flush(&ctx);
+#ifdef X7P_PUBLIC_OTA
+        if (report->task[0] && !resp.verify_flags && !ctx.invalid_range &&
+            (resp.status==200 || resp.status==206) && ctx.written_total>ctx.existing)
+            report->routes |= mirror ? X7P_MIRROR : X7P_DIRECT;
+#endif
         if (compact->prefix && ctx.written_total == compact->prefix)
         {
             if (!complete || ctx.io_error || resp.verify_flags || ctx.invalid_range ||
@@ -930,6 +988,10 @@ verify_file:
         storage_lock();
         if (storage_session_valid(STORAGE_SD, s_ota.card_session)) unlink(final_path);
         storage_unlock();
+#ifdef X7P_PUBLIC_OTA
+        if (verr==EPD_OTA_ERR_SIGNATURE || verr==EPD_OTA_ERR_SHA256)
+            public_report(report,X7P_VERIFY_FAILED);
+#endif
         report_ota_status_cloud(offer.release_id, "failed", epd_cloud_fw_version_code(),
                                 verr == EPD_OTA_ERR_SIGNATURE ? "sig_mismatch" : "sha256_mismatch");
         rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
@@ -939,6 +1001,9 @@ verify_file:
         return;
     }
 
+#ifdef X7P_PUBLIC_OTA
+    if (!s_ota.cancel_requested && !s_ota.pause_requested) public_report(report,X7P_SOURCE_ONLY);
+#endif
     report_ota_status_cloud(offer.release_id, "verified", epd_cloud_fw_version_code(), "");
     rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
     copy_str(s_ota.local_zip_path, sizeof(s_ota.local_zip_path), final_path);
@@ -977,6 +1042,10 @@ static void run_ota_install_worker(void)
         rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
         set_state_locked(EPD_OTA_ERROR, verify_error ? verify_error : EPD_OTA_ERR_NO_SDCARD);
         rt_mutex_release(&s_ota.lock);
+#ifdef X7P_PUBLIC_OTA
+        if (verify_error==EPD_OTA_ERR_SHA256 || verify_error==EPD_OTA_ERR_SIGNATURE)
+            public_report(&s_ota.active_report,X7P_VERIFY_FAILED);
+#endif
         return;
     }
     x7p_ota_pending_t pending = {rel_id, epd_cloud_fw_version_code(), ver_code};
@@ -984,8 +1053,12 @@ static void run_ota_install_worker(void)
     mkdir("/flash/mogo", 0755);
     storage_unlock();
 #ifdef X7P_PUBLIC_OTA
-    /* No device registration, receipt or persistent reporting queue. */
     bool saved = x7p_pending_valid(&pending, sizeof(pending));
+    discard_boot_report();
+    const x7p_report_t *report=&s_ota.active_report;
+    if (saved && report->target==ver_code && !strcmp(report->version,offer.version_name) &&
+        x7p_report_valid(report,system_time_get_utc()))
+        (void)storage_record_save(PUBLIC_REPORT_FILE,PUBLIC_REPORT_MAGIC,1,report,sizeof(*report));
 #else
     bool saved = x7p_pending_valid(&pending, sizeof(pending)) &&
                  epd_device_encrypt_file(OTA_PENDING_PATH, DFU_PACKAGE_LAYOUT, &pending, sizeof(pending));
@@ -998,6 +1071,10 @@ static void run_ota_install_worker(void)
         unlink(OTA_PENDING_PATH);
         unlink(OTA_STAGED_HISTORY_FILE);
         storage_unlock();
+#ifdef X7P_PUBLIC_OTA
+        discard_boot_report();
+        public_report(report,X7P_INSTALL_FAILED);
+#endif
         rt_mutex_take(&s_ota.lock, RT_WAITING_FOREVER);
         set_state_locked(EPD_OTA_ERROR, EPD_OTA_ERR_DFU_REQUEST);
         rt_mutex_release(&s_ota.lock);
@@ -1007,6 +1084,24 @@ static void run_ota_install_worker(void)
 /* One worker owns both the POST and changes to the durable marker. */
 static void confirm_boot_worker(void)
 {
+#ifdef X7P_PUBLIC_OTA
+    int64_t now=system_time_get_utc();
+    if (now<1704067200) return;
+    if (!x7p_report_valid(&s_ota.boot_report,now)) { discard_boot_report(); return; }
+    if (!network_ready()) return;
+    // Reserve an attempt before the POST so a reset cannot create an unbounded retry loop.
+    if (++s_ota.boot_report.attempts>2 ||
+        !storage_record_save(PUBLIC_REPORT_FILE,PUBLIC_REPORT_MAGIC,1,&s_ota.boot_report,sizeof(s_ota.boot_report)))
+    {
+        discard_boot_report();
+        return;
+    }
+    bool installed=epd_cloud_fw_version_code()==s_ota.boot_report.target &&
+                   !strcmp(EPD_FW_VERSION,s_ota.boot_report.version);
+    int status=public_report(&s_ota.boot_report,installed?X7P_INSTALLED:X7P_VERSION_MISMATCH);
+    x7p_receipt_result(&s_ota.receipt,status,rt_tick_get(),rt_tick_from_millisecond(15000u));
+    if (!s_ota.receipt.delay || s_ota.boot_report.attempts>=2) discard_boot_report();
+#else
     epd_cloud_status_t cloud;
     epd_cloud_get_status(&cloud);
     if (!network_ready() || !cloud.configured) return;
@@ -1029,6 +1124,7 @@ static void confirm_boot_worker(void)
     /* Any notification created since this boot belongs to a newer offer. */
     rt_kprintf("epd_ota: boot confirmed ok=%u cur=%lu target=%lu\n",
                (unsigned)ok, (unsigned long)current, (unsigned long)s_ota.pending_target_ver);
+#endif
 }
 
 static void ota_worker_entry(void *arg)
@@ -1117,6 +1213,14 @@ void epd_ota_init(void)
             s_ota.last_checked = last;
     }
 
+#ifdef X7P_PUBLIC_OTA
+    if (storage_record_load(PUBLIC_REPORT_FILE,PUBLIC_REPORT_MAGIC,1,&s_ota.boot_report,sizeof(s_ota.boot_report)))
+    {
+        s_ota.boot_pending_confirm=true;
+        s_ota.receipt.start=rt_tick_get();
+        s_ota.receipt.delay=rt_tick_from_millisecond(OTA_CONFIRM_MS);
+    }
+#else
     x7p_ota_pending_t pending = {0};
     size_t bytes = 0;
     if (epd_cloud_is_configured() && epd_device_decrypt_file(OTA_PENDING_PATH, DFU_PACKAGE_LAYOUT, &pending, sizeof(pending), &bytes) &&
@@ -1128,6 +1232,7 @@ void epd_ota_init(void)
         s_ota.boot_pending_confirm = true;
         s_ota.receipt.delay = rt_tick_from_millisecond(OTA_CONFIRM_MS);
     }
+#endif
 
     if (epd_ota_configured())
     {
@@ -1381,8 +1486,12 @@ void epd_ota_auto_process(void)
 {
     static uint32_t polled, attempted;
     uint32_t now = rt_tick_get();
-    if (!epd_ota_automatic() || now - polled < 30u * RT_TICK_PER_SECOND) return;
+    if (now - polled < 30u * RT_TICK_PER_SECOND) return;
     polled = now;
+#ifdef X7P_PUBLIC_OTA
+    if (s_ota_zeroed && s_ota.boot_pending_confirm) epd_ota_confirm_boot_if_due();
+#endif
+    if (!epd_ota_automatic()) return;
     if (attempted && now - attempted < 300u * RT_TICK_PER_SECOND) return;
     battery_snapshot_t bat = {0};
     battery_get_snapshot(&bat);
@@ -1432,7 +1541,7 @@ void epd_ota_prompt_seen(uint32_t revision)
     rt_mutex_release(&s_ota.lock);
 }
 
-static bool start_download(bool reviewed, uint32_t revision, uint32_t session)
+static bool start_download(bool reviewed, uint32_t revision, uint32_t session, bool share_once)
 {
     ensure_ota_zeroed();
     if (!epd_ota_configured()) return false;
@@ -1452,6 +1561,13 @@ static bool start_download(bool reviewed, uint32_t revision, uint32_t session)
     }
     s_ota.cancel_requested = false;
     s_ota.pause_requested = false;
+#ifdef X7P_PUBLIC_OTA
+    s_ota.share_once=reviewed && share_once;
+    if (!s_ota.share_once || s_ota.card_session!=session || s_ota.state!=EPD_OTA_PAUSED)
+        memset(&s_ota.active_report,0,sizeof(s_ota.active_report));
+#else
+    (void)share_once;
+#endif
     s_ota.card_session = session;
     set_state_locked(EPD_OTA_DOWNLOADING, EPD_OTA_ERR_NONE);
     rt_mutex_release(&s_ota.lock);
@@ -1461,12 +1577,12 @@ static bool start_download(bool reviewed, uint32_t revision, uint32_t session)
 
 bool epd_ota_start_download(void)
 {
-    return start_download(false, 0, storage_card_session());
+    return start_download(false, 0, storage_card_session(), false);
 }
 
-bool epd_ota_start_reviewed(uint32_t revision, uint32_t session)
+bool epd_ota_start_reviewed(uint32_t revision, uint32_t session, bool share_once)
 {
-    return start_download(true, revision, session);
+    return start_download(true, revision, session, share_once);
 }
 
 void epd_ota_pause_download(void)

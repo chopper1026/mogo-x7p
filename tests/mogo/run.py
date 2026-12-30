@@ -117,6 +117,29 @@ def main():
             '-o',out/'log_send_cases')
         subprocess.run([out/'log_send_cases'],cwd=out,check=True)
 
+        # Public upload uses the same storage, sender, cJSON and SHA-256 as the board.
+        tls_src=ROOT/'SiFli-SDK/external/mbedtls_228/mbedtls'
+        (out/'log_config.h').write_text('#define MBEDTLS_SHA256_C\n')
+        (out/'mbedtls/entropy.h').write_text("""
+typedef int mbedtls_entropy_context;
+static void mbedtls_entropy_init(int *ctx) { *ctx=42; }
+static int mbedtls_entropy_func(void *ctx,unsigned char *out,size_t n) {
+    memset(out,*(int *)ctx,n);return 0;
+}
+static void mbedtls_entropy_free(int *ctx) { (void)ctx; }
+""")
+        (out/'mbedtls/sha256.h').write_text('#include_next <mbedtls/sha256.h>\n')
+        run('cc',*flags,'-DX7P_PUBLIC_OTA','-DMBEDTLS_CONFIG_FILE="log_config.h"',
+            '-I'+str(out),'-I'+str(tls_src/'include'),'-Isrc/mogo/services','-Isrc/services',
+            '-Isrc','-Imodules/common/http','-ISiFli-SDK/external/cJSON-1.7.17','-Drt_memcpy=memcpy',
+            '-Drt_memset=memset','-Drt_malloc=malloc','-Drt_free=free','-Drt_realloc=realloc',
+            'SiFli-SDK/external/cJSON-1.7.17/cJSON.c','tests/mogo/log_send_cases.c',
+            'src/mogo/services/log_protocol.c','src/mogo/services/system_log_core.c','src/port/mogo_memory.c',
+            tls_src/'library/sha256.c',tls_src/'library/platform_util.c','-o',out/'public_log')
+        subprocess.run([out/'public_log'],cwd=out,check=True)
+        (out/'mbedtls/entropy.h').unlink()
+        (out/'mbedtls/sha256.h').write_text('')
+
         (out/'dfs_posix.h').write_text('#include <dirent.h>\n')
         lib = ROOT/'SiFli-SDK/external/mbedtls_228/mbedtls'
         tls = ['-Itests/mogo','-I'+str(lib/'include'),'-DMBEDTLS_CONFIG_FILE="theme_tls.h"']

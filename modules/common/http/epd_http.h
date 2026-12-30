@@ -43,6 +43,9 @@ typedef struct
     epd_http_cancelled_fn cancelled;
     void *user;                      /* Shared by cancelled and on_header. */
     epd_http_header_fn on_header;
+    /* Optional fixed-length POST producer. Return a borrowed block valid until
+     * the next call. A zero or oversized block aborts the transfer. */
+    size_t (*next_body)(void *user, const void **block);
 } epd_http_request_t;
 
 typedef struct
