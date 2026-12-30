@@ -4,6 +4,10 @@
 
 enum { RIPPLE_BANDS=8, RIPPLE_LIMIT=64, RIPPLE_LUT_BYTES=64 };
 typedef enum { RIPPLE_OFF, RIPPLE_RTL, RIPPLE_LTR } ripple_direction_t;
+typedef struct {
+    ripple_direction_t direction;
+    bool shelf_exit;
+} ripple_request_t;
 
 /* The LCD worker owns this allocation until scan completion. The ordinary
  * old/new shadow remains in its original encoding throughout the transfer. */
@@ -17,9 +21,9 @@ typedef struct {
 } home_ripple_t;
 
 typedef void (*ripple_fill_t)(uint32_t *,uint32_t);
-unsigned home_ripple_build(home_ripple_t *,const uint8_t *mixed,ripple_direction_t,
+unsigned home_ripple_build(home_ripple_t *,const uint8_t *mixed,ripple_request_t,
                            unsigned frames,ripple_fill_t fill,uint32_t *lut);
 /* One synchronous draw_rect only. */
-void epd_home_ripple_stage(ripple_direction_t);
+void epd_home_ripple_stage(ripple_request_t);
 /* Only this pointer may be interpreted as a full column-major GRAY4 canvas. */
 void epd_home_columns_stage(const uint8_t *bits);

@@ -222,6 +222,7 @@
 - [docs/development/validation/20261230-x7p-response.md](validation/20261230-x7p-response.md)
 - [docs/development/validation/20261230-x7p-settings-align.md](validation/20261230-x7p-settings-align.md)
 - [docs/development/validation/20261230-x7p-settle.md](validation/20261230-x7p-settle.md)
+- [docs/development/validation/20261230-x7p-shelf-fade.md](validation/20261230-x7p-shelf-fade.md)
 - [docs/development/validation/20261230-x7p-temperature.md](validation/20261230-x7p-temperature.md)
 
 ## 变更与历程
@@ -358,4 +359,5 @@
 - [docs/development/changes/20261230-x7p-response.md](changes/20261230-x7p-response.md)
 - [docs/development/changes/20261230-x7p-settings-align.md](changes/20261230-x7p-settings-align.md)
 - [docs/development/changes/20261230-x7p-settle.md](changes/20261230-x7p-settle.md)
+- [docs/development/changes/20261230-x7p-shelf-fade.md](changes/20261230-x7p-shelf-fade.md)
 - [docs/development/changes/20261230-x7p-temperature.md](changes/20261230-x7p-temperature.md)

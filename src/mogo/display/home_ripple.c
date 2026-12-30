@@ -9,6 +9,28 @@ static unsigned band_at(unsigned row,ripple_direction_t dir) {
     return x*RIPPLE_BANDS/MOGO_WIDTH;
 }
 
+static int net_white(const uint8_t *sequence,unsigned frames) {
+    int net=0;
+    for (unsigned f=0;f<frames;f++)
+        net+=(sequence[f]==2)-(sequence[f]==1);
+    return net;
+}
+
+/* Align erasure of old covers only on pure white. Paper shadows need the
+ * complete calibrated drive for each source gray, including the return
+ * pulses. Equal net drive alone does not give equal optical density. */
+static void soften_shelf_exit(home_ripple_t *r,unsigned frames) {
+    int erase_end=net_white(r->sequence[0x0f],frames);
+    if (erase_end<=0 || (unsigned)erase_end+2>frames) return;
+    for (unsigned from=0;from<15;from++) {
+        uint8_t *seq=r->sequence[(from<<4)|15];
+        int lift=net_white(seq,frames);
+        if (lift<=0 || lift>erase_end) continue;
+        memset(seq,0,frames);
+        memset(seq+erase_end-lift,2,lift);
+    }
+}
+
 /* Share an LCDC slot only for bit-identical drive trains at this temperature.
  * Keep the real gray pairs in the panel shadow for subsequent updates. */
 static void group_pairs(home_ripple_t *r,unsigned frames) {
@@ -78,8 +100,9 @@ static unsigned assign_slots(home_ripple_t *r) {
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("O2")))
 #endif
-unsigned home_ripple_build(home_ripple_t *r,const uint8_t *mixed,ripple_direction_t dir,
+unsigned home_ripple_build(home_ripple_t *r,const uint8_t *mixed,ripple_request_t request,
                            unsigned frames,ripple_fill_t fill,uint32_t *lut) {
+    ripple_direction_t dir=request.direction;
     if (!r || !frames || frames>RIPPLE_LIMIT-(RIPPLE_BANDS-1) ||
         (dir!=RIPPLE_RTL && dir!=RIPPLE_LTR)) return 0;
     memset(r->frequency,0,sizeof r->frequency);
@@ -107,6 +130,7 @@ unsigned home_ripple_build(home_ripple_t *r,const uint8_t *mixed,ripple_directio
         fill(lut,f);
         for (unsigned p=0;p<256;p++) r->sequence[p][f]=lut[p]&3u;
     }
+    if (request.shelf_exit) soften_shelf_exit(r,frames);
     tab_mark(TT_LUT);
     group_pairs(r,frames);
     tab_mark(TT_GROUP);

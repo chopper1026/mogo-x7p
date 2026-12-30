@@ -42,8 +42,36 @@ void waveform_bin_reader_fill_lut(uint32_t *out,uint32_t frame) {
         out[p]=((bin[base+frame*64+p/4]>>(6-2*(p%4)))&3u)<<3;
 }
 
-static void verify(ripple_direction_t dir,unsigned frames) {
-    unsigned n=home_ripple_build(&ripple,mixed,dir,frames,ref57_wave_fill_lut,lut);
+static void verify_exit(unsigned frames,const uint8_t actions[][256]) {
+    unsigned erase_end=0;
+    for (unsigned f=0;f<frames;f++)
+        erase_end+=(actions[f][15]==2)-(actions[f][15]==1);
+    assert(erase_end && erase_end<=frames-2);
+    for (unsigned p=0;p<256;p++) {
+        unsigned to=p&15,from=p>>4;
+        unsigned black=0,white=0,old_black=0,old_white=0,last=0;
+        for (unsigned f=0;f<frames;f++) {
+            unsigned c=ripple.sequence[p][f];
+            assert(c<=2);
+            /* A matching net pulse count can still break a 9..14 paper
+             * shadow where the old shelf switches between cover and gap. */
+            if (from==to || to!=15) assert(c==actions[f][p]);
+            if (c) last=f+1;
+            black+=c==1;
+            white+=c==2;
+            old_black+=actions[f][p]==1;
+            old_white+=actions[f][p]==2;
+        }
+        assert(white+old_black==black+old_white);
+        if (from==to || to!=15) continue;
+        assert(!black && white && last==erase_end);
+        for (unsigned f=0;f<frames;f++)
+            assert(ripple.sequence[p][f]==(f<last && f+white>=last?2:0));
+    }
+}
+static void verify(ripple_direction_t dir,unsigned frames,bool shelf_exit) {
+    ripple_request_t request={dir,shelf_exit};
+    unsigned n=home_ripple_build(&ripple,mixed,request,frames,ref57_wave_fill_lut,lut);
     assert(n==frames+7);
     for (unsigned row=0;row<MOGO_WIDTH;row++) {
         unsigned band=(dir==RIPPLE_RTL?row:MOGO_WIDTH-1-row)*8/MOGO_WIDTH;
@@ -73,11 +101,14 @@ static void verify(ripple_direction_t dir,unsigned frames) {
         ref57_wave_fill_lut(lut,f);
         for (unsigned p=0;p<256;p++) actions[f][p]=lut[p]&3;
     }
+    if (shelf_exit) verify_exit(frames,actions);
     for (unsigned b=0;b<8;b++) for (unsigned p=0;p<256;p++) {
         unsigned slot=ripple.index[b][p],delay=ripple.delay[slot];
         for (unsigned f=0;f<n;f++) {
             unsigned actual=(ripple.phases[f][slot/4]>>(2*(slot%4)))&3;
-            unsigned expected=slot && f>=delay && f-delay<frames ? actions[f-delay][p] : 0;
+            unsigned expected=0;
+            if (slot && f>=delay && f-delay<frames)
+                expected=shelf_exit && (p&15)==15 ? ripple.sequence[p][f-delay] : actions[f-delay][p];
             assert(actual==expected);
         }
     }
@@ -422,10 +453,11 @@ int main(void) {
     verify_night_run();
     verify_night_recovery();
     memset(mixed,0,sizeof mixed);
-    assert(!home_ripple_build(NULL,mixed,RIPPLE_RTL,29,NULL,NULL));
-    assert(!home_ripple_build(&ripple,mixed,RIPPLE_RTL,29,NULL,NULL));
+    ripple_request_t exit_request={RIPPLE_RTL,true};
+    assert(!home_ripple_build(NULL,mixed,exit_request,29,NULL,NULL));
+    assert(!home_ripple_build(&ripple,mixed,exit_request,29,NULL,NULL));
     for (unsigned i=0;i<MOGO_PIXELS;i++) mixed[i]=i%256;
-    int temps[]={-5,1,4,7,10,13,16,19,22,25,28,31,35,42};
+    int temps[]={-5,1,4,7,10,13,16,19,21,25,28,31,35,42};
     for (unsigned t=0;t<14;t++) {
         verify_settle_aliases(temps[t]);
         if (t>=4) verify_reader_polish(temps[t]);
@@ -433,16 +465,18 @@ int main(void) {
         assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));
         unsigned n=ref57_wave_get_frames();
         verify_night(temps[t],n);
-        if (t<4) assert(!home_ripple_build(&ripple,mixed,RIPPLE_RTL,n,NULL,NULL));
+        if (t<4) assert(!home_ripple_build(&ripple,mixed,exit_request,n,NULL,NULL));
         else {
             verify_waveform_physics(temps[t],n);
-            verify(RIPPLE_RTL,n);
-            verify(RIPPLE_LTR,n);
+            verify(RIPPLE_RTL,n,true);
+            verify(RIPPLE_RTL,n,false);
+            verify(RIPPLE_LTR,n,true);
+            verify(RIPPLE_LTR,n,false);
         }
     }
     memset(mixed,0xff,sizeof mixed);
     for (unsigned row=0;row<MOGO_WIDTH;row++) mixed[row*MOGO_HEIGHT]=0xf6;
-    verify(RIPPLE_RTL,ref57_wave_get_frames());
+    verify(RIPPLE_RTL,ref57_wave_get_frames(),false);
     for (unsigned b=0;b<8;b++) assert(ripple.delay[ripple.index[b][0xf6]]==b);
     puts("PASS ripple and night: 14 zones, 256 gray transitions, 300 night turns, continuous rails, recovery and daytime restoration");
     return 0;

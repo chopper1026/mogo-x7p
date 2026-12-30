@@ -108,9 +108,9 @@ bool epd_reader_polish_stage(const mogo_rect_t *spans, size_t count)
 
 static const uint8_t *staged_columns;
 void epd_home_columns_stage(const uint8_t *bits) { staged_columns = bits; }
-static ripple_direction_t staged_ripple;
+static ripple_request_t staged_ripple;
 static home_ripple_t *ripple;
-void epd_home_ripple_stage(ripple_direction_t dir) { staged_ripple = dir; }
+void epd_home_ripple_stage(ripple_request_t request) { staged_ripple = request; }
 
 static LCDC_InitTypeDef lcdc_config;
 /* Keep bulk pixel & secondary shadow buffers in L2 PSRAM; place hot dirty/pair
@@ -2163,16 +2163,16 @@ static void LCD_WriteMultiplePixels(LCDC_HandleTypeDef *lcdc, const uint8_t *pix
     /* Build before power-up. Full, recovery, fast-settle and custom frames
      * retain the factory pipeline. Never rewrite the physical shadow. */
     tab_mark(TT_BUILD);
-    ripple_direction_t direction = staged_ripple;
-    staged_ripple = RIPPLE_OFF;
-    if (direction && changed && shadow_known && !will_polish && !app_lut_active &&
+    ripple_request_t request = staged_ripple;
+    staged_ripple = (ripple_request_t){0};
+    if (request.direction && changed && shadow_known && !will_polish && !app_lut_active &&
         mode == EPD_WAVE_GL16_FAST && frame_transition == EPD_FRAME_NORMAL &&
         frames > 0 && frames <= RIPPLE_LIMIT - (RIPPLE_BANDS - 1))
     {
         ripple = epd_app_alloc(sizeof(*ripple), EPD_APP_PSRAM);
         if (ripple)
         {
-            unsigned ticks = home_ripple_build(ripple, mixed, direction, frames,
+            unsigned ticks = home_ripple_build(ripple, mixed, request, frames,
                                                epd_wave_table_fill_lut, lut);
             if (ticks)
             {

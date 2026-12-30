@@ -26,6 +26,7 @@ static void shelf_preview(const char *name);
 #include "app/power_dialog.h"
 #include "mogo_memory.h"
 #include "ui/mogo_nav.h"
+#include "ui/ui_home_grid.h"
 #include "ui_font_resource.h"
 #include <assert.h>
 #include "ui_scale.h"
@@ -1083,6 +1084,31 @@ static void test_dashboard(void) {
     dashboard_draw(p,&d,&v);
     for (int step=0;step<6;step++) assert(mogo_gray(&c,100,626+step)==9+step);
     assert(mogo_gray(&c,100,648)==2);
+    /* Gallery cover and three full-width Paper cards. Check both straight
+     * edges across all shelf columns, excluding only the rounded corners. */
+    d.grid.items[1].h=1;
+    d.grid.items[d.grid.count++]=(app_home_grid_item_t){APP_HOME_WIDGET_JOURNAL,0,3,2,1};
+    d.prefs.reading=APP_HOME_READING_STYLE_GALLERY;
+    v.english=false;
+    box(p,0,0,684,1216,15);
+    dashboard_draw(p,&d,&v);
+    for (unsigned i=0;i<d.grid.count;i++) {
+        const app_home_grid_item_t *it=&d.grid.items[i];
+        mogo_rect_t slot=ui_home_grid_rect(it->col,it->row,it->w,it->h);
+        mogo_rect_t face=ui_home_card_face_rect_for(slot,d.prefs.border);
+        int corner=UI_HOME_CARD_RADIUS_PAPER+UI_HOME_CARD_SHADOW_PAPER;
+        for (int step=0;step<6;step++) {
+            for (int x=corner;x<face.w-corner;x++)
+                assert(mogo_gray(&c,face.x+x,face.y+face.h+step)==9+step);
+            for (int y=corner;y<face.h-corner;y++)
+                assert(mogo_gray(&c,face.x+face.w+step,face.y+y)==9+step);
+        }
+    }
+    for (int y=240;y<470;y++) assert(mogo_gray(&c,258,y)==13);
+    mogo_nav_draw(&c,0);
+    shelf_preview("paper_gallery");
+    app_home_grid_preset(APP_HOME_PRESET_CLASSIC,&d.grid);
+    d.prefs.reading=APP_HOME_READING_STYLE_LAYERED;
     /* Verify Layered quote band is soft A03 gray (14) with pure white halo cutout around overlapping cover. */
     d.prefs.border=APP_HOME_CARD_STYLE_SOFT;
     box(p,0,0,684,1216,15);

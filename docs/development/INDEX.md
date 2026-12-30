@@ -5,6 +5,7 @@
 | 目标硬件、模块边界、工具链和构建入口 | [项目架构](ARCHITECTURE.md) |
 | 当前能力、实现状态和验收证据 | [功能全景](FEATURES.md) |
 | 提交标题、分类顺序和验证要求 | [提交规范](COMMIT_CONVENTION.md) |
+| X7pro 书架切页减闪与墨框纸影 | [变更](changes/20261230-x7p-shelf-fade.md) · [逐拍验证与实机边界](validation/20261230-x7p-shelf-fade.md) · [主页水波纹](ARCHITECTURE.md#主页水波纹) |
 | X7pro 波形温区与自动测温 | [主程序固定 21 ℃](changes/20261230-x7p-temperature.md) · [跨区复现与修复验证](validation/20261230-x7p-temperature.md) |
 | X7pro 大图缩放与按页翻页 | [变更与试验撤回](changes/20261230-x7p-motion.md) · [按页翻页回归](validation/20261230-x7p-motion.md#恢复按页翻页) · [图片缩放对照](validation/20261230-x7p-motion.md#图片缩放) · [阅读翻页与图片缩放](ARCHITECTURE.md#阅读翻页与图片缩放) |
 | X7pro 松手时旧轮廓闪现 | [收尾修复](changes/20261230-x7p-settle.md) · [键盘和亮度条的逐相位对照](validation/20261230-x7p-settle.md) |

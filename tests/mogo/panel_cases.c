@@ -5,6 +5,7 @@
 bool home_reader_scan_begin(mogo_canvas_t *c) { (void)c; return false; }
 void home_reader_scan_end(void) {  }
 static ripple_direction_t staged,observed;
+static bool staged_exit,observed_exit;
 static const uint8_t *columns;
 static bool observed_columns;
 void epd_home_columns_stage(const uint8_t *bits) { columns=bits; }
@@ -12,7 +13,10 @@ static touch_scope_t scope={.tab=-1};
 static bool queued;
 bool native_background_busy(void) { return queued; }
 static bool enabled=true;
-void epd_home_ripple_stage(ripple_direction_t dir) { staged=dir; }
+void epd_home_ripple_stage(ripple_request_t request) {
+    staged=request.direction;
+    staged_exit=request.shelf_exit;
+}
 touch_scope_t native_touch_scope(void) { return scope; }
 bool settings_home_ripple(void) { return enabled; }
 #include "services/device_log.h"
@@ -67,6 +71,7 @@ static void draw(const char *data,int x,int y,int right,int bottom) {
     if (columns) assert(columns==(const uint8_t *)data &&
         ((!x && !y && right==WIDTH-1 && bottom==HEIGHT-1) || scope.tab==3));
     observed=staged;
+    observed_exit=staged_exit;
     observed_night=night;
     observed_clean=clean;
     ++draws;
@@ -206,6 +211,7 @@ int main(void) {
         assert(i==5 || i==6 ? native_present_settings_swipe(&c,i==6) : native_present(&c));
         assert(observed_columns==(i==5 || i==6) && !columns);
         assert(observed==expected[i] && staged==RIPPLE_OFF);
+        assert(observed_exit==(i==3) && !staged_exit);
     }
     enabled=true;
     scope.tab=3;
@@ -224,6 +230,7 @@ int main(void) {
     scope.tab=0;
     c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
     assert(native_present_reader_turn(&c,true) && observed==RIPPLE_RTL && !staged);
+    assert(!observed_exit && !staged_exit);
     c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
     assert(native_present_reader_turn(&c,false) && observed==RIPPLE_LTR && !staged);
     scope.tab=0;
@@ -278,19 +285,34 @@ int main(void) {
     assert(full==full_base);
     lock_on=false;
 
-    enabled=true;
-    for (int i=0;i<50;i++) {
-        scope.tab=i&1;
-        c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
-        assert(native_present(&c));
-        assert(full==full_base && native_full_refresh_count()==completed_base);
+    /* Every root destination shares the shelf exit. Include the first
+     * settings page (detail zero) and distinguish the file hub from a list. */
+    const int destinations[]={0,2,3};
+    for (int mode=0;mode<2;mode++) {
+        enabled=mode!=0;
+        for (int i=0;i<50;i++) {
+            scope.tab=(i&1)?destinations[(i/2)%3]:1;
+            scope.detail=scope.tab==2;
+            c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
+            assert(native_present(&c));
+            assert(observed_exit==(enabled && (i&1)) && !staged_exit);
+            assert(full==full_base && native_full_refresh_count()==completed_base);
+        }
     }
-    enabled=false;
-    for (int i=0;i<50;i++) {
-        scope.tab=i&1;
+
+    /* A swipe still supplies direction even if the target isn't a root. */
+    for (int detail=0;detail<=2;detail++) {
+        scope.tab=1;
+        c.dirty=patch;
+        assert(native_present(&c) && !observed_exit);
+        scope.tab=2;
+        scope.detail=detail;
+        native_gesture_swipe(-130);
         c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
-        assert(native_present(&c));
-        assert(full==full_base && native_full_refresh_count()==completed_base);
+        assert(native_present_partial(&c) && observed==RIPPLE_RTL);
+        assert(observed_exit==(detail==1) && !staged_exit);
+        c.dirty=patch;
+        assert(native_present(&c) && !observed_exit && !observed);
     }
 
     enabled=true;
@@ -298,6 +320,7 @@ int main(void) {
     for (int i=0;i<50;i++) {
         c.dirty=(mogo_rect_t){36,164,612,922};
         assert((i&1)?native_present_settings_swipe(&c,true):native_present_settings_tab(&c));
+        assert(!observed_exit && !staged_exit);
         assert(full==full_base && native_full_refresh_count()==completed_base);
     }
 
@@ -412,9 +435,10 @@ int main(void) {
         assert(i==1?native_present_partial(&c):native_present(&c));
         assert(draws==d0+1 && frames==f0+1 && !c.dirty.w && !staged);
         assert(observed==(i%2?RIPPLE_RTL:RIPPLE_LTR));
+        assert(observed_exit==(i==4) && !staged_exit);
         assert(last_submitted_mode==EPD_DRAW_MODE_PARTIAL);
         c.dirty=patch;
-        assert(native_present(&c) && !observed);
+        assert(native_present(&c) && !observed && !observed_exit);
     }
 
     /* No direction leaks across an empty update, skipped page loop, disabled
@@ -450,6 +474,19 @@ int main(void) {
     fail_scan=false;
     assert(draws==d0+1 && full==f_before+1 && c.dirty.w==WIDTH && c.dirty.h==HEIGHT);
     assert(native_present(&c) && !observed && !pending_full);
+
+    /* A failed shelf exit may have left a partial image. The retry must
+     * recover from the physical baseline without the transition request. */
+    scope.tab=1;
+    c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
+    assert(native_present(&c) && !observed_exit);
+    scope.tab=0;
+    c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
+    fail_scan=true;
+    assert(!native_present_partial(&c) && observed_exit && !staged_exit);
+    fail_scan=false;
+    assert(native_present(&c) && !observed && !observed_exit && !pending_full);
+    scope.tab=-1;
 
     /* Each accepted edge cue shares one A2 session. Read the injected pixels
      * in logical coordinates to check both sides at every screen rotation. */

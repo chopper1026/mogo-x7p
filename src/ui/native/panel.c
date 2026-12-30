@@ -177,7 +177,7 @@ uint32_t native_keyboard_delay(uint32_t limit)
     return KEY_IDLE_MS-elapsed<limit ? KEY_IDLE_MS-elapsed : limit;
 }
 
-static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,present_kind_t kind,bool fast)
+static bool present(mogo_canvas_t *c,ripple_request_t ripple,bool settings,present_kind_t kind,bool fast)
 {
     if (!c->dirty.w) return true;
     native_slider_stop();
@@ -186,7 +186,7 @@ static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,
      * every desired nibble for the driver's INIT/GC16 recovery. */
     if (!drain_required && !epd_panel_last_frame_succeeded()) {
         c->dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
-        direction=RIPPLE_OFF;
+        ripple=(ripple_request_t){0};
         fast=false;
         epd_wave_request_full();
     }
@@ -208,12 +208,12 @@ static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,
     if (columns) r=c->dirty;
     else if (!mogo_pack_gray4(c,window,MOGO_PIXELS/2,&r)) return false;
 #ifdef MOGO_TAB_TRACE
-    tab_meta((unsigned)(mogo_available()/1024),columns?1u:0u,(unsigned)direction,
+    tab_meta((unsigned)(mogo_available()/1024),columns?1u:0u,(unsigned)ripple.direction,
              fonts_source(FONT_SYSTEM)!=NULL,ui_zoom());
 #endif
     int right=r.x+r.w-1, bottom=r.y+r.h-1;
     rt_graphix_ops(lcd)->set_window(r.x,r.y,right,bottom);
-    epd_home_ripple_stage(direction);
+    epd_home_ripple_stage(ripple);
     const uint8_t *source=columns?c->bits:window;
     epd_home_columns_stage(columns?source:NULL);
     bool preparing=home_reader_scan_begin(c);
@@ -233,7 +233,7 @@ static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,
     if (clean) epd_display_stage_frame(NULL,0,EPD_FRAME_NORMAL);
     if (preparing) home_reader_scan_end();
     epd_home_columns_stage(NULL);
-    epd_home_ripple_stage(RIPPLE_OFF);
+    epd_home_ripple_stage((ripple_request_t){0});
     /* finish_request publishes the frame result before the SDK callback.
      * The driver owns warm reuse and serializes power-up with discharge. */
     drain_required=false;
@@ -282,20 +282,26 @@ static bool present_page(mogo_canvas_t *c,ripple_direction_t swipe,present_kind_
     bool whole=c->dirty.w==WIDTH && c->dirty.h==HEIGHT;
     int tab=scope.tab;
     if (scope.blocked || scope.capture || c->rotation || (tab==2 && !scope.detail)) tab=-1;
+    bool tab_change=shown_tab>=0 && tab>=0 && shown_tab!=tab;
     ripple_direction_t direction=RIPPLE_OFF;
     if (kind==PRESENT_READER_TURN && whole && !c->rotation) direction=swipe;
     else if (kind!=PRESENT_NIGHT_TURN && kind!=PRESENT_NIGHT_CLEAN && settings_home_ripple()) {
         if (gesture && (kind==PRESENT_SYSTEM || kind==PRESENT_PARTIAL)) {
             if (!c->rotation && !scope.blocked && !scope.capture && !scope.keys_top)
                 direction=gesture;
-        } else if (shown_tab>=0 && tab>=0) {
-            if (shown_tab!=tab) direction=RIPPLE_RTL;
-            else if (tab==3) direction=swipe;
-        }
+        } else if (tab_change) direction=RIPPLE_RTL;
+        else if (tab==3 && shown_tab==3) direction=swipe;
     }
     tab_mark(TT_SUBMIT);
     bool button_fast=kind==PRESENT_BUTTON && !whole && !c->rotation;
-    bool ok=present(c,direction,tab==3 && shown_tab==3,kind,button_fast);
+    /* The file hub and nested file lists share tab 2. Only the hub is a root. */
+    bool root_change=tab_change && (tab!=2 || scope.detail==1);
+    ripple_request_t ripple={
+        .direction=direction,
+        .shelf_exit=direction && root_change && shown_tab==1 && !scope.keys_top &&
+                    (kind==PRESENT_SYSTEM || kind==PRESENT_PARTIAL)
+    };
+    bool ok=present(c,ripple,tab==3 && shown_tab==3,kind,button_fast);
     tab_finish(tab,ok);
     shown_tab=ok?tab:-1;
     if (ok && (editing || (kind==PRESENT_KEY_SETTLE && !c->rotation && keyboard_cacheable(scope)))) {
