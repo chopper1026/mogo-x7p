@@ -43,11 +43,6 @@ static uint8_t quantize(uint8_t percent)
     return percent;
 }
 
-static bool valid_percent(uint8_t percent)
-{
-    return percent <= 100 && quantize(percent) == percent;
-}
-
 static void update_target(void)
 {
     if (!state.preference_valid || !state.committed_percent || state.suspended || window_expired())
@@ -57,15 +52,36 @@ static void update_target(void)
         (state.previewing ? state.preview_percent : state.committed_percent);
 }
 
-static bool device_read(rt_device_t device, uint8_t *percent)
+static bool device_read_q8(rt_device_t device, uint16_t *q8)
 {
-    return rt_device_read(device, 0, percent, 1) == 1 && valid_percent(*percent);
+    return rt_device_control(device, FRONTLIGHT_CTRL_GET_Q8, q8) == RT_EOK &&
+           *q8 <= FRONTLIGHT_Q8_MAX && (!*q8 || *q8 >= FRONTLIGHT_Q8_ONE / 2u);
 }
 
 /* Advance by successful samples, never by wall time since the tap. A busy
  * panel or a late first dispatch must not consume the entire transition.
  * The board already maps the perceptual percentage through its gamma LUT. */
 enum { FADE_STEPS = 32, FADE_DURATION_MS = 300 };
+
+/* Critically damped step response f(t) = 1 - (1+t)exp(-t). Sample
+ * round(32768*f(3*i/32)/f(3)) so the existing 300 ms power deadlines
+ * are exact. Restart from the last applied Q8 sample with zero velocity
+ * on reversal. No floating point or residual motion after a retarget. */
+static uint16_t fade_sample(uint16_t from, uint8_t to, unsigned step)
+{
+    static const uint16_t response[FADE_STEPS + 1] = {
+        0,169,635,1345,2249,3309,4489,5759,7093,8470,9872,
+        11282,12689,14081,15450,16789,18092,19355,20575,21750,22877,
+        23955,24985,25967,26901,27787,28627,29421,30172,30881,31548,32177,32768
+    };
+    uint32_t target = to * FRONTLIGHT_Q8_ONE;
+    if (!step || from == target) return from;
+    if (step >= FADE_STEPS) return (uint16_t)target;
+    uint32_t weight = response[step];
+    uint32_t q8 = (from * (32768u - weight) + target * weight + 16384u) >> 15;
+    /* The smallest live DAC value is 1. Only the final step may cut HWEN. */
+    return (uint16_t)(q8 < FRONTLIGHT_Q8_ONE / 2u ? FRONTLIGHT_Q8_ONE / 2u : q8);
+}
 
 /* First sample is immediate. Distribute rounding across the 31 gaps so
  * both the worker and UI fallback spend exactly 300 ms between samples. */
@@ -79,7 +95,8 @@ static unsigned fade_delay_ms(unsigned completed)
 static struct {
     rt_device_t device;
     bool active;
-    uint8_t from, to, step, last;
+    uint16_t from_q8, last_q8;
+    uint8_t to, step;
 } fade;
 
 #ifndef MOGO_HOST
@@ -100,16 +117,13 @@ static unsigned fade_step(void)
 {
     take_output();
     if (fade.active) {
-        unsigned i = ++fade.step;
-        unsigned level = (fade.from * (FADE_STEPS - i) + fade.to * i + FADE_STEPS/2) / FADE_STEPS;
-        /* Do not cut HWEN before the final sample at moonlight levels. */
-        if (!level && i < FADE_STEPS) level = 1;
-        uint8_t value = (uint8_t)level;
-        if (value != fade.last && rt_device_write(fade.device, 0, &value, 1) != 1)
+        uint16_t value = fade_sample(fade.from_q8, fade.to, ++fade.step);
+        if (value != fade.last_q8 &&
+            rt_device_control(fade.device, FRONTLIGHT_CTRL_SET_Q8, &value) != RT_EOK)
             fade.active = false; /* The UI re-reads the driver and retries. */
         else {
-            fade.last = value;
-            fade.active = value != fade.to;
+            fade.last_q8 = value;
+            fade.active = value != fade.to * FRONTLIGHT_Q8_ONE;
         }
     }
     unsigned delay = fade.active ? fade_delay_ms(fade.step) : 0;
@@ -140,18 +154,21 @@ static void start_worker(void)
 }
 #endif
 
-static bool ramp_pending(rt_device_t device, uint8_t actual, uint8_t target)
+static bool ramp_pending(rt_device_t device, uint16_t actual_q8, uint8_t target)
 {
-    if (actual == target || (!target && board_power_shutdown_low_battery())) {
+    if (actual_q8 == target * FRONTLIGHT_Q8_ONE || (!target && board_power_shutdown_low_battery())) {
         fade.active = false;
         return false;
     }
-    if (fade.active && fade.to == target && fade.last == actual) return true;
+    if (fade.active && fade.to == target && fade.last_q8 == actual_q8) return true;
     /* Normal slider motion while already lit remains direct. A slider that
      * crosses zero, including a transient preview, uses the same ramp. */
-    if (actual && target && !fade.active) return false;
+    if (actual_q8 && target && (!fade.active || (state.previewing && transient_preview))) {
+        fade.active = false;
+        return false;
+    }
     bool start = !fade.active;
-    fade.from = fade.last = actual;
+    fade.from_q8 = fade.last_q8 = actual_q8;
     fade.to = target;
     fade.step = 0;
     fade.device = device;
@@ -180,8 +197,8 @@ static bool access_locked(bool apply)
     state.hardware_status = FRONTLIGHT_HW_OPEN_ERROR;
     if (!fade.device && rt_device_open(device, RT_DEVICE_OFLAG_RDWR) != RT_EOK) return false;
 
-    uint8_t actual = 0;
-    bool read_ok = device_read(device, &actual);
+    uint16_t actual_q8 = 0;
+    bool read_ok = device_read_q8(device, &actual_q8);
     state.hardware_status = read_ok ? FRONTLIGHT_HW_READY : FRONTLIGHT_HW_READ_ERROR;
     bool mode_ok = true;
     frontlight_mode_t actual_mode = FRONTLIGHT_MIXED;
@@ -191,17 +208,18 @@ static bool access_locked(bool apply)
     frontlight_mode_t target_mode = state.previewing ? preview_mode : state.mode;
     if (apply && mode_ok && actual_mode != target_mode)
         mode_ok = rt_device_control(device, FRONTLIGHT_CTRL_SET_MODE, &target_mode) == RT_EOK;
-    bool ramp = apply && mode_ok && read_ok && ramp_pending(device, actual, state.desired_percent);
+    bool ramp = apply && mode_ok && read_ok && ramp_pending(device, actual_q8, state.desired_percent);
     if (apply && (!read_ok || !mode_ok)) fade.active = false;
-    if (apply && mode_ok && !ramp && (read_ok ? actual != state.desired_percent : state.suspended))
+    uint16_t target_q8 = state.desired_percent * FRONTLIGHT_Q8_ONE;
+    if (apply && mode_ok && !ramp && (read_ok ? actual_q8 != target_q8 : state.suspended))
     {
         uint8_t command = state.desired_percent;
         if (rt_device_write(device, 0, &command, 1) != 1)
             state.hardware_status = FRONTLIGHT_HW_WRITE_ERROR;
-        else if (!device_read(device, &actual))
+        else if (!device_read_q8(device, &actual_q8))
             state.hardware_status = FRONTLIGHT_HW_READ_ERROR;
         else
-            state.hardware_status = actual == state.desired_percent ?
+            state.hardware_status = actual_q8 == target_q8 ?
                 FRONTLIGHT_HW_READY : FRONTLIGHT_HW_MISMATCH;
     }
     if (!mode_ok) state.hardware_status = FRONTLIGHT_HW_WRITE_ERROR;
@@ -211,6 +229,7 @@ static bool access_locked(bool apply)
             state.hardware_status = FRONTLIGHT_HW_CLOSE_ERROR;
     }
     if (state.hardware_status != FRONTLIGHT_HW_READY) return false;
+    uint8_t actual = frontlight_percent_from_q8(actual_q8);
     /* The SDK SET_BRIGHTNESS message reopens lcdlight and wakes the LCD.
      * Do not queue stale intensities behind the finger or race a direct
      * panel scan (invisible to SDK GET_BUSY). Retry via frontlight_process. */

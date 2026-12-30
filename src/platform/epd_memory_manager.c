@@ -2262,7 +2262,8 @@ epd_memory_result_t epd_memory_try_change(const epd_memory_change_t *c)
     rt_base_t level = lock_manager_path(EPD_MEMORY_DIAG_ADMIT);
     descriptor_t *d = NULL;
     epd_memory_backend_snapshot_t *heap;
-    size_t delta, wanted[EPD_MEMORY_BACKEND_COUNT] = {0};
+    size_t delta, wanted[EPD_MEMORY_BACKEND_COUNT];
+    bool competing = false;
     epd_memory_result_t result = EPD_MEMORY_INVALID;
     epd_memory_rejection_reason_t reason = EPD_MEMORY_REJECT_CHANGE;
     bool inplace, live_credit;
@@ -2309,12 +2310,16 @@ epd_memory_result_t epd_memory_try_change(const epd_memory_change_t *c)
             if (!budget_room(d, c->backend, delta)) {
                 reason = EPD_MEMORY_REJECT_LIMIT; result = EPD_MEMORY_LIMIT; goto done;
             }
-            wanted[c->backend] = delta;
-            (void)now_locked();
-            /* Ordinary allocations are normal work; only explicit credits
-             * classify speculative work as nearby or optional. */
-            if (fairness_blocks(d, wanted, EPD_MEMORY_PRIORITY_NORMAL, UINT64_MAX, NULL)) {
-                reason = EPD_MEMORY_REJECT_FAIRNESS; result = EPD_MEMORY_WAITING; goto done;
+            /* The queue mask and the admission decision share this lock.
+             * Only a waiter for this heap can require aging or a bypass. */
+            competing = (manager.wait_backend_mask & (1u << c->backend)) != 0;
+            if (competing) {
+                memset(wanted, 0, sizeof(wanted));
+                wanted[c->backend] = delta;
+                (void)now_locked();
+                if (fairness_blocks(d, wanted, EPD_MEMORY_PRIORITY_NORMAL, UINT64_MAX, NULL)) {
+                    reason = EPD_MEMORY_REJECT_FAIRNESS; result = EPD_MEMORY_WAITING; goto done;
+                }
             }
         }
         /* Every standard hook preserves every other unconsumed reservation.
@@ -2323,7 +2328,7 @@ epd_memory_result_t epd_memory_try_change(const epd_memory_change_t *c)
             reason = EPD_MEMORY_REJECT_RESERVED; result = EPD_MEMORY_NO_CAPACITY; goto done;
         }
         if (live_credit) adjust(d, c->backend, UNUSED, delta, false);
-        else note_bypass(d, wanted, EPD_MEMORY_PRIORITY_NORMAL, UINT64_MAX, NULL);
+        else if (competing) note_bypass(d, wanted, EPD_MEMORY_PRIORITY_NORMAL, UINT64_MAX, NULL);
         adjust(d, c->backend, ALLOCATING, delta, true);
     }
     ++d->pending_calls; /* Pins even zero-byte/shrinking in-place changes. */

@@ -311,7 +311,9 @@ bool epd_operation_runtime_owner_drained(epd_memory_owner_t owner)
 void epd_operation_runtime_wake(void)
 {
     rt_base_t level = rt_hw_interrupt_disable();
-    bool ready = initialized;
+    /* The worker consumes this bit with OR | CLEAR. A wake after it has
+     * been consumed must still be delivered, even during a pump. */
+    bool ready = initialized && !(wake_event.set & RUNTIME_WAKE);
     rt_hw_interrupt_enable(level);
     if (ready) rt_event_send(&wake_event, RUNTIME_WAKE);
 }

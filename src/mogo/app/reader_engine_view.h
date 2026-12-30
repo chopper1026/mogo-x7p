@@ -64,9 +64,10 @@ typedef struct {
 #ifdef MOGO_TURN_TRACE
     edge_probe_t probe;
 #endif
-    struct reader_preview *preview, *recent[2];
-    re_chapter_view_t materialized, ahead, behind;
-    uint32_t ahead_index, behind_index;
+    struct reader_preview *preview, *recent[2], *lookahead;
+    re_chapter_view_t materialized, ahead, behind, lookahead_view;
+    uint32_t ahead_index, behind_index, lookahead_index;
+    bool lookahead_skip;
     re_img_cache_t images;
     re_nav_stack_t nav_stack;
     reader_engine_decode_fn decode;
@@ -187,6 +188,9 @@ void reader_engine_prepare_open(reader_engine_t *eng, const mogo_type_t *type,
 /* Pass zero outside the synchronous scan. Sample after reserving preview pixels. */
 bool reader_engine_warm_adjacent(reader_engine_t *eng, const mogo_type_t *type,
                                  const reader_format_t *fmt, int weight, bool backward, size_t before_scan);
+/* Idle only, after the immediate page has finished. Never initiate image I/O. */
+bool reader_engine_warm_lookahead(reader_engine_t *eng,const mogo_type_t *type,
+                                  const reader_format_t *fmt,int weight,bool backward);
 /* After a jump, finish the forward page first. Use spare idle time for the other side. */
 bool reader_engine_warm_seek_back(reader_engine_t *eng, const mogo_type_t *type,
                                   const reader_format_t *fmt, int weight);

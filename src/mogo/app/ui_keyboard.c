@@ -28,6 +28,16 @@ static size_t s_best_consume;
 static bool s_pressed, s_probe;
 static int s_probe_x, s_probe_y;
 static mogo_rect_t s_pressed_area, s_key_clip;
+enum { KEY_HINT_MS=140 };
+static struct {
+    mogo_rect_t key;
+    char label[8];
+    int top;
+    unsigned layout;
+    bool released;
+    uint32_t at;
+} s_hint;
+static char *s_probe_label;
 enum { CANDIDATE_PX=32, UI_LONG_PRESS_MS=500 };
 static bool ui_rect_hit(mogo_rect_t r,int x,int y) {
     return x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h;
@@ -64,6 +74,7 @@ static void refresh(void) {
 void ui_keyboard_end(void) {
     ui_keyboard_hold_cancel();
     s_pressed = s_probe = false;
+    memset(&s_hint,0,sizeof(s_hint));
     mogo_free(s_candidates); s_candidates = NULL; s_edit = NULL; ui_ime_release();
     memset(s_raw, 0, sizeof(s_raw)); memset(s_preferred, 0, sizeof(s_preferred));
     memset(s_notice, 0, sizeof(s_notice)); s_page = 0;
@@ -95,7 +106,19 @@ static bool commit(size_t index) {
 static bool same_rect(mogo_rect_t a, mogo_rect_t b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
 static void key_paint(painter_t *fb,mogo_rect_t r,const char *text,int px,bool dark,bool utility) {
     (void)px;
-    if (s_probe) { if (ui_rect_hit(r,s_probe_x,s_probe_y)) s_key_clip=r; return; }
+    if (s_probe) {
+        if (ui_rect_hit(r,s_probe_x,s_probe_y)) {
+            s_key_clip=r;
+            if (s_probe_label) {
+                /* Action keys can cover the last cells of a symbol row. */
+                size_t n=strlen(text);
+                if (!utility && n<sizeof(s_hint.label) && strcmp(text,"选词"))
+                    memcpy(s_probe_label,text,n+1);
+                else s_probe_label[0]=0;
+            }
+        }
+        return;
+    }
     bool pressed=s_pressed && same_rect(r,s_pressed_area);
     bool inverse=dark!=pressed;
     int w=utility?2:1;
@@ -257,6 +280,17 @@ void ui_keyboard_draw(painter_t *fb, int top) {
     key_paint(fb, rect(206, 430, 220, 72, top), s_raw[0] ? "选择" : "空格", 26, false, false);
     key_paint(fb, rect(434, 430, 92, 72, top), s_nine ? "中文" : s_chinese ? "中 / En" : "En / 中", 21, false, true);
     key_paint(fb, rect(534, 430, 126, 72, top), "确定", 28, true, false);
+    if (!s_probe && s_hint.layout && s_hint.layout==ui_keyboard_layout_id() && s_hint.top==top) {
+        mogo_rect_t key=s_hint.key;
+        int w=key.w>100?146:86,x=key.x+(key.w-w)/2,y=key.y-86;
+        if (x<18) x=18;
+        if (x+w>666) x=666-w;
+        rounded(*fb,x,y,w,80,16,0);
+        rounded(*fb,x+3,y+3,w-6,74,13,15);
+        ui_line_px(fb->c,x+w/2,y+40,w-12,64,w>100?40:50,s_hint.label,ALIGN_CENTER,0,15,UI_FIT);
+        int center=key.x+key.w/2;
+        for (int i=0;i<8;i++) box(*fb,center-8+i,y+80+i,16-2*i,1,0);
+    }
 }
 static void backspace(void) {
     size_t n = strlen(s_raw);
@@ -367,15 +401,51 @@ bool ui_keyboard_release(void) {
     if (!s_pressed) return false;
     s_pressed = false; return true;
 }
+static bool probe_key(int x,int y,int top,char *caption) {
+    if (!s_edit || x < 0 || y < 0) return false;
+    s_probe_label=caption;
+    s_probe = true; s_probe_x = x; s_probe_y = y; s_key_clip = (mogo_rect_t){0};
+    ui_keyboard_draw(NULL, top); s_probe = false;
+    s_probe_label=NULL;
+    return s_key_clip.w>0;
+}
 bool ui_keyboard_press(int x, int y, int top, int64_t now_ms) {
     ui_keyboard_release();
     ui_keyboard_hold_start(x, y, top, now_ms);
-    if (!s_edit || x < 0 || y < 0) return false;
-    s_probe = true; s_probe_x = x; s_probe_y = y; s_key_clip = (mogo_rect_t){0};
-    ui_keyboard_draw(NULL, top); s_probe = false;
-    if (!s_key_clip.w) return false;
+    if (!probe_key(x,y,top,NULL)) return false;
     s_pressed_area = s_key_clip; s_pressed = true;
     return true;
+}
+bool ui_keyboard_hint_press(int x,int y,int top) {
+    bool old=s_hint.layout!=0;
+    memset(&s_hint,0,sizeof(s_hint));
+    if (!s_edit || s_ascii || y<top+180 || y>=top+404 ||
+        !probe_key(x,y,top,s_hint.label) || !s_hint.label[0]) return old;
+    s_hint.layout=ui_keyboard_layout_id();
+    s_hint.top=top;
+    s_hint.key=s_key_clip;
+    return true;
+}
+bool ui_keyboard_hint_release(bool cancel,uint32_t now) {
+    if (!s_hint.layout) return false;
+    if (cancel || s_hint.layout!=ui_keyboard_layout_id()) {
+        memset(&s_hint,0,sizeof(s_hint));
+        return true;
+    }
+    if (!s_hint.released) { s_hint.at=now; s_hint.released=true; }
+    return false;
+}
+bool ui_keyboard_hint_expire(uint32_t now) {
+    if (!s_hint.layout) return false;
+    if (s_hint.layout==ui_keyboard_layout_id() &&
+        (!s_hint.released || now-s_hint.at<KEY_HINT_MS)) return false;
+    return ui_keyboard_hint_release(true,now);
+}
+uint32_t ui_keyboard_hint_delay(uint32_t now,uint32_t limit) {
+    if (!s_hint.layout || !s_hint.released) return limit;
+    uint32_t age=now-s_hint.at;
+    if (age>=KEY_HINT_MS) return 0;
+    return KEY_HINT_MS-age<limit?KEY_HINT_MS-age:limit;
 }
 void ui_keyboard_hold_cancel(void) { s_delete_hold = false; }
 void ui_keyboard_hold_start(int x, int y, int top, int64_t now_ms) {

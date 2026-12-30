@@ -97,6 +97,10 @@ void epd_wave_request_full(void) { refreshes++; full_queued=true; }
 uint32_t native_full_refresh_count(void) { return full_completed; }
 void native_open(native_page_t page) { opened_page=page; }
 static bool overlay;
+static bool keyboard_active;
+bool native_keyboard_ready(touch_scope_t s) {
+    return keyboard_active && s.keys_top>0 && s.layout && !s.password_visible;
+}
 static unsigned shots,lights,full_count;
 static bool wifi_online,bluetooth_on;
 bool native_bluetooth_enabled(void) { return bluetooth_on; }
@@ -176,6 +180,7 @@ font_result_t fonts_restore(const reader_face_t *face) {
 void fonts_scan(void) {}
 void fonts_close_list(void) {}
 void fonts_trim_masks(void) {}
+void fonts_reclaim_masks(size_t floor) { (void)floor; }
 void fonts_trim_index(void) {}
 bool fonts_warm_index(void) { return false; }
 bool fonts_resume_index(void) { return false; }
@@ -767,11 +772,17 @@ static void stats_and_paper(void) {
     assert(active->format_pending && menu_format(active)->font_px>50);
     tap(64,445); tap(475,1150); tap(546,544); assert(active->controls.panel==RC_REFRESH_SETTINGS);
     tap(340,780); assert(active->typography.current.turn_effect==te_saved);
-    /* Refresh tab no longer has row 5 ("Refresh now"). */
+    /* The area below the two refresh options must ignore taps. */
     {
         unsigned r0=refreshes;
         assert(rc_hit(RC_REFRESH_SETTINGS,340,900)==RC_NONE);
         tap(340,900);
+        const int x[] = {96, 342, 540};
+        for (unsigned i=0; i<sizeof x/sizeof *x; ++i) {
+            assert(rc_hit(RC_REFRESH_SETTINGS,x[i],950)==RC_NONE);
+            tap(x[i],950);
+        }
+        assert(active->typography.current.turn_effect==te_saved);
         assert(active->controls.panel==RC_REFRESH_SETTINGS && refreshes==r0);
     }
     /* Restore daytime & default font_px for subsequent tests, then exit to the opening view. */
@@ -1307,7 +1318,18 @@ static void shelf_regression(void) {
     tap(248,884); tap(248,1060); assert(!strcmp(s->prefix,"CQ") && s->visible==1);
     tap(516,800); assert(s->panel==SH_SEARCH && !strcmp(s->draft,"CQ"));
     tap(126,425); assert(!s->draft[0]);
+    keyboard_active=true;
+    unsigned before_hint=frames;
+    assert(ui_keyboard_hint_press(300,900,shelf_keyboard_top(s)));
+    home_keyboard_redraw();
+    home_process();
+    assert(frames==before_hint+1 && !ui_keyboard_pending() && !s->draft[0]);
+    assert(ui_keyboard_hint_release(true,now));
+    home_keyboard_redraw();
+    home_process();
+    assert(frames==before_hint+2 && !ui_keyboard_pending());
     tap(300,900);
+    keyboard_active=false;
     assert(ui_keyboard_pending()); tap(575,120);
     assert(s->panel==SH_SEARCH);
     tap(126,425); assert(!ui_keyboard_pending());

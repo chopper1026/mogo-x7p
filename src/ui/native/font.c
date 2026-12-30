@@ -220,6 +220,40 @@ void fonts_trim_masks(void) {
     measurements=NULL;
 }
 
+/* Keep the newest bytes of a ring, including padding. No glyph crosses a
+ * physical wrap. Rebase the surviving keys before shrinking the allocation. */
+static void shrink_masks(mask_cache_t **pool,unsigned keep) {
+    mask_cache_t *cache=*pool;
+    if (!cache || cache->capacity<=keep) return;
+    unsigned end=cache->cursor%cache->capacity;
+    if (cache->cursor>keep) {
+        unsigned cursor=keep;
+        if (end>=keep) {
+            memmove(cache->bytes,cache->bytes+end-keep,keep);
+        } else {
+            /* The newest prefix is in place. Bring the preceding tail
+             * directly after it so the new wrap stays between glyphs. */
+            memmove(cache->bytes+end,cache->bytes+cache->capacity-keep+end,keep-end);
+            cursor+=end;
+        }
+        for (unsigned i=0;i<(1u<<SET_BITS);i++) for (unsigned j=0;j<WAYS;j++) {
+            mask_entry_t *entry=&cache->set[i][j];
+            if (!entry->glyph.bitmap_size) continue;
+            if (cache->cursor-entry->position>keep) entry->glyph.bitmap_size=0;
+            else entry->position-=cache->cursor-cursor;
+        }
+        cache->cursor=cursor;
+    }
+    cache->capacity=keep;
+    *pool=mogo_realloc(cache,sizeof(*cache)+keep);
+    if (!*pool) mogo_free(cache);
+}
+
+void fonts_reclaim_masks(size_t floor) {
+    if (mogo_available()<floor) shrink_masks(&system_masks,SYSTEM_MASK_BYTES);
+    if (mogo_available()<floor) shrink_masks(&reader_masks,READER_MASK_BYTES);
+}
+
 static mask_entry_t *entries(mask_cache_t *cache,uint32_t cp,unsigned px) {
     return cache->set[((cp*2654435761u)^(px*2246822519u))>>(32-SET_BITS)];
 }
@@ -232,12 +266,16 @@ static mask_entry_t *lookup(mask_cache_t *cache,uint32_t cp,unsigned px,uint32_t
     return NULL;
 }
 #ifdef MOGO_HOST
+unsigned fonts_mask_capacity(bool reader) {
+    const mask_cache_t *cache=reader?reader_masks:system_masks;
+    return cache?cache->capacity:0;
+}
 bool fonts_chrome_cached(uint32_t cp,unsigned px) {
     const font_source_t *source=fonts_source(FONT_READER);
     return lookup(chrome_masks,cp,px,source?source->id.generation:0)!=NULL;
 }
 #endif
-#ifdef MOGO_ACPU_FONT
+#if defined(MOGO_ACPU_FONT) || defined(MOGO_HOST)
 bool fonts_reader_cached(uint32_t cp,unsigned px,uint32_t generation) {
     return lookup(reader_masks,cp,px,generation)!=NULL;
 }

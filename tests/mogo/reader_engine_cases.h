@@ -306,6 +306,58 @@ static void sparse_contents_regression(void) {
         assert(engine->page_index==(uint32_t)(102+dir) && pair_map->count);
         assert(reader_engine_seek_cached(engine,path,&src,pos,&type,NULL,0));
     }
+    /* Build an independent second view, interrupt or finish its replay, then
+     * compare the promoted frame and every selection coordinate with cold paint. */
+    uint8_t *cold_pixels=mogo_alloc(MOGO_PIXELS/2);
+    mogo_page_map_t *cold_map=mogo_calloc(1,sizeof(*cold_map));
+    assert(cold_pixels && cold_map);
+    for (unsigned origin=72;origin<=100;origin+=28)
+    for (int dir=-1;dir<=1;dir+=2) for (int complete=0;complete<=1;complete++) {
+        bool back=dir<0;
+        reader_engine_drop_preview(engine);
+        assert(reader_engine_goto_page(engine,path,&src,origin,&type,NULL,NULL));
+        assert(!reader_engine_warm_lookahead(engine,&type,NULL,0,back));
+        while (reader_engine_warm_adjacent(engine,&type,NULL,0,back,0)) {}
+        struct reader_preview *first=engine->preview;
+        mogo_host_available=2u*1024*1024;
+        assert(!reader_engine_warm_lookahead(engine,&type,NULL,0,back) && !engine->lookahead);
+        mogo_host_available=SIZE_MAX;
+        assert(reader_engine_warm_lookahead(engine,&type,NULL,0,back));
+        if (complete) while (reader_engine_warm_lookahead(engine,&type,NULL,0,back)) {}
+        struct reader_preview *second=engine->lookahead;
+        const re_page_t *predicted=engine->lookahead_view.page;
+        assert(second && engine->preview==first && engine->page_index==origin);
+        assert((predicted!=NULL)==(origin==100));
+        assert(reader_engine_step_page(engine,path,&src,dir,&type,NULL,NULL));
+        assert(reader_engine_use_preview(engine,&pair_canvas,0,NULL,0,pair_map));
+        assert(!engine->lookahead && !engine->lookahead_view.page && engine->preview==second);
+        assert((!predicted || engine->ahead.page==predicted) && engine->recent[0]==first);
+        assert(reader_engine_step_page(engine,path,&src,dir,&type,NULL,NULL));
+        assert(engine->materialized.page==predicted);
+        mogo_canvas_t cold_canvas;
+        assert(mogo_canvas_init(&cold_canvas,cold_pixels,MOGO_PIXELS/2));
+        assert(mogo_canvas_init(&pair_canvas,pair_pixels,MOGO_PIXELS/2));
+        memset(pair_map,0,sizeof(*pair_map));
+        memset(cold_map,0,sizeof(*cold_map));
+        assert(reader_engine_paint(engine,&cold_canvas,&type,NULL,false,cold_map));
+        assert(reader_engine_use_preview(engine,&pair_canvas,0,NULL,0,pair_map));
+        assert(!memcmp(cold_pixels,pair_pixels,MOGO_PIXELS/2) && !memcmp(cold_map,pair_map,sizeof(*pair_map)));
+        assert(engine->recent[1]==first);
+        while (reader_engine_warm_adjacent(engine,&type,NULL,0,back,0)) {}
+        assert(reader_engine_warm_lookahead(engine,&type,NULL,0,back));
+        if (complete) {
+            mogo_host_available=2u*1024u*1024u;
+            assert(reader_engine_reserve_space(engine) && !engine->lookahead && !engine->lookahead_view.page);
+            mogo_host_available=SIZE_MAX;
+            assert(!reader_engine_warm_lookahead(engine,&type,NULL,0,back) && !engine->lookahead);
+        }
+        assert(reader_engine_step_page(engine,path,&src,-dir,&type,NULL,NULL));
+        assert(!engine->lookahead && !engine->lookahead_view.page);
+        assert(reader_engine_use_preview(engine,&pair_canvas,0,NULL,0,pair_map) && engine->recent[0]==first);
+    }
+    mogo_free(cold_map);
+    mogo_free(cold_pixels);
+    puts("PASS two-page prediction, interruption, cold pixels/maps, reversal and pressure");
     mogo_free(pair_map);
     mogo_free(pair_pixels);
     assert(reader_engine_load(engine,path,&src,&target,&type,NULL,0,false));
@@ -852,7 +904,7 @@ static void reader_engine_alignment_regression(const char *root) {
     FILE *mf = fopen(multi_path, "wb");
     assert(mf);
     assert(fputs("第一章 起步\n", mf) >= 0);
-    for (int i = 0; i < 80; i++) assert(fputs("前章段落测试内容，用来填满多页以便回翻。\n", mf) >= 0);
+    for (int i = 0; i < 140; i++) assert(fputs("前章段落测试内容，用来填满多页以便回翻。\n", mf) >= 0);
     assert(fputs("第二章 续篇\n后章正文。\n", mf) >= 0);
     assert(!fclose(mf));
 
@@ -861,7 +913,7 @@ static void reader_engine_alignment_regression(const char *root) {
     h = active;
     assert(h->src.chapters == 2);
     unsigned ch0_pages = h->engine.page_count;
-    assert(ch0_pages >= 3);
+    assert(ch0_pages >= 5);
     /* The opening page must survive the first forward scan. */
     assert(h->engine.recent[0] && !h->engine.recent[1]);
     struct reader_preview *opened=h->engine.recent[0];
@@ -952,9 +1004,29 @@ static void reader_engine_alignment_regression(const char *root) {
     }
     assert(home_warm_reader());
     puts("PASS partial and complete page preview vs cold pixels, selection and source map");
+    /* Only confirmed same-direction turns justify the second bitmap. */
+    unsigned idle_steps=RE_PAINT_COMMAND_LIMIT;
+    while (home_warm_reader()) assert(--idle_steps);
+    assert(!h->consecutive_turns && !h->engine.lookahead);
+    turn(h,true); home_process();
+    while (home_warm_reader()) assert(--idle_steps);
+    assert(h->consecutive_turns==1 && !h->engine.lookahead);
+    fail_display=true;
+    turn(h,true); home_process();
+    assert(h->position_pending && h->consecutive_turns==1 && !home_warm_reader());
+    fail_display=false;
+    home_process();
+    assert(!h->position_pending && h->consecutive_turns==2);
+    unsigned confirmed_frames=frames;
+    mogo_position_t confirmed=h->book->progress.pos;
+    while (home_warm_reader()) assert(--idle_steps);
+    assert(h->engine.lookahead && h->engine.lookahead_index==4 && h->engine.page_index==2);
+    assert(frames==confirmed_frames && h->book->progress.pos.offset==confirmed.offset);
+    turn(h,false); home_process();
+    assert(h->consecutive_turns==1 && !h->engine.lookahead && h->engine.page_index==1);
     /* Jump straight to chapter 1 and clear history to prove true backward pagination. */
     jump(h, mogo_chapter_start(&h->src, 1)); home_process();
-    assert(h->engine.chapter_index == 1 && !h->engine.preview);
+    assert(h->engine.chapter_index == 1 && !h->engine.preview && !h->consecutive_turns);
     h->book->progress.depth = 0;
     turn(h, false); home_process();
     assert(h->engine.chapter_index == 0 && h->engine.page_index == ch0_pages - 1);

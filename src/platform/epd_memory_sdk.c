@@ -416,7 +416,8 @@ rt_err_t rt_memheap_owner_resolve(rt_uint32_t *owner)
 #ifdef RT_USING_THREAD_MEM_CONTEXT
     token = rt_thread_mem_context_get(RT_NULL);
 #endif
-    if (!epd_memory_owner_get(token, &snapshot)) {
+    /* The system descriptor is permanent. Other tokens can go stale. */
+    if (token != EPD_MEMORY_OWNER_SYSTEM && !epd_memory_owner_get(token, &snapshot)) {
         epd_memory_rejection_adapter(token, NULL, EPD_MEMORY_REJECT_CONTEXT);
         rt_hw_interrupt_enable(level);
         return -RT_ENOMEM;

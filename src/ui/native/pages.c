@@ -884,7 +884,7 @@ touch_scope_t native_touch_scope(void) {
         if (page==N_POWER) s.capture=true;
         if (page==N_SETTINGS) { s.tab=3; s.detail=settings_tab; s.session=storage_card_session(); }
         if (page==N_PREF_DETAIL) settings_detail_scope(&s);
-        if (page==N_PASSWORD) { s.keys_top=PREF_KEYS_Y; s.layout=ui_keyboard_layout_id(); }
+        if (page==N_PASSWORD) wifi_password_scope(&s);
         if (page==N_WALLPAPER)
             s.detail=(choosing+2*off_tab+4*wall_rot_open+8*ticket_gallery_open+16*(album_preview>=0)) |
                      ((uint32_t)wall_browse[off_tab?1:0]<<8);
@@ -948,6 +948,7 @@ static bool present_cover(native_face_t face,bool first_lock);
 
 static void switch_page(native_page_t next,bool lock_changed)
 {
+    ui_keyboard_hint_release(true,native_ms());
     if (page==N_UPGRADE && next!=N_UPGRADE) {
         if (upgrade_consent.release) epd_ota_pause_download();
         upgrade_consent=(upgrade_consent_t){0};
@@ -1100,7 +1101,7 @@ bool epd_lock_enter(void)
 }
 bool native_busy(void) {
     return page==N_POWER || page==N_RESET || tracking || toast || edge_feedback_pending() ||
-           native_input_pending() || home_reader_timing();
+           native_input_pending() || (home_reader_timing() && !home_reader_wait());
 }
 unsigned native_refresh_count(void) { return reader_full_pages; }
 bool native_refresh_cycle(void) {
@@ -1127,6 +1128,16 @@ bool native_wifi_connected(void) {
 }
 bool native_reader_clear(void) {
     return page==N_HOME_VIEW && !menu && !toast && !tracking && !*notice && !native_input_pending();
+}
+
+uint32_t native_reader_wait(void) {
+    if (page!=N_HOME_VIEW || edge_feedback_pending()) return 0;
+    uint32_t delay=home_reader_wait();
+    if (!delay) return 0;
+    unsigned timeout=ui_settings_lock_timeout_ms();
+    uint32_t idle=native_elapsed(activity);
+    if (timeout && idle>=timeout) return 1;
+    return timeout && timeout-idle<delay?timeout-idle:delay;
 }
 
 lock_face_t native_lock_sample(bool need_time)
@@ -2128,6 +2139,12 @@ static void power_touch(touch_event_t event,point_t p)
     if (!native_present_button(canvas)) native_redraw();
 }
 
+static void keyboard_redraw(void)
+{
+    if (page==N_HOME_VIEW) home_keyboard_redraw();
+    else dirty=true;
+}
+
 void native_touch(touch_event_t event,point_t p)
 {
     if (page==N_LOCK) return;
@@ -2138,6 +2155,10 @@ void native_touch(touch_event_t event,point_t p)
     }
     if (page==N_HOME_VIEW && home_reader_locked() && event!=N_CANCEL) return;
     activity=native_ms();
+    if (event==N_CANCEL || event==N_UP || (event==N_MOVE &&
+        (abs(origin.x-p.x)>RC_SLOP || abs(origin.y-p.y)>RC_SLOP))) {
+        if (ui_keyboard_hint_release(event!=N_UP,activity)) keyboard_redraw();
+    }
     if (event==N_DOWN) {
         home_reader_interrupt();
         if (toast && !dismiss()) return;
@@ -2162,6 +2183,11 @@ void native_touch(touch_event_t event,point_t p)
         }
         root_zone=!captured && page==N_HOME_VIEW && settings_gestures() &&
                   home_horizontal_zone(p)==HOME_ZONE_ROOT;
+        if (ui_keyboard_layout_id()) {
+            touch_scope_t scope=native_touch_scope();
+            if (native_keyboard_ready(scope) && ui_keyboard_hint_press(p.x,p.y,scope.keys_top))
+                keyboard_redraw();
+        }
     } else if (!tracking) return;
     if (drag.active) {
         drag.x=p.x;
@@ -2310,6 +2336,7 @@ static void remote_input(void) {
 void native_pages_process(void)
 {
     remote_input();
+    if (ui_keyboard_hint_expire(native_ms())) keyboard_redraw();
     if (page==N_RESET && !system_reset_blocks_apps()) {
         if (oobe_blocks_apps()) settings_start_oobe();
         else native_open(N_HOME_VIEW);

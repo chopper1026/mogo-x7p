@@ -85,7 +85,10 @@
 - [docs/development/assets/20261227-x7p-quick-tone/tone.png](assets/20261227-x7p-quick-tone/tone.png)
 - [docs/development/assets/20261227-x7p-reader-paper/tools.png](assets/20261227-x7p-reader-paper/tools.png)
 - [docs/development/assets/20261227-x7p-standby/standby.png](assets/20261227-x7p-standby/standby.png)
+- [docs/development/assets/20261230-x7p-interaction/](assets/20261230-x7p-interaction)（2 项）
+- [docs/development/assets/20261230-x7p-motion/](assets/20261230-x7p-motion)（4 项）
 - [docs/development/assets/20261230-x7p-settings-align/](assets/20261230-x7p-settings-align)（2 项）
+- [docs/development/assets/20261230-x7p-settle/drive.png](assets/20261230-x7p-settle/drive.png)
 - [docs/development/validation/figures/20261222-x7p-energy.png](validation/figures/20261222-x7p-energy.png)
 
 ## 验证与审查
@@ -214,7 +217,11 @@
 - [docs/development/validation/20261227-x7p-quick-tone.md](validation/20261227-x7p-quick-tone.md)
 - [docs/development/validation/20261227-x7p-reader-paper.md](validation/20261227-x7p-reader-paper.md)
 - [docs/development/validation/20261227-x7p-standby.md](validation/20261227-x7p-standby.md)
+- [docs/development/validation/20261230-x7p-interaction.md](validation/20261230-x7p-interaction.md)
+- [docs/development/validation/20261230-x7p-motion.md](validation/20261230-x7p-motion.md)
+- [docs/development/validation/20261230-x7p-response.md](validation/20261230-x7p-response.md)
 - [docs/development/validation/20261230-x7p-settings-align.md](validation/20261230-x7p-settings-align.md)
+- [docs/development/validation/20261230-x7p-settle.md](validation/20261230-x7p-settle.md)
 
 ## 变更与历程
 
@@ -345,4 +352,8 @@
 - [docs/development/changes/20261227-x7p-reader-paper.md](changes/20261227-x7p-reader-paper.md)
 - [docs/development/changes/20261227-x7p-standby.md](changes/20261227-x7p-standby.md)
 - [docs/development/changes/20261228-x7p-beta5.md](changes/20261228-x7p-beta5.md)
+- [docs/development/changes/20261230-x7p-interaction.md](changes/20261230-x7p-interaction.md)
+- [docs/development/changes/20261230-x7p-motion.md](changes/20261230-x7p-motion.md)
+- [docs/development/changes/20261230-x7p-response.md](changes/20261230-x7p-response.md)
 - [docs/development/changes/20261230-x7p-settings-align.md](changes/20261230-x7p-settings-align.md)
+- [docs/development/changes/20261230-x7p-settle.md](changes/20261230-x7p-settle.md)

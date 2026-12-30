@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "mogo_native.h"
 #include "font_library.h"
+#include "font_source.h"
 #include "app/reader_controls.h"
 #include "app/ui_text.h"
 #include "app/reader_input.h"
@@ -1129,6 +1130,50 @@ static void shelf_preview(const char *name) {
     assert(!fclose(file));
 }
 
+static void test_key_hints(shelf_t *s) {
+    const int top=shelf_keyboard_top(s);
+    const painter_t p={&c,glyph};
+    const uint32_t now=UINT32_MAX-60;
+    assert(top>0 && !ui_keyboard_pending());
+    memcpy(window,pixels,sizeof pixels);
+    assert(!ui_keyboard_hint_press(150,top+210,top)); /* 选词 */
+    assert(ui_keyboard_hint_press(150,top+370,top));  /* PQRS */
+    assert(!ui_keyboard_hint_expire(now) && ui_keyboard_hint_delay(now,900)==900);
+    shelf_draw(p,s,true,false);
+    assert(memcmp(window,pixels,sizeof pixels));
+    shelf_preview("keyboard_t9");
+    assert(!ui_keyboard_hint_release(false,now));
+    assert(ui_keyboard_hint_delay(now+100,900)==40);
+    assert(!ui_keyboard_hint_expire(now+139) && ui_keyboard_hint_expire(now+140));
+    shelf_draw(p,s,true,false);
+    assert(!memcmp(window,pixels,sizeof pixels) && !ui_keyboard_pending());
+    assert(ui_keyboard_tap(200,top+15,top,0)==UI_KEYBOARD_CHANGED);
+    assert(ui_keyboard_tap(480,top+460,top,0)==UI_KEYBOARD_CHANGED);
+    shelf_draw(p,s,true,false);
+    memcpy(window,pixels,sizeof pixels);
+    assert(ui_keyboard_hint_press(50,top+210,top));
+    shelf_draw(p,s,true,false);
+    shelf_preview("keyboard_q");
+    assert(!ui_keyboard_hint_release(false,200));
+    assert(ui_keyboard_hint_press(620,top+210,top));
+    assert(!ui_keyboard_hint_expire(500));
+    shelf_draw(p,s,true,false);
+    shelf_preview("keyboard_p");
+    assert(ui_keyboard_hint_release(true,501));
+    shelf_draw(p,s,true,false);
+    assert(!memcmp(window,pixels,sizeof pixels) && !strcmp(s->draft,"夜航西飞"));
+    assert(!ui_keyboard_hint_press(610,top+365,top));
+    assert(ui_keyboard_tap(65,top+370,top,0)==UI_KEYBOARD_CHANGED);
+    assert(ui_keyboard_hint_press(50,top+210,top));
+    assert(ui_keyboard_tap(50,top+210,top,0)==UI_KEYBOARD_CHANGED);
+    assert(!strcmp(s->draft,"夜航西飞Q"));
+    ui_keyboard_begin(&s->edit,true);
+    assert(!ui_keyboard_hint_press(50,top+210,top) && ui_keyboard_hint_delay(0,900)==900);
+    ui_keyboard_hold_start(610,top+365,top,0);
+    assert(ui_keyboard_hold_tick(true,610,top+365,1500)==UI_KEYBOARD_CHANGED);
+    assert(!strcmp(s->draft,"夜航西飞"));
+}
+
 static void test_shelf(void) {
     book_shelf_entry_t items[9]={0};
     const char *names[]={"山海经","重庆往事：长书名测试","The Moon","夜航西飞","长安十二时辰","故乡","朝花夕拾","边城","大地之上"};
@@ -1219,6 +1264,7 @@ static void test_shelf(void) {
             if (!lang) {
                 static const char *const names_p[]={"books","folders","initials","search","detail","confirm","bulk"};
                 shelf_preview(names_p[i]);
+                if (s.panel==SH_SEARCH) test_key_hints(&s);
                 if (!i) themed_tab(1,0);
             }
             if (s.panel==SH_SEARCH) ui_keyboard_end();
@@ -1502,14 +1548,50 @@ static void test_mask_reuse(void) {
     memset(pixels,255,sizeof pixels);
     assert(ui_text_glyph(&c,20,20,0x58a8,28,0,15,true,NULL)==cw);
     assert(!memcmp(window,pixels,sizeof pixels));
-    puts("PASS native glyph reuse, system metrics, spaces, inverse ink and mask eviction");
+    /* Both large pools can shed space while the reader is idle. Exercise
+     * compaction before wrap, after wrap, and after overwriting old masks. */
+    extern unsigned fonts_mask_capacity(bool reader);
+    extern bool fonts_reader_cached(uint32_t cp,unsigned px,uint32_t generation);
+    for (unsigned pass=0;pass<3;pass++) {
+        fonts_trim_masks();
+        ui_text_glyph(&c,20,20,0x58a8,28,0,15,true,NULL);
+        for (unsigned i=0;i<pass*500;i++) {
+            ui_text_glyph_styled(&c,0,0,0x4e00+i,48,0,15,true,0,0,NULL);
+            ui_text_glyph_styled(&c,0,0,0x4e00+i,39,0,15,false,0,0,NULL);
+        }
+        for (int after=0;after<=1;after++) {
+            memset(pixels,255,sizeof pixels);
+            for (unsigned i=0;i<40;i++) {
+                int x=20+64*(i%10), y=120+150*(i/10);
+                ui_text_glyph_styled(&c,x,y,0x5800+i,48,0,15,true,0,0,NULL);
+                ui_text_glyph_styled(&c,x,y+60,0x5800+i,39,0,15,false,0,0,NULL);
+            }
+            ui_text_glyph_styled(&c,100,90,0x58a8,48,0,15,true,0,0,NULL);
+            if (after) { assert(!memcmp(window,pixels,sizeof pixels)); break; }
+            const font_source_t *src=fonts_source(FONT_READER);
+            uint32_t generation=src?src->id.generation:0;
+            assert(fonts_reader_cached(0x58a8,48,generation));
+            memcpy(window,pixels,sizeof pixels);
+            fonts_reclaim_masks(2u*1024*1024);
+            assert(fonts_mask_capacity(true)==640u*1024 && fonts_mask_capacity(false)==384u*1024);
+            mogo_host_available=2u*1024*1024-1;
+            fonts_reclaim_masks(2u*1024*1024);
+            mogo_host_available=SIZE_MAX;
+            assert(fonts_mask_capacity(true)==256u*1024 && fonts_mask_capacity(false)==96u*1024);
+            assert(fonts_chrome_cached(0x58a8,28) && fonts_reader_cached(0x58a8,48,generation));
+            assert(!fonts_reader_cached(0x58a8,48,generation+1));
+        }
+    }
+    puts("PASS native glyph reuse, mask ring compaction, hot glyphs, chrome and generations");
 }
 
 void test_transfer(mogo_canvas_t *);
 void test_settings(mogo_canvas_t *);
+void epic_scale_cases(void);
 int main(int argc,char **argv)
 {
     assert(argc==3);
+    epic_scale_cases();
     test_pack();
     test_patterns();
     FILE *f=fopen(argv[1],"rb");

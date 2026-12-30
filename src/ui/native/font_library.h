@@ -13,6 +13,7 @@ void fonts_init(void);
 void fonts_release(void);
 void fonts_end_frame(void);
 void fonts_trim_masks(void);
+void fonts_reclaim_masks(size_t floor);
 void fonts_trim_index(void);
 bool fonts_warm_index(void); /* UI idle only, under the storage lock. */
 bool fonts_resume_index(void); /* Same lock, no new index allocation. */

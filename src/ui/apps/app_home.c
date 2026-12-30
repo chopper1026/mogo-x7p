@@ -155,6 +155,7 @@ typedef struct {
     bool closing,primed_recent;
     reopen_t reopen;
     bool replay_turn,admit_turn,replay_frame,reverse_edge;
+    uint8_t consecutive_turns;
     uint32_t turn_started;
     uint32_t last_input,settings_attempt,days_attempt,stats_flushed_at;
     uint8_t idle_save_stage;
@@ -1855,6 +1856,9 @@ static void submit(home_t *h) {
             p->history[p->depth++]=p->pos;
         }
         bool turn=book->turn_pending;
+        if (!turn || pos.chapter!=p->pos.chapter) h->consecutive_turns=0;
+        else if (h->consecutive_turns && h->reverse_edge==h->backward) h->consecutive_turns=2;
+        else h->consecutive_turns=1;
         h->reverse_edge=turn && h->backward;
         if (turn && h->admit_turn) {
             bool adjacent=h->backward ?
@@ -2014,9 +2018,14 @@ static void paint(home_t *h,bool background) {
                  (h->view==DASHBOARD && h->weather.editing) ||
                  (library(h) && shelf_keyboard_top(&h->shelf)>0) ||
                  (h->view==SHELF && h->files && !h->hub && fm_keyboard_top(&h->fm)>0);
-    if (editing && !h->prior_frame && mogo_available()>MOGO_PIXELS)
+    /* The panel already holds the accepted frame for stable keyboard
+     * input. Retain the separate snapshot for deferred background redraws,
+     * selection handles and all non-keyboard cases. */
+    bool key_frame=!background && !h->paused && !h->c.rotation && !h->display_failed &&
+                   (editing || h->annotation.mode==AN_EDITOR) && native_keyboard_ready(home_touch_scope());
+    if (editing && !key_frame && !h->prior_frame && mogo_available()>MOGO_PIXELS)
         h->prior_frame=mogo_alloc(MOGO_PIXELS/2);
-    bool compare=h->prior_frame && !h->display_failed && !h->c.dirty.w && !h->position_pending;
+    bool compare=!key_frame && h->prior_frame && !h->display_failed && !h->c.dirty.w && !h->position_pending;
     bool adjust=reading && h->annotation.mode==AN_ADJUST && !h->selecting && h->prior_frame;
     if (compare) memcpy(h->prior_frame,h->c.bits,MOGO_PIXELS/2);
     if (reading && h->annotation.mode==AN_EDITOR) {
@@ -2871,7 +2880,7 @@ static void row_action(home_t *h,unsigned row) {
         if (row==RC_CUSTOM) { s->draft=prefs; s->grid_pick=0; s->panel=RC_GRID; }
         else persist(h,prefs);
     } else if (s->panel==RC_AUTO) {
-        if (!row) s->timer=(rc_timer_t){.active=!s->timer.active};
+        if (!row) s->timer=(rc_timer_t){.active=!s->timer.active,.interacted=native_ms()};
         else if (rc_interval(row-1)) {
             rc_input_t next=s->input;
             next.seconds=rc_interval(row-1);
@@ -4217,7 +4226,10 @@ static void reserve_reader_space(home_t *h) {
     if (!reader_engine_reserve_space(&h->engine)) theme_header_clear(&h->headers);
     /* Page and boundary previews can normally use everything above the
      * engine's 2 MiB reserve. Do not throw away the index on every preview. */
-    if (mogo_available()<2u*1024*1024) fonts_trim_index();
+    if (mogo_available()<2u*1024*1024) {
+        fonts_reclaim_masks(2u*1024*1024);
+        if (mogo_available()<2u*1024*1024) fonts_trim_index();
+    }
 }
 
 bool home_reader_scan_begin(mogo_canvas_t *canvas) {
@@ -4527,6 +4539,13 @@ bool home_warm_reader(void) {
     }
     if (!more && !native_input_pending() && native_elapsed(start)<12)
         more=warm_local_art(h,h->reverse_edge,false,start);
+    if (!more && h->consecutive_turns>=2 && !native_background_busy()) {
+        while (budget && native_elapsed(start)<12 && !neighbor_interrupted(h)) {
+            more=reader_engine_warm_lookahead(&h->engine,&type,&h->typography.current,weight,h->reverse_edge);
+            if (!more) break;
+            --budget;
+        }
+    }
     if (!more && re_chapter_pending(&h->engine.chapter) && native_elapsed(start)<12 &&
         !neighbor_interrupted(h) && mogo_available()>2u*1024u*1024u) {
         more=reader_engine_paginate(&h->engine,&type,&h->typography.current,4,neighbor_interrupted,h);
@@ -4561,10 +4580,34 @@ bool home_reader_hold(int key) {
         home()->controls.input.keys[key-2][RC_HOLD]!=RC_NONE;
 }
 void home_reader_interrupt(void) {
-    if (home()) home()->controls.timer.armed=false;
+    if (home()) {
+        home()->controls.timer.armed=false;
+        home()->controls.timer.interacted=native_ms();
+    }
 }
 bool home_reader_timing(void) {
     return home_reader_active() && home()->controls.timer.armed;
+}
+uint32_t home_reader_wait(void) {
+    home_t *h=home();
+    if (!home_reader_timing() || !native_reader_clear() || native_background_busy() ||
+        h->dirty || h->display_failed || h->failed || h->pressed || h->action ||
+        h->position_pending || h->controls.panel!=RC_BODY || !h->available ||
+        h->engine.note_open || h->selection.active || h->show_entry || h->annotation.mode!=AN_NONE)
+        return 0;
+    rc_timer_t *timer=&h->controls.timer;
+    uint32_t now=native_ms(),idle=now-timer->interacted;
+    if (idle>=RC_UNATTENDED_MS || now-timer->last>1000) return 1;
+    uint32_t delay=rc_turn_delay(timer,h->controls.input.seconds,now);
+    if (delay>RC_UNATTENDED_MS-idle) delay=RC_UNATTENDED_MS-idle;
+    /* reading_tick discards gaps over five seconds. Leave headroom for
+     * wakeup and service work, and never extend an earlier deadline. */
+    return !delay?1:delay>4000?4000:delay;
+}
+void home_reader_waited(uint32_t elapsed) {
+    /* Only the actual, bounded power wait is expected silence. Keep
+     * rc_due's stall detection for all UI and service work around it. */
+    if (home_reader_timing()) home()->controls.timer.last+=elapsed;
 }
 bool home_reader_gesture(int key,unsigned gesture) {
     if (!home_reader_active() || key<2 || key>3 || (gesture!=RC_SINGLE && gesture!=RC_HOLD)) return false;
@@ -5144,6 +5187,10 @@ void home_resume(void) {
     home_t *h=home();
     if (h) { reader_pages_clear(&h->pages); h->paused=false; h->partial_frame=false; h->scan=true; h->dirty=true; }
 }
+void home_keyboard_redraw(void) {
+    home_t *h=home();
+    if (h && !h->paused && home_touch_scope().keys_top) h->dirty=true;
+}
 bool home_frame_ready(void) {
     home_t *h=home();
     return h && h->view!=READ_SYNC && h->submitted && !h->display_failed && !h->paused && !h->dirty &&
@@ -5396,7 +5443,14 @@ void home_process(void) {
             hl_retry(&h->highlights,h->book);
             storage_unlock();
         }
-        if (input) h->last_input=now;
+        if (input) {
+            h->last_input=now;
+            s->timer.interacted=now;
+        }
+        if (s->timer.active && now-s->timer.interacted>=RC_UNATTENDED_MS) {
+            s->timer=(rc_timer_t){0};
+            native_notice(TR("30 分钟无操作，自动翻页已停止","Auto turn stopped after 30 min idle"));
+        }
         bool body=s->panel==RC_BODY && !h->show_entry && !h->selection.active && !h->position_pending && h->available;
         if (rc_due(&s->timer,s->input.seconds,now,body && !input && !h->dirty && !h->failed &&
                    h->annotation.mode==AN_NONE && !h->display_failed && native_reader_clear())) {

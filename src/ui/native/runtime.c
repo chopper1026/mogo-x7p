@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "mogo_native.h"
+#include "app/ui_keyboard.h"
 #include "tab_trace.h"
 #include "touch_trace.h"
 #include "services/device_log.h"
@@ -178,6 +179,8 @@ int mogo_main(void)
                 if (!edge_feedback_step()) {
                     if (!board_power_pending()) {
                         native_pages_process();
+                        if (!board_power_pending() && !epd_power_transitioning() &&
+                            !native_keyboard_settle(canvas)) native_redraw();
                         if (edge_feedback_pending() && !native_present_partial(canvas)) native_redraw();
                     }
                     native_gesture_swipe(0);
@@ -219,7 +222,9 @@ int mogo_main(void)
         epd_resource_runtime_ui(8);
         epd_power_process();
         tab_stall_stop(SERVICES,end_t0);
-        uint32_t delay=epd_power_display_parked()?UINT32_MAX:native_input_delay(warming?1:250);
+        bool parked=epd_power_display_parked();
+        uint32_t reader_wait=parked || warming?0:native_reader_wait();
+        uint32_t delay=parked?UINT32_MAX:native_input_delay(warming?1:reader_wait?reader_wait:250);
         if (edge_feedback_pending()) {
             if (board_power_pending() || epd_power_transitioning() || epd_power_sleeping() ||
                 storage_release_requested() || storage_changing()) {
@@ -228,8 +233,19 @@ int mogo_main(void)
             } else delay=edge_feedback_delay(delay);
         }
         if (light) delay=frontlight_next_delay(delay);
+        if (!parked && !board_power_pending() && !epd_power_transitioning() &&
+            !epd_power_sleeping() && !storage_release_requested() && !storage_changing()) {
+            delay=ui_keyboard_hint_delay(native_ms(),delay);
+            delay=native_keyboard_delay(delay);
+        }
         uint32_t wait_t0=tab_stall_start();
-        epd_power_wait(epd_power_next_delay(app_service_ui_delay(delay)));
+        delay=epd_power_next_delay(app_service_ui_delay(delay));
+        uint32_t before_wait=reader_wait?native_ms():0;
+        epd_power_wait(delay);
+        if (reader_wait) {
+            uint32_t slept=native_elapsed(before_wait);
+            if (slept<=delay+100u) home_reader_waited(slept);
+        }
         tab_stall_stop(WAIT,wait_t0);
     }
 }

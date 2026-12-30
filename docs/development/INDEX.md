@@ -5,6 +5,10 @@
 | 目标硬件、模块边界、工具链和构建入口 | [项目架构](ARCHITECTURE.md) |
 | 当前能力、实现状态和验收证据 | [功能全景](FEATURES.md) |
 | 提交标题、分类顺序和验证要求 | [提交规范](COMMIT_CONVENTION.md) |
+| X7pro 大图缩放与按页翻页 | [变更与试验撤回](changes/20261230-x7p-motion.md) · [按页翻页回归](validation/20261230-x7p-motion.md#恢复按页翻页) · [图片缩放对照](validation/20261230-x7p-motion.md#图片缩放) · [阅读翻页与图片缩放](ARCHITECTURE.md#阅读翻页与图片缩放) |
+| X7pro 松手时旧轮廓闪现 | [收尾修复](changes/20261230-x7p-settle.md) · [键盘和亮度条的逐相位对照](validation/20261230-x7p-settle.md) |
+| X7pro 前光、连续输入与快刷恢复 | [第三、四阶段变更](changes/20261230-x7p-interaction.md) · [前光曲线、键盘预览与回归](validation/20261230-x7p-interaction.md) · [快刷与灰阶恢复](ARCHITECTURE.md#连续输入与灰阶恢复) |
+| X7pro 快刷、触摸和连续阅读优化 | [原厂提交与取舍](changes/20261230-x7p-response.md) · [主机回归、工程包与实机首帧](validation/20261230-x7p-response.md) · [实现边界](ARCHITECTURE.md#快刷触摸与内存调度) |
 | X7pro 设置页图标对齐 | [变更](changes/20261230-x7p-settings-align.md) · [四页预览与像素对照](validation/20261230-x7p-settings-align.md) · [布局与命中](ARCHITECTURE.md#设置主页与个人资料) |
 | X7pro 0.1.1-beta.5 | [更新日志与验证范围](changes/20261228-x7p-beta5.md) · [发布流程](validation/20261225-x7p-beta.md) |
 | X7pro 系统升级与 DFU 升级页重设计 | [变更](changes/20261227-x7p-ota-ui.md) · [画面与验证](validation/20261227-x7p-ota-ui.md) · [升级与恢复](ARCHITECTURE.md#升级与恢复) |

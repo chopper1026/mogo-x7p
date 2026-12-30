@@ -72,6 +72,14 @@ void epd_wave_request_full(void)
     rt_hw_interrupt_enable(level);
 }
 
+bool epd_wave_direct_blocked(void)
+{
+    rt_base_t level = rt_hw_interrupt_disable();
+    bool pending = forced || manual >= 0 || count != 0u;
+    rt_hw_interrupt_enable(level);
+    return pending;
+}
+
 void epd_wave_submit_frame(EpdDrawMode mode)
 {
     rt_base_t level = rt_hw_interrupt_disable();

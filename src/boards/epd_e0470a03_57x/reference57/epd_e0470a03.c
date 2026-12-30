@@ -58,7 +58,12 @@
 #define EPD_STATS_PIPE 34
 #define PIPE_EPOCHS 120u
 #define PIPE_MAX_SUBFRAMES 1000u
-#define PIPE_IDLE_SUBFRAMES 90u /* < PIPE_EPOCHS so idle watchdog always retires before epoch wrap */
+#define PIPE_IDLE_SUBFRAMES 40u
+#define PIPE_SWEEP_SUBFRAMES 24u
+/* Coldest profile + birth guard, one sweep interval, then an idle timeout
+ * must all fit before an old transition could fire again. */
+_Static_assert(18u + 6u + 5u + PIPE_SWEEP_SUBFRAMES + PIPE_IDLE_SUBFRAMES < PIPE_EPOCHS,
+               "pipe retirement before wrap");
 #define EPD_DEPOL_THRESHOLD_DEFAULT 16u
 #define EPD_POLISH_HALF_DEFAULT 0u /* 0 = auto vendor GC16 0xFF zero-DC polish (18B/18W @ 21-38C) */
 #define PIPE_SHADOW_BANDS (PANEL_WIDTH / 32u)
@@ -226,6 +231,10 @@ static LCDC_HandleTypeDef *active_lcdc;
 static LCDC_HandleTypeDef *panel_lcdc;
 static volatile bool pipe_active, pipe_stop_req, pipe_abort_req, pipe_closing, pipe_polish_after, pipe_failed;
 static volatile uint32_t pipe_subframe, pipe_active_until, pipe_last_commit_sf, pipe_ingest_busy;
+static struct rt_semaphore pipe_vsync;
+static bool pipe_vsync_ready, pipe_committed;
+static volatile bool pipe_waiting;
+static uint32_t pipe_sweep_sf;
 static uint32_t pipe_retire_cursor, pipe_last_retire_sf, pipe_batch_birth_sf, pipe_batch_birth_e;
 static uint8_t pipe_drive_b, pipe_drive_w, pipe_pre_b;
 static bool pipe_batch_open, pipe_exited_lp, pipe_pm_held;
@@ -246,7 +255,7 @@ static uint8_t *fast_erased_mask;
 static rt_device_t prepared_lcd;
 ALIGN(4) static uint16_t prepared_token;
 static volatile bool prepared_busy, prepared_in_flight, bench_active;
-static bool pairs_ready, fast_polish_pending;
+static bool pairs_ready, fast_polish_pending, pipe_settle_pending;
 static volatile bool clear_polish_req;
 static bool fast_polish_enabled = true;
 static uint8_t polish_slot;
@@ -812,6 +821,19 @@ static void clear_fast_polish(void)
     fast_polish_pending = false;
 }
 
+/* A fast backspace followed by retyping can undo every white target.
+ * Do not promote an empty mask to a longer GL16 scan. */
+static void pipe_prune_erases(void)
+{
+    if (!fast_polish_pending || !fast_erased_mask) return;
+    unsigned next = 0, offset, length;
+    while (epd_gray_next_span(&fast_polish_dirty, &next, &offset, &length))
+        for (unsigned i = offset / 8u; i < (offset + length) / 8u; ++i)
+            if (fast_erased_mask[i]) return;
+    memset(&fast_polish_dirty, 0, sizeof(fast_polish_dirty));
+    fast_polish_pending = false;
+}
+
 static EPD_GRAY_HOT unsigned apply_fast_polish(uint8_t slot)
 {
     if (!fast_polish_pending || !fast_erased_mask || !slot) return 0u;
@@ -926,6 +948,8 @@ static EPD_GRAY_HOT void apply_polish_lut_override(uint32_t *target_lut, uint32_
 static EPD_GRAY_HOT void commit_pixels(void)
 {
     int mode = ref57_wave_get_selected_mode();
+    if (mode != EPD_WAVE_A2_ULTRA && mode != EPD_WAVE_DU_FAST)
+        pipe_settle_pending = false;
     bool record_fast = fast_polish_enabled && fast_erased_mask && !app_lut_active &&
                        (mode == EPD_WAVE_A2_ULTRA || mode == EPD_WAVE_DU_FAST);
     unsigned next = 0, offset, length;
@@ -997,22 +1021,51 @@ static EPD_GRAY_HOT uint8_t pipe_encode_idx(uint32_t idx)
 static EPD_GRAY_HOT uint8_t pipe_encode_b(uint32_t e) { return pipe_encode_idx(e); }
 static EPD_GRAY_HOT uint8_t pipe_encode_w(uint32_t e) { return pipe_encode_idx(PIPE_EPOCHS + e); }
 
+/* A symmetric keyboard drive can use all 120 epochs for each polarity.
+ * Bipolar profiles with pre-black pair consecutive codes instead: an
+ * even birth for the calibrated drive, an odd code for a short reversal. */
+static inline bool pipe_symmetric(void)
+{
+    return !pipe_pre_b && pipe_drive_b == pipe_drive_w;
+}
+
+static EPD_GRAY_HOT uint32_t pipe_short_drive(void)
+{
+    return (pipe_drive_b + 1u) / 2u;
+}
+
 static EPD_GRAY_HOT void pipe_fill_lut(uint32_t cur_sf)
 {
     uint32_t cur_e = cur_sf % PIPE_EPOCHS;
     for (unsigned i = 0; i < 256u; ++i) lut[i] = 0xff000000u;
     uint32_t b_len = pipe_drive_b;
     uint32_t w_len = pipe_drive_w;
+    if (pipe_symmetric())
+    {
+        for (uint32_t age = 0; age < b_len; ++age)
+        {
+            uint32_t e = (cur_e + PIPE_EPOCHS - age) % PIPE_EPOCHS;
+            lut[pipe_encode_b(e)] = 0xff000001u;
+            lut[pipe_encode_w(e)] = 0xff000002u;
+        }
+        return;
+    }
     uint32_t pre = pipe_pre_b;
-    for (uint32_t age = 0; age < b_len; ++age)
+    for (uint32_t age = cur_e & 1u; age < b_len; age += 2u)
     {
         uint32_t e = (cur_e + PIPE_EPOCHS - age) % PIPE_EPOCHS;
         lut[pipe_encode_b(e)] = 0xff000001u;
     }
-    for (uint32_t age = 0; age < pre + w_len; ++age)
+    for (uint32_t age = cur_e & 1u; age < pre + w_len; age += 2u)
     {
         uint32_t e = (cur_e + PIPE_EPOCHS - age) % PIPE_EPOCHS;
         lut[pipe_encode_w(e)] = (age < pre) ? 0xff000001u : 0xff000002u;
+    }
+    for (uint32_t age = cur_e & 1u; age < pipe_short_drive(); age += 2u)
+    {
+        uint32_t e = (cur_e + PIPE_EPOCHS - age) % PIPE_EPOCHS;
+        lut[pipe_encode_b(e + 1u)] = 0xff000001u;
+        lut[pipe_encode_w(e + 1u)] = 0xff000002u;
     }
 }
 
@@ -1024,7 +1077,7 @@ static EPD_GRAY_HOT void pipe_retire_blocks(bool retire_all, uint32_t cur_e)
         unsigned next = 0, offset, length;
         while (epd_gray_next_span(&pipe_dirty, &next, &offset, &length))
         {
-            bool dirty_out = false, polish_any = false;
+            bool dirty_out = false;
             for (unsigned i = offset; i < offset + length; i += 4u)
             {
                 uint32_t w;
@@ -1038,42 +1091,20 @@ static EPD_GRAY_HOT void pipe_retire_blocks(bool retire_all, uint32_t cur_e)
                     uint8_t cur = mixed[idx];
                     if ((cur >> 4) == (cur & 15u)) continue;
                     bool is_w = (cur & 0x80u) != 0u;
-                    if (pipe_abort_req)
+                    /* Aborted black transitions require a real gray restore.
+                     * For completed whites only genuine dark erasures were tagged
+                     * at injection time, while their source was still known. */
+                    mixed[idx] = pipe_abort_req && (!is_w || !record_polish) ? 0x88u :
+                                 is_w ? 0xffu : 0x00u;
+                    if (is_w && pipe_abort_req && record_polish)
                     {
-                        /* Aborted mid-wave (e.g. unlock screen exit): mark aborted
-                         * black-bound pixels as mid-gray so the incoming screen's
-                         * GL16 frame cleanly drives both black and white targets
-                         * to full contrast, and white-polish aborted white pixels. */
-                        mixed[idx] = is_w ? 0xffu : 0x88u;
-                        if (is_w && record_polish)
-                        {
-                            fast_erased_mask[idx >> 3] |= (uint8_t)(1u << (idx & 7u));
-                            polish_any = true;
-                        }
-                        else if (!is_w && fast_erased_mask)
-                            fast_erased_mask[idx >> 3] &= (uint8_t)~(1u << (idx & 7u));
+                        epd_gray_cover_span(fast_erased_mask, &fast_polish_dirty, idx, 1u);
+                        fast_polish_pending = true;
                     }
-                    else
-                    {
-                        mixed[idx] = is_w ? 0xffu : 0x00u;
-                        if (is_w && record_polish)
-                        {
-                            fast_erased_mask[idx >> 3] |= (uint8_t)(1u << (idx & 7u));
-                            polish_any = true;
-                        }
-                        else if (!is_w && fast_erased_mask)
-                            fast_erased_mask[idx >> 3] &= (uint8_t)~(1u << (idx & 7u));
-                    }
+                    else if (!is_w && fast_erased_mask)
+                        fast_erased_mask[idx >> 3] &= (uint8_t)~(1u << (idx & 7u));
                     dirty_out = true;
                 }
-            }
-            if (polish_any)
-            {
-                unsigned b0 = offset / EPD_GRAY_BLOCK_BYTES;
-                unsigned b1 = (offset + length - 1u) / EPD_GRAY_BLOCK_BYTES;
-                for (unsigned b = b0; b <= b1; ++b)
-                    epd_gray_mark(&fast_polish_dirty, b * EPD_GRAY_BLOCK_BYTES);
-                fast_polish_pending = true;
             }
             if (dirty_out)
             {
@@ -1094,7 +1125,9 @@ static EPD_GRAY_HOT void pipe_retire_blocks(bool retire_all, uint32_t cur_e)
     uint32_t max_len = pipe_pre_b + pipe_drive_w;
     if (pipe_drive_b > max_len) max_len = pipe_drive_b;
     uint32_t retire_age = max_len + 2u;
-    unsigned budget = (pipe_subframe - pipe_last_retire_sf >= 40u) ? EPD_GRAY_BLOCKS : 1024u;
+    bool sweep = pipe_subframe - pipe_sweep_sf >= PIPE_SWEEP_SUBFRAMES;
+    unsigned budget = sweep ? EPD_GRAY_BLOCKS : 1024u;
+    if (sweep) pipe_sweep_sf = pipe_subframe;
     unsigned blk = pipe_retire_cursor;
     bool wrapped = false;
     while (budget)
@@ -1109,7 +1142,7 @@ static EPD_GRAY_HOT void pipe_retire_blocks(bool retire_all, uint32_t cur_e)
         }
         if (wrapped && blk >= pipe_retire_cursor) break;
         unsigned off = blk * EPD_GRAY_BLOCK_BYTES;
-        bool dirty_out = false, still_active = false, polish_any = false;
+        bool dirty_out = false, still_active = false;
         for (unsigned i = off; i < off + EPD_GRAY_BLOCK_BYTES; i += 4u)
         {
             uint32_t w;
@@ -1125,24 +1158,15 @@ static EPD_GRAY_HOT void pipe_retire_blocks(bool retire_all, uint32_t cur_e)
                 if (hi == lo) continue;
                 uint32_t cidx = (uint32_t)hi * 15u + (lo < hi ? lo : (uint32_t)(lo - 1u));
                 bool is_w = cidx >= PIPE_EPOCHS;
-                uint32_t ep = is_w ? (cidx - PIPE_EPOCHS) : cidx;
+                uint32_t ep = is_w ? cidx - PIPE_EPOCHS : cidx;
+                if (!pipe_symmetric()) ep &= ~1u;
                 uint32_t age = (cur_e + PIPE_EPOCHS - ep) % PIPE_EPOCHS;
                 if (age < retire_age || age >= PIPE_EPOCHS - 8u) { still_active = true; continue; }
                 mixed[idx] = is_w ? 0xffu : 0x00u;
-                if (is_w && record_polish)
-                {
-                    fast_erased_mask[idx >> 3] |= (uint8_t)(1u << (idx & 7u));
-                    polish_any = true;
-                }
-                else if (!is_w && fast_erased_mask)
+                if (!is_w && fast_erased_mask)
                     fast_erased_mask[idx >> 3] &= (uint8_t)~(1u << (idx & 7u));
                 dirty_out = true;
             }
-        }
-        if (polish_any)
-        {
-            epd_gray_mark(&fast_polish_dirty, off);
-            fast_polish_pending = true;
         }
         if (dirty_out)
         {
@@ -1155,6 +1179,23 @@ static EPD_GRAY_HOT void pipe_retire_blocks(bool retire_all, uint32_t cur_e)
         --budget;
     }
     pipe_retire_cursor = blk < EPD_GRAY_BLOCKS ? blk : 0u;
+}
+
+/* The stop can race the gap between ingest and commit. Cover unpublished
+ * cells too, so a ring code never becomes a gray source in the next frame. */
+static void pipe_finish_pixels(void)
+{
+    if (pipe_batch_open)
+    {
+        epd_gray_dirty_t *last = pipe_tiles ? &pipe_tiles->frame_dirty : &pipe_frame_dirty;
+        for (unsigned i = 0; i < EPD_GRAY_DIRTY_WORDS; ++i)
+            pipe_dirty.blocks[i] |= last->blocks[i];
+        pipe_abort_req = true;
+    }
+    if (pipe_subframe < pipe_active_until) pipe_abort_req = true;
+    pipe_retire_blocks(true, 0u);
+    pipe_prune_erases();
+    pipe_settle_pending = true;
 }
 
 static void finish_pipe_request(void)
@@ -1190,7 +1231,7 @@ static void finish_pipe_request(void)
         /* Preserve fast_erased_mask even when pipe_end(false) is called (e.g.
          * lock/screen-switch abort) so the very next GL16 frame still polishes
          * every pixel physically fast-erased on the glass. */
-        pipe_retire_blocks(true, 0u);
+        pipe_finish_pixels();
         if ((uint32_t)pipe_drive_b + (uint32_t)pipe_pre_b != (uint32_t)pipe_drive_w)
             fast_depol_budget += 4u;
         request_timing.commit += rt_tick_get() - started;
@@ -1440,11 +1481,21 @@ static void finish_entry(void *parameter)
     }
 }
 
+static void pipe_wake_producer(void)
+{
+    rt_base_t level = rt_hw_interrupt_disable();
+    bool waiting = pipe_waiting;
+    pipe_waiting = false;
+    rt_hw_interrupt_enable(level);
+    if (waiting) rt_sem_release(&pipe_vsync);
+}
+
 static void finish_scan(void)
 {
     rt_base_t level = rt_hw_interrupt_disable();
     bool signal = !finishing;
     finishing = true;
+    if (pipe_active) pipe_closing = true;
     if (signal && scan_timing_active)
     {
         rt_tick_t now = rt_tick_get();
@@ -1455,6 +1506,7 @@ static void finish_scan(void)
         scan_timing_active = false;
     }
     rt_hw_interrupt_enable(level);
+    if (pipe_active) pipe_wake_producer();
     if (signal) rt_sem_release(&finished);
 }
 
@@ -1532,13 +1584,15 @@ static void frame_complete(LCDC_HandleTypeDef *lcdc)
         uint32_t next_sf = ++pipe_subframe;
         if (pipe_abort_req ||
             (pipe_stop_req && next_sf >= pipe_active_until) ||
-            (next_sf >= pipe_active_until && (next_sf - pipe_last_commit_sf) >= PIPE_IDLE_SUBFRAMES) ||
+            (!pipe_ingest_busy && next_sf >= pipe_active_until &&
+             (next_sf - pipe_last_commit_sf) >= PIPE_IDLE_SUBFRAMES) ||
             next_sf >= PIPE_MAX_SUBFRAMES)
         {
             finish_scan();
             return;
         }
         if (!start_pipe_subframe(lcdc, next_sf)) finish_scan();
+        else if (pipe_waiting) pipe_wake_producer();
         return;
     }
     if (!start_frame(lcdc, next_frame++)) finish_scan();
@@ -1592,6 +1646,7 @@ bool epd_display_prepare_init(void)
     prepared_pixels = epd_app_alloc(EPD_GRAY_PREPARE_BYTES, EPD_APP_PSRAM);
     if (!prepared_pixels) return false;
     memset(prepared_pixels, 0, EPD_GRAY_PREPARE_BYTES);
+    /* Only the prepared L8 renderer owns automatic erase compensation. */
     if (!fast_erased_mask)
     {
         fast_erased_mask = epd_app_alloc(EPD_GRAY_COVERAGE_BYTES, EPD_APP_PSRAM);
@@ -1932,6 +1987,7 @@ static void LCD_Init(LCDC_HandleTypeDef *lcdc)
     pipe_subframe = pipe_active_until = pipe_last_commit_sf = pipe_retire_cursor = pipe_last_retire_sf = 0u;
     if (fast_erased_mask) memset(fast_erased_mask, 0, EPD_GRAY_COVERAGE_BYTES);
     fast_polish_pending = false;
+    pipe_settle_pending = false;
     clear_polish_req = false;
     fast_polish_enabled = true;
     polish_slot = 0u;
@@ -2052,8 +2108,8 @@ static void LCD_WriteMultiplePixels(LCDC_HandleTypeDef *lcdc, const uint8_t *pix
         clear_polish_req = false;
         clear_fast_polish();
     }
-    /* Native GRAY4 never allocates the prepared L8 path's fast_erased_mask.
-     * Selection dismissal supplies its own spans for this scan only. */
+    /* Native GRAY4 has no automatic erase mask. Selection dismissal
+     * explicitly requests cleanup of its own spans for this scan only. */
     bool can_polish = fast_polish_enabled && shadow_known && !epd_wave_binary_target();
     bool reader_polish = reader_spans && can_polish &&
         reader_polish_apply(reader_spans, reader_span_count, mixed, &frame_dirty, 0u);
@@ -2114,11 +2170,11 @@ static void LCD_WriteMultiplePixels(LCDC_HandleTypeDef *lcdc, const uint8_t *pix
                 uint8_t cand = (uint8_t)(((unsigned)g << 4) | 0x0fu);
                 if (!present_pairs[cand]) { slot = cand; break; }
             }
-            if (!slot && reader_polish)
+            if (!slot && (reader_polish || fast_polish_pending))
             {
                 slot = reader_polish_reserve(mixed, &frame_dirty, (unsigned)frames,
                                              epd_wave_table_fill_lut, lut);
-                reader_polish_deferred = !slot;
+                reader_polish_deferred = reader_polish && !slot;
             }
         }
         if (slot)
@@ -2282,6 +2338,18 @@ static EPD_GRAY_HOT void epd_active_phase_range(uint32_t total_frames,
     *out_end = end;
 }
 
+/* The calibrated GL16 table borrows real transition slots to repaint equal
+ * grays. Keep the vendor aliases for changed pixels, but leave the equal
+ * grays between disjoint keyboard or slider patches at HOLD. */
+static const uint8_t *pipe_repaint_map(const uint8_t *indices)
+{
+    static uint8_t settle[256];
+    if (!pipe_settle_pending || !indices) return indices;
+    memcpy(settle, indices, sizeof(settle));
+    for (unsigned g = 0; g < 256u; g += 17u) settle[g] = (uint8_t)g;
+    return settle;
+}
+
 static void launch_scan(LCDC_HandleTypeDef *lcdc, int frames)
 {
     if (!initialized || frames <= 0)
@@ -2296,7 +2364,7 @@ static void launch_scan(LCDC_HandleTypeDef *lcdc, int frames)
     request_timing.poweron += rt_tick_get() - started;
     if (result != RT_EOK) goto fail;
 
-    const uint8_t *indices = app_lut_active ? NULL : epd_wave_gray_repaint_indices();
+    const uint8_t *indices = app_lut_active ? NULL : pipe_repaint_map(epd_wave_gray_repaint_indices());
     bool skip_eligible = !ripple && !init_only && !recovery_init &&
                          frame_transition != EPD_FRAME_APP_SWITCH && frames > 1;
     bool partial_diag_zero = app_lut_active ||
@@ -2373,35 +2441,60 @@ static uint8_t pipe_scale_drive(uint8_t base, int temp_c)
 
 bool epd_display_pipe_active(void) { return pipe_active; }
 
-static EPD_GRAY_HOT void pipe_seed_tiles(void)
+static bool pipe_accepting(void)
+{
+    return pipe_active && !pipe_closing && !pipe_stop_req && !finishing &&
+           pipe_subframe + 30u < PIPE_MAX_SUBFRAMES;
+}
+
+bool epd_display_pipe_sync(uint32_t timeout_ms)
+{
+    if (!pipe_accepting()) return false;
+    if (!pipe_committed || pipe_subframe != pipe_last_commit_sf) return true;
+    if (!timeout_ms || !pipe_vsync_ready) return false;
+    /* A timed-out waiter can race EOF. Remove only stale signals, then
+     * recheck the counter with interrupts masked before arming the wait. */
+    while (rt_sem_take(&pipe_vsync, 0) == RT_EOK) {}
+    rt_base_t level = rt_hw_interrupt_disable();
+    bool ready = pipe_accepting();
+    bool wait = ready && pipe_subframe == pipe_last_commit_sf;
+    if (wait) pipe_waiting = true;
+    rt_hw_interrupt_enable(level);
+    if (!wait) return ready;
+    rt_tick_t ticks = rt_tick_from_millisecond(timeout_ms);
+    rt_sem_take(&pipe_vsync, ticks ? ticks : 1);
+    level = rt_hw_interrupt_disable();
+    pipe_waiting = false;
+    ready = pipe_accepting() && pipe_subframe != pipe_last_commit_sf;
+    rt_hw_interrupt_enable(level);
+    return ready;
+}
+
+static void pipe_init_tiles_lazy(void)
 {
     if (!pipe_tiles) return;
-    memset(pipe_tiles->tag, 3u, PIPE_TILE_COUNT);
+    /* An unknown tag always takes the pixel path. Only a complete aligned
+     * tile can publish a new tag and make its two hashes readable. */
+    memset(pipe_tiles->tag, PIPE_TILE_UNKNOWN, sizeof(pipe_tiles->tag));
     memset(&pipe_tiles->frame_dirty, 0, sizeof(pipe_tiles->frame_dirty));
-    for (unsigned r = 0u; r < PANEL_HEIGHT; ++r)
-    {
-        unsigned x = PANEL_HEIGHT - 1u - r;
-        unsigned tx_idx = x >> 5;
-        const uint32_t *row_w = (const uint32_t *)(mixed + r * PANEL_WIDTH);
-        for (unsigned wy = 0u; wy < PIPE_SHADOW_BANDS; ++wy)
-        {
-            unsigned t = wy * PIPE_TILE_COLS + tx_idx;
-            if (!pipe_tiles->tag[t]) continue;
-            const uint32_t *mp = row_w + wy * 8u;
-            uint32_t and_w = mp[0] & mp[1] & mp[2] & mp[3] & mp[4] & mp[5] & mp[6] & mp[7];
-            uint32_t or_w  = mp[0] | mp[1] | mp[2] | mp[3] | mp[4] | mp[5] | mp[6] | mp[7];
-            if (and_w == 0xffffffffu) pipe_tiles->tag[t] &= PIPE_TILE_WHITE;
-            else if (or_w == 0x00000000u) pipe_tiles->tag[t] &= PIPE_TILE_BLACK;
-            else pipe_tiles->tag[t] = PIPE_TILE_UNKNOWN;
-        }
-    }
-    for (unsigned wy = 0u; wy < PIPE_SHADOW_BANDS; ++wy)
-        pipe_tiles->tag[wy * PIPE_TILE_COLS + (PIPE_TILE_COLS - 1u)] = PIPE_TILE_UNKNOWN;
+}
+
+static void pipe_prepare_buffers(void)
+{
+    memset(&pipe_dirty, 0, sizeof(pipe_dirty));
+    memset(&pipe_frame_dirty, 0, sizeof(pipe_frame_dirty));
+    /* Native keys and sliders settle against the final GRAY4 canvas.
+     * Allocating an erase mask here would drive already-white trails
+     * black and then white again on release, replaying the old shape. */
+    if (pipe_tiles) { epd_app_free(pipe_tiles); pipe_tiles = NULL; }
+    if (!pipe_symmetric())
+        pipe_tiles = (pipe_tile_cache_t *)epd_app_alloc(sizeof(pipe_tile_cache_t), EPD_APP_PSRAM);
 }
 
 bool epd_display_pipe_begin(uint8_t drive_b, uint8_t drive_w, uint8_t pre_b)
 {
-    if (!initialized || !panel_lcdc || !shadow_known || pipe_active) return false;
+    if (!initialized || !panel_lcdc || !shadow_known || pipe_active || epd_wave_direct_blocked())
+        return false;
     int temp_c = epd_wave_get_temperature();
     if (temp_c < 10) return false;
     if (!drive_b || !drive_w)
@@ -2427,6 +2520,9 @@ bool epd_display_pipe_begin(uint8_t drive_b, uint8_t drive_w, uint8_t pre_b)
         pipe_polish_after = true;
         pipe_failed = false;
         pipe_batch_open = false;
+        pipe_committed = false;
+        pipe_waiting = false;
+        pipe_sweep_sf = 0u;
         pipe_subframe = 0u;
         pipe_active_until = 2u;
         pipe_last_commit_sf = 0u;
@@ -2435,6 +2531,8 @@ bool epd_display_pipe_begin(uint8_t drive_b, uint8_t drive_w, uint8_t pre_b)
     }
     rt_hw_interrupt_enable(level);
     if (busy) return false;
+    if (!pipe_vsync_ready)
+        pipe_vsync_ready = rt_sem_init(&pipe_vsync, "epdvs", 0, RT_IPC_FLAG_FIFO) == RT_EOK;
     if (clear_polish_req)
     {
         clear_polish_req = false;
@@ -2456,10 +2554,7 @@ bool epd_display_pipe_begin(uint8_t drive_b, uint8_t drive_w, uint8_t pre_b)
         else pipe_pre_b = (uint8_t)need;
     }
     else pipe_pre_b = pre_b;
-    memset(&pipe_dirty, 0, sizeof(pipe_dirty));
-    memset(&pipe_frame_dirty, 0, sizeof(pipe_frame_dirty));
-    if (pipe_tiles) { epd_app_free(pipe_tiles); pipe_tiles = NULL; }
-    pipe_tiles = (pipe_tile_cache_t *)epd_app_alloc(sizeof(pipe_tile_cache_t), EPD_APP_PSRAM);
+    pipe_prepare_buffers();
 
     active_lcdc = panel_lcdc;
     sdk_complete = panel_lcdc->XferCpltCallback;
@@ -2493,8 +2588,7 @@ bool epd_display_pipe_begin(uint8_t drive_b, uint8_t drive_w, uint8_t pre_b)
     request_timing.poweron += rt_tick_get() - started;
     if (result != RT_EOK) goto fail;
     sync_pixels();
-    /* Pre-seed L1 836-tile cache before LCDC DMA starts (overlapped with TPS ramp). */
-    pipe_seed_tiles();
+    pipe_init_tiles_lazy();
     if (cold)
     {
         started = rt_tick_get();
@@ -2521,9 +2615,10 @@ bool epd_display_pipe_begin(uint8_t drive_b, uint8_t drive_w, uint8_t pre_b)
         goto fail;
     }
     level = rt_hw_interrupt_disable();
-    pipe_closing = false;
+    bool running = pipe_active && !finishing && !pipe_failed;
+    if (running) pipe_closing = false;
     rt_hw_interrupt_enable(level);
-    return true;
+    return running;
 
 fail:
     failed = true;
@@ -2533,6 +2628,28 @@ fail:
     return false;
 }
 
+static inline void pipe_note_erase(unsigned idx, unsigned count)
+{
+    if (count == 1u)
+    {
+        fast_erased_mask[idx >> 3] |= (uint8_t)(1u << (idx & 7u));
+        epd_gray_mark(&fast_polish_dirty, idx);
+    }
+    else epd_gray_cover_span(fast_erased_mask, &fast_polish_dirty, idx, count);
+    fast_polish_pending = true;
+}
+
+/* Symmetric drive only. A pixel at level q (white=0, black=Q) needs
+ * exactly q white or Q-q black phases. Encode the remaining length in
+ * the same ring as a full drive ending at effective + phases. The panel
+ * scans asynchronously; use the vendor alternating current/next boundary
+ * estimate. This preserves modeled charge, not a measurement on glass. */
+static inline uint8_t pipe_remaining(bool white, uint32_t effective, uint32_t phases)
+{
+    uint32_t origin = (effective + PIPE_EPOCHS + phases - pipe_drive_b) % PIPE_EPOCHS;
+    return white ? pipe_encode_w(origin) : pipe_encode_b(origin);
+}
+
 static EPD_GRAY_HOT bool pipe_update_pixel(uint32_t idx, bool want_white, uint32_t cur_e,
                                            uint8_t b_new, uint8_t w_new, bool record_polish)
 {
@@ -2540,13 +2657,22 @@ static EPD_GRAY_HOT bool pipe_update_pixel(uint32_t idx, bool want_white, uint32
     uint8_t hi = cur >> 4, lo = cur & 15u;
     if (hi == lo)
     {
+        if (lo && lo < 15u && pipe_symmetric())
+        {
+            uint32_t level = ((15u - lo) * pipe_drive_b + 7u) / 15u;
+            if (level == 0u) level = 1u;
+            if (level >= pipe_drive_b) level = pipe_drive_b - 1u;
+            mixed[idx] = pipe_remaining(want_white, cur_e + (cur_e & 1u),
+                                        want_white ? level : pipe_drive_b - level);
+            if (want_white && lo < 8u && record_polish) pipe_note_erase(idx, 1u);
+            return true;
+        }
         if (want_white)
         {
             if (lo == 15u) return false;
             /* Always launch on future birth_e (never back-date into active DMA scan). */
             mixed[idx] = w_new;
-            if (lo < 8u && record_polish)
-                fast_polish_pending = true;
+            if (lo < 8u && record_polish) pipe_note_erase(idx, 1u);
             return true;
         }
         if (lo == 0u) return false;
@@ -2557,14 +2683,40 @@ static EPD_GRAY_HOT bool pipe_update_pixel(uint32_t idx, bool want_white, uint32
     uint32_t cidx = (uint32_t)hi * 15u + (lo < hi ? lo : (uint32_t)(lo - 1u));
     bool is_w = cidx >= PIPE_EPOCHS;
     if (is_w == want_white) return false;
-    (void)cur_e;
-    /* Never back-date into the currently scanning DMA window, and never assume
-     * an interrupted W transition started from saturated black (e.g. a moving
-     * white glyph inside a freshly drawn black thumb): always launch a full
-     * tear-free future transition at birth_e. */
-    mixed[idx] = want_white ? w_new : b_new;
-    if (want_white && record_polish)
-        fast_polish_pending = true;
+    uint32_t epoch = cidx % PIPE_EPOCHS;
+    if (pipe_symmetric())
+    {
+        uint32_t effective = cur_e + (cur_e & 1u);
+        uint32_t elapsed = (effective + PIPE_EPOCHS - epoch) % PIPE_EPOCHS;
+        if (!elapsed || elapsed >= PIPE_EPOCHS - 3u)
+        {
+            /* Reversal before the first pulse simply cancels a rail move. */
+            mixed[idx] = want_white ? 0xffu : 0x00u;
+            if (!want_white && record_polish)
+                fast_erased_mask[idx >> 3] &= (uint8_t)~(1u << (idx & 7u));
+        }
+        else
+        {
+            mixed[idx] = elapsed < pipe_drive_b ? pipe_remaining(want_white, effective, elapsed)
+                                                : want_white ? w_new : b_new;
+            if (want_white && record_polish) pipe_note_erase(idx, 1u);
+        }
+        return true;
+    }
+    uint32_t age = (cur_e + PIPE_EPOCHS - (epoch & ~1u)) % PIPE_EPOCHS;
+    /* Only shorten a balanced drive that reversed in its first half. A
+     * white transition starts with a black pre-pulse, so count its *net*
+     * white time. Another reversal of a short pulse uses the full profile.
+     * No overdrive or backdating into the active LCDC transfer. */
+    uint32_t half = pipe_short_drive();
+    uint32_t early = half + (is_w ? 2u * pipe_pre_b : 0u);
+    if (!(epoch & 1u) && pipe_drive_b + pipe_pre_b == pipe_drive_w &&
+        (age < early || age >= PIPE_EPOCHS - 3u))
+        mixed[idx] = want_white ? pipe_encode_w(pipe_batch_birth_e + 1u)
+                                : pipe_encode_b(pipe_batch_birth_e + 1u);
+    else
+        mixed[idx] = want_white ? w_new : b_new;
+    if (want_white && record_polish) pipe_note_erase(idx, 1u);
     return true;
 }
 
@@ -2601,13 +2753,8 @@ static void pipe_open_batch(void)
 {
     uint32_t cur_sf = pipe_subframe;
     pipe_last_commit_sf = cur_sf;
-#ifdef BSP_USING_LCDC
     uint32_t min_sf = cur_sf + 2u;
-    uint32_t init_sf = cur_sf + 3u;
-#else
-    uint32_t min_sf = cur_sf + 1u;
-    uint32_t init_sf = cur_sf + 1u;
-#endif
+    uint32_t init_sf = (min_sf + 1u) & ~1u;
     if (pipe_batch_open && min_sf > pipe_batch_birth_sf)
         pipe_flush_dirty();
     if (!pipe_batch_open || min_sf > pipe_batch_birth_sf)
@@ -2621,7 +2768,7 @@ static void pipe_open_batch(void)
 static bool pipe_ingest_enter(bool allow_stop_req)
 {
     rt_base_t level = rt_hw_interrupt_disable();
-    bool ok = pipe_active && !pipe_closing && (allow_stop_req || !pipe_stop_req);
+    bool ok = allow_stop_req ? pipe_active && !pipe_closing && !finishing : pipe_accepting();
     if (ok) ++pipe_ingest_busy;
     rt_hw_interrupt_enable(level);
     return ok;
@@ -2632,6 +2779,47 @@ static void pipe_ingest_exit(void)
     rt_base_t level = rt_hw_interrupt_disable();
     if (pipe_ingest_busy > 0u) --pipe_ingest_busy;
     rt_hw_interrupt_enable(level);
+}
+
+/* Keyboard edits may move the caret, redraw candidates and replace a keycap
+ * in widely separated regions. Compare packed columns before thresholding
+ * so untouched gray pixels between them never enter a binary transition. */
+EPD_GRAY_HOT bool epd_display_pipe_gray4_delta(const uint8_t *previous, const uint8_t *current,
+                                              uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1)
+{
+    if (!previous || !current || x0 > x1 || y0 > y1 ||
+        x1 >= PANEL_HEIGHT || y1 >= PANEL_WIDTH || !pipe_ingest_enter(false)) return false;
+    pipe_open_batch();
+    uint32_t cur_e = pipe_subframe % PIPE_EPOCHS;
+    uint8_t b = pipe_encode_b(pipe_batch_birth_e), w = pipe_encode_w(pipe_batch_birth_e);
+    bool polish = fast_polish_enabled && fast_erased_mask != NULL;
+    epd_gray_dirty_t *dirty = pipe_cur_dirty();
+    for (unsigned x = x0; x <= x1; ++x)
+    {
+        unsigned src = x * (PANEL_WIDTH / 2u);
+        unsigned base = (PANEL_HEIGHT - 1u - x) * PANEL_WIDTH;
+        unsigned first = src + y0 / 2u;
+        if (!memcmp(previous + first, current + first, y1 / 2u - y0 / 2u + 1u)) continue;
+        for (unsigned y = y0 & ~1u; y <= y1; y += 2u)
+        {
+            unsigned off = src + y / 2u;
+            uint8_t pair = current[off], diff = pair ^ previous[off];
+            if (!diff) continue;
+            bool changed_pair = false;
+            if (y >= y0 && (diff & 15u))
+                changed_pair = pipe_update_pixel(base + y, (pair & 8u) != 0u, cur_e, b, w, polish);
+            if (y < y1 && (diff & 0xf0u))
+                changed_pair |= pipe_update_pixel(base + y + 1u, (pair & 128u) != 0u, cur_e, b, w, polish);
+            if (changed_pair)
+            {
+                epd_gray_mark(dirty, base + y);
+                if (pipe_tiles) pipe_tiles->tag[(y / 32u) * PIPE_TILE_COLS + x / 32u] = PIPE_TILE_UNKNOWN;
+            }
+        }
+    }
+    bool ok = pipe_accepting();
+    pipe_ingest_exit();
+    return ok;
 }
 
 /* Portrait L8 -> Ring-LUT mixed[] injector.
@@ -2733,7 +2921,7 @@ EPD_GRAY_HOT void epd_display_pipe_l8_portrait(const uint8_t *pixels, uint32_t s
                             (mp[4] == opp4) & (mp[5] == opp4) & (mp[6] == opp4) & (mp[7] == opp4))
                         {
                             memset(dst, code_new, 32u);
-                            if (uni_white && record_polish) fast_polish_pending = true;
+                            if (uni_white && record_polish) pipe_note_erase(idx_base, 32u);
                             epd_gray_mark(fd, idx_base);
                             continue;
                         }
@@ -2754,7 +2942,7 @@ EPD_GRAY_HOT void epd_display_pipe_l8_portrait(const uint8_t *pixels, uint32_t s
                         {
                             uint32_t fill = (uint32_t)code_new * 0x01010101u;
                             memcpy(dst + ly, &fill, 4u);
-                            if (uni_white && record_polish) fast_polish_pending = true;
+                            if (uni_white && record_polish) pipe_note_erase(idx_base + ly, 4u);
                             row_chg = true;
                             continue;
                         }
@@ -2886,6 +3074,7 @@ void epd_display_pipe_commit(void)
         pipe_batch_open = false;
         uint32_t cur_sf = pipe_subframe;
         pipe_last_commit_sf = cur_sf;
+        pipe_committed = true;
         uint32_t max_len = pipe_pre_b + pipe_drive_w;
         if (pipe_drive_b > max_len) max_len = pipe_drive_b;
         if (cur_sf >= max_len + 2u && cur_sf > pipe_last_retire_sf)

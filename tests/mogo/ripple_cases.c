@@ -4,6 +4,7 @@
 #include "display/reader_night.h"
 #include "display/reader_polish.h"
 #include "reference_waveform.h"
+#include "epd_waveform.h"
 #include "epd_waveform_bin_reader.h"
 #include <assert.h>
 #include <stdio.h>
@@ -244,6 +245,53 @@ static void verify_night_recovery(void) {
     verify_night(28,ref57_wave_get_frames());
 }
 
+static void verify_submission_policy(void) {
+    epd_wave_table();
+    assert(!epd_wave_direct_blocked());
+    epd_wave_set_mode(EPD_WAVE_GL16_FAST);
+    assert(epd_wave_direct_blocked());
+    epd_wave_set_mode(-1);
+    assert(!epd_wave_direct_blocked());
+    epd_wave_submit_frame(EPD_DRAW_MODE_PARTIAL);
+    assert(epd_wave_direct_blocked() && epd_wave_prepare_frame(true)>0);
+    assert(ref57_wave_get_selected_mode()==0);
+    epd_wave_finish_frame(NULL,0,true);
+    assert(!epd_wave_direct_blocked());
+    epd_wave_request_full();
+    assert(epd_wave_direct_blocked());
+    epd_wave_submit_frame(EPD_DRAW_MODE_PARTIAL);
+    assert(epd_wave_direct_blocked() && epd_wave_prepare_frame(false)>0);
+    assert(ref57_wave_get_selected_mode()==0);
+    epd_wave_finish_frame(NULL,0,true);
+    epd_wave_submit_frame(EPD_DRAW_MODE_PARTIAL);
+    assert(epd_wave_prepare_frame(false)==0 && !epd_wave_direct_blocked());
+    epd_wave_submit_frame(EPD_DRAW_MODE_PARTIAL);
+    assert(epd_wave_prepare_frame(true)>0);
+    epd_wave_finish_frame(NULL,0,false);
+    assert(epd_wave_direct_blocked());
+    epd_wave_table();
+}
+
+static void verify_settle_aliases(int temp) {
+    ref57_wave_set_temperature(temp);
+    assert(!ref57_wave_prepare_mode(5));
+    const uint8_t *map=epd_wave_gray_repaint_indices();
+    for (unsigned f=0;f<ref57_wave_get_frames();f++) {
+        uint32_t raw[256];
+        waveform_bin_reader_fill_lut(raw,f);
+        ref57_wave_fill_lut(lut,f);
+        for (unsigned p=0;p<256;p++) {
+            if (p%17==0) assert(!(lut[p]&3));
+            else if ((p&15)!=15) {
+                /* Calibrated erase can alter white targets. Every other
+                 * transition must still reproduce the original BIN. */
+                unsigned slot=map?map[p]:p;
+                assert((slot&15)==(p&15) && (lut[slot]&3)==(raw[p]>>3));
+            }
+        }
+    }
+}
+
 static void verify_reader_polish(int temp) {
     ref57_wave_set_temperature(temp);
     assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));
@@ -277,7 +325,7 @@ static void verify_reader_spans(void) {
     mixed[p]=0xf0;
     mixed[p+1]=0x0f;
     mixed[p+2]=0xaa;
-    /* The native path has no erase mask. Probe without mutating the frame,
+    /* Selection dismissal needs no erase mask. Probe without mutating the frame,
      * then test the actual transition bytes sent to the panel. */
     assert(!reader_polish_apply(spans,0,mixed,&dirty,0));
     assert(reader_polish_apply(spans,4,mixed,&dirty,0));
@@ -307,7 +355,7 @@ int main(void) {
     assert(file);
     length=fread(bin,1,sizeof bin,file);
     fclose(file);
-    ref57_wave_init();
+    verify_submission_policy();
     verify_reader_spans();
     verify_night_run();
     verify_night_recovery();
@@ -317,6 +365,7 @@ int main(void) {
     for (unsigned i=0;i<MOGO_PIXELS;i++) mixed[i]=i%256;
     int temps[]={-5,1,4,7,10,13,16,19,22,25,28,31,35,42};
     for (unsigned t=0;t<14;t++) {
+        verify_settle_aliases(temps[t]);
         if (t>=4) verify_reader_polish(temps[t]);
         ref57_wave_set_temperature(temps[t]);
         assert(!ref57_wave_prepare_mode(EPD_WAVE_GL16_FAST));

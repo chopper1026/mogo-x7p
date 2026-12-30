@@ -652,6 +652,16 @@ static void test_connections(mogo_canvas_t *c) {
     wifi_password_draw(c,false);
     preview(c,54);
     assert(ui_keyboard_layout_id());
+    touch_scope_t secure={0};
+    wifi_password_scope(&secure);
+    assert(!secure.password_visible && secure.layout && secure.keys_top==PREF_KEYS_Y);
+    assert(!ui_keyboard_hint_press(54,secure.keys_top+211,secure.keys_top));
+    wifi_password_tap((point_t){540,241},(point_t){540,241});
+    wifi_password_scope(&secure);
+    assert(secure.password_visible && !ui_keyboard_hint_press(54,secure.keys_top+211,secure.keys_top));
+    wifi_password_tap((point_t){540,241},(point_t){540,241});
+    wifi_password_scope(&secure);
+    assert(!secure.password_visible);
     wifi_password_tap((point_t){90,460},(point_t){90,460});
     assert(page==N_WIFI);
     wifi_password_close();

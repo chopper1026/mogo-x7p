@@ -105,7 +105,8 @@ static rt_err_t ready(rt_device_t dev,rt_size_t count)
 }
 static bool changed(touch_scope_t a,touch_scope_t b) {
     return a.layer!=b.layer || a.detail!=b.detail || a.layout!=b.layout ||
-           a.keys_top!=b.keys_top || a.session!=b.session || a.blocked!=b.blocked || a.tab!=b.tab;
+           a.keys_top!=b.keys_top || a.session!=b.session || a.blocked!=b.blocked || a.tab!=b.tab ||
+           a.password_visible!=b.password_visible;
 }
 static void cancel_bar(void) {
     if (!bar.active) return;

@@ -90,6 +90,10 @@ bool edge_feedback_step(void) {
     if (!epd_display_pipe_active()) { cue.next=0; return false; }
     unsigned step=native_elapsed(cue.started)/STEP_MS;
     if (step<cue.next) return true;
+    if (!epd_display_pipe_sync(16)) {
+        edge_feedback_stop();
+        return false;
+    }
     unsigned last=sizeof depths/sizeof depths[0]-1;
     if (step>last) step=last;
     draw_step(depths[step]);

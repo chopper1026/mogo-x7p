@@ -12,20 +12,19 @@ typedef int rt_device_t,rt_err_t;
 enum {RT_NULL=0,RT_EOK=0,RT_TICK_PER_SECOND=1000,RT_DEVICE_OFLAG_RDWR=1,
       RTGRAPHIC_CTRL_GET_BUSY,RTGRAPHIC_CTRL_GET_BRIGHTNESS,RTGRAPHIC_CTRL_SET_BRIGHTNESS};
 void test_aw_init(void);
+uint16_t test_aw_read(void);
+unsigned test_aw_sample(uint16_t q8,frontlight_mode_t mode);
 unsigned test_aw_output(uint8_t percent,frontlight_mode_t mode);
 static unsigned current,level_changes;
 static uint8_t output,recorded;
 static frontlight_mode_t channel;
 static unsigned saves,previews,transfers,stops;
-static bool reject,blocked,cold,busy,owned,emergency;
+static bool reject,blocked,cold,busy,owned,emergency,fail_sample;
 static rt_tick_t rt_tick_get(void) { return native_ms(); }
 static int rt_tick_from_millisecond(int t) { return t; }
 static int rt_device_find(const char *s) { return !strcmp(s,"lcdlight")?1:2; }
 static int rt_device_open(int dev,int flags) { assert(dev==1 && flags==1); if (owned) return -1; owned=true; return 0; }
 static int rt_device_close(int dev) { assert(dev==1 && owned); owned=false; return 0; }
-static int rt_device_read(int dev,int pos,uint8_t *v,int n) {
-    assert(owned && dev==1 && pos==0 && n==1); *v=output; return 1;
-}
 static int rt_device_write(int dev,int pos,uint8_t *v,int n) {
     assert(owned && dev==1 && pos==0 && n==1);
     unsigned next=test_aw_output(*v,channel);
@@ -42,8 +41,21 @@ static int rt_device_control(int dev,int cmd,void *p) {
     case FRONTLIGHT_CTRL_GET_MODE: *(frontlight_mode_t *)p=channel; break;
     case FRONTLIGHT_CTRL_SET_MODE:
         channel=*(frontlight_mode_t *)p;
-        current=test_aw_output(output,channel);
+        current=test_aw_sample(test_aw_read(),channel);
         break;
+    case FRONTLIGHT_CTRL_GET_Q8: assert(owned); *(uint16_t *)p=test_aw_read(); break;
+    case FRONTLIGHT_CTRL_SET_Q8: {
+        assert(owned);
+        if (fail_sample) return -1;
+        uint16_t old=test_aw_read(),q8=*(uint16_t *)p;
+        unsigned next=test_aw_sample(q8,channel);
+        assert(q8>old ? next>=current : next<=current);
+        level_changes+=next!=current;
+        current=next;
+        output=frontlight_percent_from_q8(q8);
+        previews++;
+        break;
+    }
     case RTGRAPHIC_CTRL_GET_BUSY: *(bool *)p=busy; break;
     case RTGRAPHIC_CTRL_GET_BRIGHTNESS: *(uint8_t *)p=recorded; break;
     case RTGRAPHIC_CTRL_SET_BRIGHTNESS: assert(!owned); recorded=*(uint8_t *)p; break;
@@ -93,7 +105,7 @@ static void advance_light(uint32_t *clock,unsigned count) {
         uint8_t prev=output;
         *clock+=fade_delay_ms(fade.step);
         assert(fade.active && owned);
-        bool up=fade.to>prev;
+        bool up=fade.to*FRONTLIGHT_Q8_ONE>fade.last_q8;
         unsigned next=fade_step();
         assert(next==(fade.active ? fade_delay_ms(fade.step) : 0));
         assert(up ? output>=prev && output-prev<=4 : output<=prev && prev-output<=4);
@@ -108,12 +120,22 @@ static void finish_light(uint32_t *clock) {
 }
 void frontlight_cases(uint32_t *clock) {
     test_aw_init();
+    for (unsigned a=0;a<=100;a++) for (unsigned b=0;b<=100;b++) {
+        uint16_t from=a*256,last=from;
+        for (unsigned n=0;n<=FADE_STEPS;n++) {
+            uint16_t q=fade_sample(from,b,n);
+            assert(a<=b ? q>=last && q<=b*256 : q<=last && q>=b*256);
+            if (n && n<FADE_STEPS && (a||b)) assert(q>=128);
+            last=q;
+        }
+        assert(last==b*256);
+    }
     frontlight_init();
     frontlight_process();
     assert(!output && state.output_pending && state.desired_percent==30);
     *clock+=900; /* A blocked UI cannot consume steps before dispatch. */
     advance_light(clock,16);
-    assert(output==15 && !recorded);
+    assert(output==17 && !recorded);
     finish_light(clock);
     assert(output==30 && recorded==30 && !saves && level_changes>=20);
     quick_status_t m={.layout=QUICK_DEFAULT,.frontlight=true,.light=true,.mode_available=true,.shown_height=620};
@@ -186,34 +208,36 @@ void frontlight_cases(uint32_t *clock) {
     assert(frontlight_commit(80) && state.committed_percent==80 && saves==5);
     busy=true;
     advance_light(clock,16);
-    assert(output==40 && frontlight_commit(0) && state.committed_percent==0);
+    uint16_t reversal=test_aw_read();
+    assert(output==44 && reversal%256 && frontlight_commit(0) && state.committed_percent==0);
+    assert(fade.from_q8==reversal);
     advance_light(clock,16);
     assert(output==20 && frontlight_commit(80));
     advance_light(clock,16);
-    assert(output==50);
+    assert(output==53);
     finish_light(clock);
     assert(output==80 && state.output_pending && saves==7);
     busy=false;
     frontlight_set_locked(true);
     assert(fade.active && state.desired_percent==0 && output==80);
     advance_light(clock,16);
-    assert(output==40);
+    assert(output==36);
     frontlight_set_suspended(true);
-    assert(fade.active && output==40);
+    assert(fade.active && output==36);
     finish_light(clock);
     assert(!output && !recorded);
     frontlight_set_suspended(false);
     assert(!fade.active && !output);
     frontlight_set_locked(false);
     advance_light(clock,16);
-    assert(output==40);
+    assert(output==44);
     finish_light(clock);
     assert(frontlight_preview(24) && output==24);
     assert(frontlight_preview(0) && fade.active && output==24);
     finish_light(clock);
     assert(!output && frontlight_preview(60) && fade.active);
     advance_light(clock,16);
-    assert(output==30);
+    assert(output==33);
     frontlight_cancel_preview();
     finish_light(clock);
     assert(output==80 && recorded==80 && saves==7);
@@ -222,7 +246,7 @@ void frontlight_cases(uint32_t *clock) {
     reject=false;
     frontlight_set_suspended(true);
     advance_light(clock,8);
-    assert(output==60);
+    assert(output==63);
     frontlight_set_suspended(false);
     finish_light(clock);
     frontlight_set_locked(true);
@@ -236,7 +260,7 @@ void frontlight_cases(uint32_t *clock) {
     finish_light(clock);
     frontlight_wake();
     advance_light(clock,16);
-    assert(output==40);
+    assert(output==44);
     frontlight_set_locked(false);
     finish_light(clock);
     assert(output==80);
@@ -252,11 +276,24 @@ void frontlight_cases(uint32_t *clock) {
         assert(n ? (delay==9 || delay==10) : delay==0);
         *clock+=delay;
         frontlight_process();
-        if (n==15) assert(output==40);
+        if (n==15) assert(output==44);
     }
     assert(*clock-started==300);
     assert(!owned && output==80 && !fade.active);
     threaded=true;
+    assert(frontlight_preview(0));
+    advance_light(clock,4);
+    assert(frontlight_preview(56) && !fade.active && test_aw_read()==56*256);
+    frontlight_cancel_preview();
+    assert(output==80 && frontlight_preview(0));
+    fail_sample=true;
+    assert(!fade_step() && !fade.active);
+    fail_sample=false;
+    *clock+=100;
+    frontlight_process();
+    assert(fade.active && fade.from_q8==80*256);
+    frontlight_cancel_preview();
+    assert(output==80 && !owned);
     for (unsigned mode=0;mode<FRONTLIGHT_MODE_COUNT;mode++) {
         assert(frontlight_set_mode((frontlight_mode_t)mode));
         level_changes=0;

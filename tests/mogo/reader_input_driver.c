@@ -399,6 +399,17 @@ void replay_driver_regression(uint32_t *clock) {
     assert(touch_log[N_UP]==3);
     touch_tap(390,710); mocked.layout++; native_input_frame(true,false); native_poll();
     assert(touch_log[N_UP]==3);
+    (*clock)++;
+    for (unsigned i=0;i<12;i++) touch_tap(390,750);
+    for (unsigned i=0;i<12;i++) {
+        *clock+=16;
+        native_poll();
+        native_input_frame(true,false);
+    }
+    assert(touch_log[N_UP]==15);
+    touch_tap(390,750); mocked.password_visible=true;
+    native_input_frame(true,false); native_poll();
+    assert(touch_log[N_UP]==15);
     reset_touch(clock);
     mocked.tab=1; native_input_frame(true,true); (*clock)++;
     touch_tap(22,1160); touch_tap(600,1160); touch_tap(420,1160);

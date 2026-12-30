@@ -1564,8 +1564,18 @@ void reader_engine_note_close(reader_engine_t *eng) {
     eng->note_open = eng->note_allow_jump = eng->note_plain = false;
 }
 
+/* The optional second page owns its view exclusively until promotion. */
+static void drop_lookahead(reader_engine_t *e) {
+    mogo_free(e->lookahead);
+    e->lookahead=NULL;
+    re_arena_reset(&e->lookahead_view.storage);
+    e->lookahead_view=(re_chapter_view_t){0};
+    e->lookahead_skip=false;
+}
+
 void reader_engine_drop_preview(reader_engine_t *eng) {
     if (!eng) return;
+    drop_lookahead(eng);
     mogo_free(eng->preview);
     eng->preview = NULL;
     for (unsigned i = 0; i < 2; i++) {
@@ -1734,6 +1744,12 @@ static bool edge_near(const reader_engine_t *e) {
 
 static size_t edge_room(reader_engine_t *eng, size_t need) {
     size_t free_bytes = mogo_available();
+    if (free_bytes < need && eng->lookahead) {
+        drop_lookahead(eng);
+        /* Do not allocate and evict the same distant page every idle pass. */
+        eng->lookahead_skip=true;
+        free_bytes = mogo_available();
+    }
     if (free_bytes >= need) return free_bytes;
     /* Preserve the immediately preceding page until the far edge yields. */
     struct reader_preview **slots[] = { edge_near(eng) ? &eng->recent[1] : NULL,
@@ -2009,6 +2025,7 @@ bool reader_engine_load(reader_engine_t *eng, const char *path, const mogo_page_
     turn_mark(TT_DATA);
     reader_engine_note_close(eng);
     drop_warm_zip(eng);
+    drop_lookahead(eng);
     /* Explicit jumps, font changes and cold loads rebuild their own source. */
     if (eng->other.chapter.data && eng->other.index == pos->chapter) swap_edges(eng);
     drop_other(eng);
@@ -2167,6 +2184,7 @@ bool reader_engine_seek_cached(reader_engine_t *e,const char *path,const mogo_pa
     uint32_t target=find_page_for_offset(e,pos.offset);
     if (target!=e->page_index && !reader_engine_goto_page(e,path,src,target,type,fmt,NULL)) return false;
     reader_engine_note_close(e);
+    drop_lookahead(e);
     e->seek_pair=target>0 && target+1<e->page_count && re_chapter_progressive(&e->chapter);
     return true;
 }
@@ -2233,6 +2251,11 @@ bool reader_engine_goto_page(reader_engine_t *eng, const char *path, const mogo_
         while (eng->adjacent_art) reader_engine_step_art(&eng->adjacent_art,&eng->images);
     }
     drop_adjacent_art(eng);
+    /* Keep a prediction only across the intervening single step. */
+    if (eng->lookahead_skip || (eng->lookahead &&
+        !((eng->page_index+1==page && page+1==eng->lookahead_index) ||
+          (page+1==eng->page_index && eng->lookahead_index+1==page))))
+        drop_lookahead(eng);
     const re_page_t *retained = re_chapter_page(&eng->chapter, page);
     /* The caller verified the card session and source. No archive is
      * needed for retained pages whose illustrations are all resident. */
@@ -2932,6 +2955,10 @@ static bool displayed_copy(const reader_engine_t *eng, const struct reader_previ
 }
 
 bool reader_engine_reserve_space(reader_engine_t *eng) {
+    if (eng->lookahead && mogo_available()<EDGE_SPARE+RE_ARENA_REPLAY_PAGE_BUDGET) {
+        drop_lookahead(eng);
+        eng->lookahead_skip=true;
+    }
     /* Protect both directions while paging inside a long chapter. No
      * neighbor map is due until we actually approach a chapter edge. */
     if ((re_chapter_progressive(&eng->chapter) || (eng->is_epub && eng->page_index>=2)) &&
@@ -3114,10 +3141,27 @@ void reader_engine_prepare_open(reader_engine_t *eng, const mogo_type_t *type,
     if (page) warm_page(eng, page, eng->chapter.data, type, fmt, weight);
 }
 
+/* The normal preview was just consumed. Keep its recent/return slots and
+ * move the predicted cursor and its page storage together, even mid-replay. */
+static void promote_lookahead(reader_engine_t *e) {
+    if (!e->lookahead || (e->lookahead_index!=e->page_index+1 &&
+                          e->lookahead_index+1!=e->page_index)) return;
+    if (e->lookahead_view.page) {
+        release_view(e,&e->ahead);
+        e->ahead=e->lookahead_view;
+        e->ahead_index=e->lookahead_index;
+        e->lookahead_view=(re_chapter_view_t){0};
+    }
+    mogo_free(e->preview);
+    e->preview=e->lookahead;
+    e->lookahead=NULL;
+}
+
 bool reader_engine_warm_adjacent(reader_engine_t *eng, const mogo_type_t *type,
                                  const reader_format_t *fmt, int weight, bool backward, size_t before_scan) {
     if (!eng || !eng->valid || !type) return false;
     uint32_t index = backward ? eng->page_index - 1 : eng->page_index + 1;
+    if (eng->lookahead && eng->lookahead_index==index) promote_lookahead(eng);
     const re_page_t *page = backward && !eng->page_index ? NULL : re_chapter_page(&eng->chapter, index);
     if (!page && eng->behind.page && eng->behind_index==index) page=eng->behind.page;
     if (!page && index<eng->page_count && re_chapter_progressive(&eng->chapter)) {
@@ -3139,6 +3183,60 @@ bool reader_engine_warm_adjacent(reader_engine_t *eng, const mogo_type_t *type,
         page=eng->ahead.page;
     }
     return warm_page(eng, page, eng->chapter.data, type, fmt, weight);
+}
+
+bool reader_engine_warm_lookahead(reader_engine_t *e,const mogo_type_t *type,
+                                  const reader_format_t *fmt,int weight,bool backward) {
+    if (!e || !type || !e->valid || e->seek_pair || e->adjacent_art || e->lookahead_skip ||
+        (backward && e->page_index<2)) return false;
+    uint32_t index=backward?e->page_index-2:e->page_index+2;
+    if (index>=e->page_count) return false;
+    if (e->lookahead && (e->lookahead_index!=index || e->lookahead->weight!=weight))
+        drop_lookahead(e);
+    if (e->lookahead && mogo_available()<EDGE_SPARE) {
+        drop_lookahead(e);
+        e->lookahead_skip=true;
+        return false;
+    }
+    if (e->lookahead && e->lookahead->done) return false;
+    const re_page_t *next=near_page(e,backward?index+1:index-1);
+    if (!preview_matches(e->preview,next,weight) || !e->preview->done) return false;
+    if (!e->lookahead) {
+        const re_page_t *page=re_chapter_page(&e->chapter,index);
+        size_t need=EDGE_SPARE+sizeof(*e->lookahead);
+        if (!page) need+=RE_ARENA_REPLAY_PAGE_BUDGET;
+        if (mogo_available()<need) return false;
+        if (!page && re_chapter_progressive(&e->chapter)) {
+            scoped_doc_t sd={.is_epub=true};
+            metrics_ctx_t mc={.fragment=(uint16_t)e->chapter_index};
+            re_chapter_options_t opt;
+            fill_options(type,fmt,&sd,&mc,&opt);
+            opt.arena_budget=RE_ARENA_REPLAY_PAGE_BUDGET;
+            if (re_chapter_materialize(&e->chapter,index,&opt,&e->lookahead_view)==MOGO_OK)
+                page=e->lookahead_view.page;
+        }
+        /* No archive access, image replacement or eviction of a nearer page. */
+        if (!page || re_page_has_images(page) || preview_matches(e->recent[0],page,weight) ||
+            preview_matches(e->recent[1],page,weight) || mogo_available()<EDGE_SPARE+sizeof(*e->lookahead) ||
+            !(e->lookahead=mogo_alloc(sizeof(*e->lookahead)))) {
+            drop_lookahead(e);
+            e->lookahead_skip=true;
+            return false;
+        }
+        e->lookahead_index=index;
+        e->lookahead->cursor.page=NULL;
+    }
+    const re_page_t *page=e->lookahead_view.page?e->lookahead_view.page:re_chapter_page(&e->chapter,index);
+    struct reader_preview *saved=e->preview;
+    e->preview=e->lookahead;
+    bool more=warm_page(e,page,e->chapter.data,type,fmt,weight);
+    e->lookahead=e->preview;
+    e->preview=saved;
+    if (!more && (!e->lookahead || !e->lookahead->done)) {
+        drop_lookahead(e);
+        e->lookahead_skip=true;
+    }
+    return more;
 }
 
 /* Before a normal turn, behind holds the immediate return page. A seek
@@ -3263,6 +3361,7 @@ bool reader_engine_cross(reader_engine_t *eng, const char *path, mogo_page_sourc
                (eng->page_index + 1 != eng->page_count || pos->chapter != eng->chapter_index + 1))
         return false;
     drop_adjacent_art(eng);
+    drop_lookahead(eng);
     if (eng->other.chapter.data && eng->other.index == pos->chapter) swap_edges(eng);
     struct reader_boundary *b = eng->edge.boundary;
     if (!b || !eng->edge.chapter.data || b->book != src->epub || eng->edge.index != pos->chapter)
@@ -3398,6 +3497,7 @@ bool reader_engine_use_preview(reader_engine_t *eng, mogo_canvas_t *c, int heade
             eng->recent[0] = p;
         }
     }
+    promote_lookahead(eng);
     map->utf8[map->len] = 0;
     return true;
 }

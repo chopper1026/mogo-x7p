@@ -45,11 +45,18 @@ void epd_display_direct_l8_landscape(const uint8_t *pixels, uint32_t stride,
 void epd_display_discard_prepared(void);
 void epd_display_submit_prepared(EpdDrawMode mode);
 
-/* Pixel-level 85.4 Hz Ring-LUT pipeline engine for 30-42+ Hz UI animations.
- * Preserves untouched 16-gray pixels via non-diagonal ring states and records
- * erased dark pixels for automatic zero-flash GL16_FAST settle polish. */
+/* 85.4 Hz Ring-LUT subframes preserve untouched gray pixels. Native GRAY4
+ * restores changed levels from the canvas after stopping. Only the prepared
+ * L8 renderer records erasures for automatic black/white compensation. */
 bool epd_display_pipe_begin(uint8_t drive_b, uint8_t drive_w, uint8_t pre_b);
 bool epd_display_pipe_active(void);
+/* One native UI producer. The first batch starts immediately. Subsequent
+ * batches sharing a scan period can wait for the next hardware EOF. */
+bool epd_display_pipe_sync(uint32_t timeout_ms);
+/* Previous and current are complete column-major portrait GRAY4 canvases.
+ * Only differing nibbles in the inclusive rectangle enter the fast pipe. */
+bool epd_display_pipe_gray4_delta(const uint8_t *previous, const uint8_t *current,
+                                  uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1);
 void epd_display_pipe_l8_portrait(const uint8_t *pixels, uint32_t stride,
                                   uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1);
 void epd_display_pipe_l8_landscape(const uint8_t *pixels, uint32_t stride,

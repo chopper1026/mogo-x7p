@@ -103,10 +103,11 @@ def main():
         run('cc',*flags,'-Wall','-Wextra','-Werror','tests/mogo/reader_resample.c','-o',out/'reader_resample')
         run(out/'reader_resample')
         panel=Path('src/boards/epd_e0470a03_57x/gyd7n6')
-        run('cc',*flags,'-Itests/epd_waveform/stubs','-I'+str(panel),
+        run('cc',*flags,'-DLCD_USING_EPD_E0470A03_V10_57',
+            '-Itests/epd_waveform/stubs','-I'+str(panel),'-I'+str(panel.parent),
             '-ISiFli-SDK/customer/peripherals/display/epd_e0470a03/waveform',
             'tests/mogo/ripple_cases.c','src/mogo/display/home_ripple.c',
-            panel/'reference_waveform.c','-o',out/'ripple_cases')
+            panel/'reference_waveform.c',panel/'epd_policy.c','-o',out/'ripple_cases')
         run(out/'ripple_cases')
         (out/'epd_json.h').write_text('')
         run('cc', *flags, '-Wall','-Wextra','-Werror','-I'+str(out),'-Isrc/mogo/services',
@@ -159,7 +160,7 @@ def main():
             'src/mogo/app/shelf_art.c', *cover_objects,
             'src/ui/native/quick.c','src/ui/native/light_drag.c','src/mogo/services/screenshot.c',
             '-Isrc/boards','tests/mogo/frontlight_cases.c','tests/mogo/aw99703.c',
-            'src/ui/native/lock_view.c','src/ui/native/wallpaper.c','src/mogo/services/book_wallpaper.c','src/mogo/services/gallery.c','src/mogo/services/wall_art.c','src/mogo/app/gallery_input.c','src/mogo/services/dashboard_books.c','src/mogo/services/dashboard_excerpt.c','src/mogo/services/calendar.c','src/mogo/app/lock_calendar.c','src/mogo/app/lock_clock.c','src/mogo/app/gallery_draw.c','src/mogo/app/wallpaper_render.c','src/mogo/app/book_ticket_styles.c','src/mogo/app/book_lock_collage.c','src/mogo/app/wallpaper_picker.c',
+            'src/ui/native/lock_view.c','src/ui/native/wallpaper.c','src/mogo/services/book_wallpaper.c','src/mogo/services/gallery.c','src/mogo/services/wall_art.c','src/mogo/app/gallery_input.c','src/mogo/services/dashboard_books.c','src/mogo/services/dashboard_excerpt.c','src/mogo/services/calendar.c','src/mogo/app/lock_calendar.c','src/mogo/app/lock_clock.c','src/mogo/app/gallery_draw.c','src/mogo/app/wallpaper_render.c','tests/mogo/epic_scale.c','src/mogo/app/book_ticket_styles.c','src/mogo/app/book_lock_collage.c','src/mogo/app/wallpaper_picker.c',
             'src/mogo/services/reading_journal_model.c','src/mogo/app/journal_draw.c','src/mogo/app/power_usage.c','src/mogo/app/log_view.c','src/mogo/app/upgrade_view.c','tests/mogo/energy.c','src/mogo/app/dashboard.c','src/mogo/app/home_header.c',
             '-ISiFli-SDK/external/cJSON-1.7.17','-Drt_memcpy=memcpy','-Drt_memset=memset','SiFli-SDK/external/cJSON-1.7.17/cJSON.c',
             'src/mogo/services/weather_model.c','src/mogo/app/weather_draw.c',

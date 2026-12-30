@@ -9,6 +9,8 @@ static const uint8_t *columns;
 static bool observed_columns;
 void epd_home_columns_stage(const uint8_t *bits) { columns=bits; }
 static touch_scope_t scope={.tab=-1};
+static bool queued;
+bool native_background_busy(void) { return queued; }
 static bool enabled=true;
 void epd_home_ripple_stage(ripple_direction_t dir) { staged=dir; }
 touch_scope_t native_touch_scope(void) { return scope; }
@@ -89,12 +91,35 @@ bool epd_panel_last_frame_succeeded(void) { assert(!pipe_running && now>=busy_un
 bool epd_display_pipe_active(void) { return pipe_running; }
 static uint8_t shadow[MOGO_PIXELS/2];
 static mogo_canvas_t injected={.bits=shadow};
-static bool a2,decline;
+static bool a2,decline,sync_failure;
+static int temperature=23;
+static unsigned keyboard_patches;
+int epd_wave_get_temperature(void) { return temperature; }
+bool epd_wave_direct_blocked(void) { return pending_full; }
+bool epd_display_pipe_sync(uint32_t timeout_ms) {
+    assert(timeout_ms==16);
+    return pipe_running && !stop_at && !sync_failure;
+}
+bool epd_display_pipe_gray4_delta(const uint8_t *previous,const uint8_t *current,
+                                  uint16_t x,uint16_t y,uint16_t r,uint16_t b) {
+    assert(pipe_running && previous==window && previous!=current);
+    assert(x<=r && r<WIDTH && y<=b && b<HEIGHT);
+    unsigned changed=0;
+    for (unsigned col=0;col<WIDTH;col++) for (unsigned j=0;j<HEIGHT/2;j++) {
+        size_t pos=col*(HEIGHT/2)+j;
+        if (previous[pos]==current[pos]) continue;
+        assert(col>=x && col<=r && j*2>=y && j*2+1<=b);
+        ++changed;
+    }
+    assert(changed);
+    ++keyboard_patches;
+    return true;
+}
 static unsigned sessions,poses;
 bool epd_display_pipe_begin(uint8_t b,uint8_t w,uint8_t pre) {
     assert(!pipe_running);
     a2=!b && !w && !pre;
-    if (!a2) assert(b==12 && w==14 && pre==2);
+    if (!a2) assert(b==12 && ((w==14 && pre==2) || (w==12 && !pre)));
     if (decline) return false;
     ++sessions;
     poses=0;
@@ -283,13 +308,85 @@ int main(void) {
         assert(full==full_base && native_full_refresh_count()==completed_base);
     }
 
-    /* Incremental keyboard updates use DU_FAST; opening/closing keyboard uses PARTIAL. */
-    scope.tab=-1; scope.layer=0x82; scope.keys_top=560;
+    /* Whole app redraws can be tiny physical changes. Keep just one pipe
+     * open until idle and repair the union, even after reverting a popup. */
+    scope.tab=-1; scope.layer=0x82; scope.keys_top=560; scope.layout=3;
     c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
     assert(native_present(&c) && last_submitted_mode==EPD_DRAW_MODE_PARTIAL);
-    c.dirty=(mogo_rect_t){36,240,612,480};
-    assert(native_present(&c) && last_submitted_mode==EPD_DRAW_MODE_FAST);
-    scope.keys_top=0; scope.layer=0x02;
+    unsigned opened=sessions, rendered=draws;
+    assert(native_keyboard_ready(scope));
+    for (unsigned i=0;i<12;i++) {
+        now+=41;
+        unsigned x=i%2?610:36,y=i%2?920:240;
+        bits[x*(HEIGHT/2)+y/2]^=0xf0;
+        c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
+        assert(native_present(&c) && !c.dirty.w && pipe_running && !stop_at);
+        assert(sessions==opened+1 && keyboard_patches==i+1 && draws==rendered);
+        assert(!memcmp(window,bits,sizeof bits));
+        assert(!native_slider_buffer(patch));
+    }
+    c.dirty=patch;
+    assert(native_present(&c) && !c.dirty.w && keyboard_patches==12);
+    now+=339;
+    assert(native_keyboard_delay(900)==1 && native_keyboard_settle(&c) && pipe_running);
+    now++;
+    queued=true;
+    assert(native_keyboard_delay(900)==16 && native_keyboard_settle(&c) && pipe_running);
+    queued=false;
+    assert(native_keyboard_delay(900)==0 && native_keyboard_settle(&c));
+    assert(!pipe_running && draws==rendered+1 && last_submitted_mode==EPD_DRAW_MODE_PARTIAL);
+    assert(sent.x<=36 && sent.y==240 && sent.x+sent.w>610 && sent.y+sent.h==922);
+    assert(native_keyboard_delay(900)==900);
+    bits[0]^=0x0f; c.dirty=patch;
+    assert(native_present(&c) && pipe_running);
+    scope.layout=4;
+    c.dirty=(mogo_rect_t){24,560,636,510};
+    assert(native_present(&c) && !pipe_running && !sent.x && !sent.y);
+    temperature=9;
+    assert(!native_keyboard_ready(scope));
+    bits[1]^=0xff; c.dirty=patch;
+    assert(native_present(&c) && !pipe_running && last_submitted_mode==EPD_DRAW_MODE_PARTIAL);
+    temperature=23;
+    decline=true;
+    bits[1]^=0xff; c.dirty=patch;
+    assert(native_present(&c) && !pipe_running);
+    decline=false;
+    bits[1]^=0xff; c.dirty=patch;
+    assert(native_present(&c) && pipe_running);
+    sync_failure=true;
+    bits[1]^=0xff; c.dirty=patch;
+    assert(native_present(&c) && !pipe_running && !c.dirty.w);
+    sync_failure=false;
+    bits[1]^=0xff; c.dirty=patch;
+    assert(native_present(&c) && pipe_running);
+    scope.password_visible=true;
+    bits[2]^=0xff; c.dirty=patch;
+    assert(!native_keyboard_ready(scope) && native_present(&c) && !pipe_running);
+    assert(observed_columns && window[2]!=bits[2] && !keys.valid);
+    scope.password_visible=false;
+    bits[2]^=0xff; c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
+    assert(native_present(&c) && native_keyboard_ready(scope));
+    bits[1]^=0xff; c.dirty=patch;
+    assert(native_present(&c) && pipe_running);
+    pipe_running=false;
+    last_ok=false;
+    queued=true;
+    assert(!native_keyboard_delay(900) && native_keyboard_settle(&c));
+    queued=false;
+    assert(observed_columns && sent.w==WIDTH && sent.h==HEIGHT && last_ok);
+    assert(full==full_base+1 && native_full_refresh_count()==completed_base+1);
+    full_base=full; completed_base=native_full_refresh_count();
+    bits[1]^=0xff; c.dirty=patch;
+    assert(native_present(&c) && pipe_running);
+    epd_wave_request_full();
+    assert(!native_keyboard_ready(scope));
+    bits[1]^=0xff; c.dirty=patch;
+    assert(native_present(&c) && !pipe_running && !pending_full);
+    assert(full==full_base+1 && native_full_refresh_count()==completed_base+1);
+    full_base=full; completed_base=native_full_refresh_count();
+    bits[1]^=0xff; c.dirty=patch;
+    assert(native_present(&c) && pipe_running);
+    scope.keys_top=0; scope.layer=0x02; scope.layout=0;
     c.dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
     assert(native_present(&c) && last_submitted_mode==EPD_DRAW_MODE_PARTIAL);
 

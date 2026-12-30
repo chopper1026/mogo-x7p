@@ -152,6 +152,11 @@ void wifi_password_open(void) {
     ui_text_edit_init(&edit,password,sizeof password);
     ui_keyboard_begin(&edit,true);
 }
+void wifi_password_scope(touch_scope_t *s) {
+    s->keys_top=PREF_KEYS_Y;
+    s->layout=ui_keyboard_layout_id();
+    s->password_visible=reveal;
+}
 void wifi_password_close(void) {
     ui_keyboard_end();
     volatile char *s=password;

@@ -9,6 +9,7 @@ void wifi_screen_draw(mogo_canvas_t *,bool english);
 bool wifi_screen_back(void);
 bool wifi_screen_tap(point_t first,point_t last);
 void wifi_password_open(void);
+void wifi_password_scope(touch_scope_t *);
 void wifi_password_close(void);
 void wifi_password_draw(mogo_canvas_t *,bool english);
 bool wifi_password_tap(point_t first,point_t last);

@@ -32,7 +32,7 @@ typedef struct {
 } rc_input_t;
 typedef struct {
     bool active,armed;
-    uint32_t start,last;
+    uint32_t start,last,interacted;
 } rc_timer_t;
 typedef struct {
     rc_panel_t panel;

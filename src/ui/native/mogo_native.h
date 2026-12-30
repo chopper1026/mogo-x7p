@@ -62,6 +62,9 @@ bool home_reader_hold(int key);
 bool home_reader_gesture(int key,unsigned gesture);
 void home_reader_interrupt(void);
 bool home_reader_timing(void);
+uint32_t home_reader_wait(void);
+void home_reader_waited(uint32_t elapsed);
+uint32_t native_reader_wait(void);
 unsigned home_nav_style(void);
 void home_nav_draw(mogo_canvas_t *,unsigned tab);
 bool home_customize(void);
@@ -108,10 +111,14 @@ bool native_wallpaper_preview_ex(mogo_canvas_t *canvas,mogo_rect_t area,uint8_t 
 typedef struct {
     uint32_t layer,detail,session,layout;
     int tab,keys_top;
-    bool capture,blocked;
+    bool capture,blocked,password_visible;
 } touch_scope_t;
 touch_scope_t home_touch_scope(void);
 touch_scope_t native_touch_scope(void);
+bool native_keyboard_ready(touch_scope_t scope);
+uint32_t native_keyboard_delay(uint32_t limit);
+bool native_keyboard_settle(mogo_canvas_t *canvas);
+void home_keyboard_redraw(void);
 void native_input_frame(bool success,bool whole);
 void native_input_barrier(void);
 void native_input_continue_pull(void);

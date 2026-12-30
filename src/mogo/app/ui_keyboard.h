@@ -35,5 +35,11 @@ ui_keyboard_result_t ui_keyboard_hold_tick(bool held, int x, int y, int64_t now_
 bool ui_keyboard_pending(void);
 /// 仅标识按键布局，不随输入字符或候选翻页变化。/ Layout identity independent of text and candidate pages.
 unsigned ui_keyboard_layout_id(void);
+/* Visual feedback only. A preview never edits the buffer, changes layout
+ * or starts deletion. Password editors never publish a character. */
+bool ui_keyboard_hint_press(int x,int y,int top);
+bool ui_keyboard_hint_release(bool cancel,uint32_t now);
+bool ui_keyboard_hint_expire(uint32_t now);
+uint32_t ui_keyboard_hint_delay(uint32_t now,uint32_t limit);
 /// 左右滑动候选页，边界不循环。/ Swipe candidate pages without wrapping at the edges.
 bool ui_keyboard_page(int direction);

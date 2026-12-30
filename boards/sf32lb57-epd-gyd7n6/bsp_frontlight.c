@@ -22,14 +22,14 @@
 
 static struct rt_device frontlight;
 static struct rt_i2c_bus_device *frontlight_bus;
-static uint8_t frontlight_percent;
+static uint16_t frontlight_q8;
 static frontlight_mode_t frontlight_mode = FRONTLIGHT_MIXED;
 
 void bsp_frontlight_power_off(void)
 {
     rt_pin_mode(AW99703_ENABLE_PIN, PIN_MODE_OUTPUT);
     rt_pin_write(AW99703_ENABLE_PIN, PIN_LOW);
-    frontlight_percent = 0;
+    frontlight_q8 = 0;
 }
 
 /* 101-step strictly monotonic perceptual Gamma 2.2 LUT over 0..1024 (11-bit).
@@ -49,11 +49,15 @@ static const uint16_t frontlight_gamma_lut[101] = {
     1024
 };
 
-static uint16_t frontlight_level_for(uint8_t percent, frontlight_mode_t mode)
+static uint16_t frontlight_level_for(uint16_t q8, frontlight_mode_t mode)
 {
-    if (percent == 0) return 0;
-    if (percent > 100) percent = 100;
+    if (!q8) return 0;
+    unsigned percent = q8 / FRONTLIGHT_Q8_ONE;
+    unsigned fraction = q8 % FRONTLIGHT_Q8_ONE;
     uint16_t level = frontlight_gamma_lut[percent];
+    if (fraction)
+        level += ((frontlight_gamma_lut[percent + 1] - level) * fraction +
+                  FRONTLIGHT_Q8_ONE / 2u) / FRONTLIGHT_Q8_ONE;
     /* MIXED drives both cool & warm LED strings in parallel; scale by 0.54x
      * so switching COOL <-> MIXED <-> WARM preserves constant perceived brightness. */
     if (mode == FRONTLIGHT_MIXED)
@@ -102,32 +106,24 @@ static rt_size_t frontlight_read(rt_device_t dev, rt_off_t pos,
 {
     if (!buffer || size == 0)
         return 0;
-    *(uint8_t *)buffer = frontlight_percent;
+    *(uint8_t *)buffer = frontlight_percent_from_q8(frontlight_q8);
     return 1;
 }
 
-static rt_size_t frontlight_write(rt_device_t dev, rt_off_t pos,
-                                 const void *buffer, rt_size_t size)
+static rt_err_t frontlight_apply(uint16_t q8)
 {
-    uint8_t percent;
-    uint16_t level;
-
-    if (!buffer || size == 0)
-        return 0;
-    percent = *(const uint8_t *)buffer;
-    if (percent > 100)
-        percent = 100;
-    if (percent == frontlight_percent)
-        return 1;
-
-    if (percent == 0)
+    if (q8 > FRONTLIGHT_Q8_MAX || (q8 && q8 < FRONTLIGHT_Q8_ONE / 2u))
+        return -RT_EINVAL;
+    if (q8 == frontlight_q8) return RT_EOK;
+    if (!q8)
     {
         rt_pin_write(AW99703_ENABLE_PIN, PIN_LOW);
-        frontlight_percent = 0;
-        return 1;
+        frontlight_q8 = 0;
+        return RT_EOK;
     }
 
-    if (frontlight_percent == 0)
+    uint16_t level = frontlight_level_for(q8, frontlight_mode);
+    if (frontlight_q8 == 0)
     {
         rt_pin_write(AW99703_ENABLE_PIN, PIN_HIGH);
         rt_thread_mdelay(1); /* HWEN to I2C ready: at least 250 us. */
@@ -139,29 +135,48 @@ static rt_size_t frontlight_write(rt_device_t dev, rt_off_t pos,
             aw99703_write(AW99703_BSTCTR2, 0x40) != RT_EOK)
             goto failed;
     }
-
-    /* Perceptual Gamma 2.2 + dual-channel constant-brightness compensation. */
-    level = frontlight_level_for(percent, frontlight_mode);
+    else if (level == frontlight_level_for(frontlight_q8, frontlight_mode))
+    {
+        /* Preserve the exact reversal point without repeating I2C writes. */
+        frontlight_q8 = q8;
+        return RT_EOK;
+    }
     /* The chip latches the 11-bit brightness when LEDMSB is written. */
     if (aw99703_write(AW99703_LEDLSB, level & 0x07) != RT_EOK ||
         aw99703_write(AW99703_LEDMSB, level >> 3) != RT_EOK ||
-        aw99703_write(AW99703_MODE,
-                      AW99703_LINEAR_I2C | AW99703_BACKLIGHT) != RT_EOK)
+        (!frontlight_q8 && aw99703_write(AW99703_MODE,
+                      AW99703_LINEAR_I2C | AW99703_BACKLIGHT) != RT_EOK))
         goto failed;
 
-    frontlight_percent = percent;
-    return 1;
+    frontlight_q8 = q8;
+    return RT_EOK;
 
 failed:
     rt_pin_write(AW99703_ENABLE_PIN, PIN_LOW);
-    frontlight_percent = 0;
+    frontlight_q8 = 0;
     LOG_E("AW99703 I2C write failed");
-    return 0;
+    return -RT_EIO;
+}
+
+static rt_size_t frontlight_write(rt_device_t dev, rt_off_t pos,
+                                 const void *buffer, rt_size_t size)
+{
+    if (!buffer || size == 0) return 0;
+    uint8_t percent = *(const uint8_t *)buffer;
+    if (percent > 100) percent = 100;
+    return frontlight_apply(percent * FRONTLIGHT_Q8_ONE) == RT_EOK;
 }
 
 static rt_err_t frontlight_control(rt_device_t dev, int command, void *argument)
 {
     if (!argument) return -RT_EINVAL;
+    if (command == FRONTLIGHT_CTRL_GET_Q8)
+    {
+        *(uint16_t *)argument = frontlight_q8;
+        return RT_EOK;
+    }
+    if (command == FRONTLIGHT_CTRL_SET_Q8)
+        return frontlight_apply(*(const uint16_t *)argument);
     frontlight_mode_t *mode = argument;
     if (command == FRONTLIGHT_CTRL_GET_MODE)
     {
@@ -171,15 +186,15 @@ static rt_err_t frontlight_control(rt_device_t dev, int command, void *argument)
     if (command != FRONTLIGHT_CTRL_SET_MODE) return -RT_ENOSYS;
     if ((unsigned)*mode >= FRONTLIGHT_MODE_COUNT) return -RT_EINVAL;
     if (*mode == frontlight_mode) return RT_EOK;
-    if (frontlight_percent)
+    if (frontlight_q8)
     {
-        uint16_t level = frontlight_level_for(frontlight_percent, *mode);
+        uint16_t level = frontlight_level_for(frontlight_q8, *mode);
         if (aw99703_write(AW99703_LEDCUR, channel_current(*mode)) != RT_EOK ||
             aw99703_write(AW99703_LEDLSB, level & 0x07) != RT_EOK ||
             aw99703_write(AW99703_LEDMSB, level >> 3) != RT_EOK)
         {
             rt_pin_write(AW99703_ENABLE_PIN, PIN_LOW);
-            frontlight_percent = 0;
+            frontlight_q8 = 0;
             return -RT_EIO;
         }
     }

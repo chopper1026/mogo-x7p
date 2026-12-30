@@ -16,11 +16,22 @@
 #include "bf0_hal.h"
 #include "epd_display_chunks.h"
 #include "epd_panel_pm.h"
+#include <string.h>
 
 static rt_device_t lcd;
 static uint8_t *window;
 static bool drain_required=true;
 static uint32_t full_refresh_completed;
+enum { KEY_IDLE_MS=340, PIPE_SYNC_MS=16 };
+/* During a keyboard session only, reuse the idle SDK transfer window as
+ * the last accepted column-major image. An accumulated GRAY4 repair is
+ * mandatory even if the final keystroke exactly restores the first image. */
+static struct {
+    touch_scope_t scope;
+    bool valid,live;
+    mogo_rect_t repair;
+    uint32_t last;
+} keys;
 _Static_assert(WIDTH==LCD_HOR_RES_MAX && HEIGHT==LCD_VER_RES_MAX,"panel geometry");
 
 uint32_t native_full_refresh_count(void) { return full_refresh_completed; }
@@ -65,11 +76,12 @@ static bool wait_transfer(void)
 
 uint8_t *native_slider_buffer(mogo_rect_t r)
 {
-    if (!window || (unsigned)r.x>=WIDTH || (unsigned)r.y>=HEIGHT ||
+    if (keys.live || !window || (unsigned)r.x>=WIDTH || (unsigned)r.y>=HEIGHT ||
         r.w<=0 || r.w>WIDTH-r.x || r.h<=0 || r.h>HEIGHT-r.y ||
         r.w*r.h>MOGO_PIXELS/2) return NULL;
     if (!epd_display_pipe_active() && (drain_required || !transfer_ready() || !epd_panel_last_frame_succeeded()))
         return NULL;
+    keys.valid=false;
     return window;
 }
 
@@ -77,6 +89,7 @@ bool native_slider_send(mogo_rect_t r)
 {
     /* Same bipolar drive as the factory control center. */
     if (!epd_display_pipe_active() && !epd_display_pipe_begin(12u,14u,2u)) return false;
+    if (!epd_display_pipe_sync(PIPE_SYNC_MS)) return false;
     epd_display_pipe_l8_portrait(window,r.w,r.x,r.y,r.x+r.w-1,r.y+r.h-1);
     epd_display_pipe_commit();
     return true;
@@ -95,13 +108,88 @@ typedef enum {
     PRESENT_READER_TURN,
     PRESENT_NIGHT_TURN,
     PRESENT_NIGHT_CLEAN,
+    PRESENT_KEY_SETTLE,
 } present_kind_t;
+
+static mogo_rect_t include_area(mogo_rect_t a,mogo_rect_t b)
+{
+    if (!a.w) return b;
+    if (!b.w) return a;
+    int right=a.x+a.w,bottom=a.y+a.h;
+    if (b.x+b.w>right) right=b.x+b.w;
+    if (b.y+b.h>bottom) bottom=b.y+b.h;
+    if (b.x<a.x) a.x=b.x;
+    if (b.y<a.y) a.y=b.y;
+    return (mogo_rect_t){a.x,a.y,right-a.x,bottom-a.y};
+}
+
+static bool keyboard_cacheable(touch_scope_t s)
+{
+    return s.keys_top>0 && s.layout && !s.capture && !s.blocked && !s.password_visible;
+}
+
+bool native_keyboard_ready(touch_scope_t s)
+{
+    return keys.valid && keyboard_cacheable(s) && keys.scope.keys_top==s.keys_top &&
+        keys.scope.layer==s.layer && keys.scope.detail==s.detail && keys.scope.tab==s.tab &&
+        keys.scope.layout==s.layout && keys.scope.session==s.session &&
+        !drain_required && !epd_wave_direct_blocked() && epd_wave_get_temperature()>=10;
+}
+
+static bool keyboard_delta(mogo_canvas_t *c)
+{
+    mogo_changed_area(c,window);
+    mogo_rect_t r=c->dirty;
+    if (!r.w) return true;
+    if (keys.live) {
+        if (!epd_display_pipe_active()) return false;
+    } else {
+        if (!transfer_ready() || !epd_panel_last_frame_succeeded() ||
+            !epd_display_pipe_begin(12u,12u,0u)) return false;
+    }
+    if (!epd_display_pipe_sync(PIPE_SYNC_MS) ||
+        !epd_display_pipe_gray4_delta(window,c->bits,r.x,r.y,r.x+r.w-1,r.y+r.h-1)) return false;
+    epd_display_pipe_commit();
+    keys.repair=include_area(keys.repair,r);
+    keys.live=true;
+    keys.last=native_ms();
+    /* The comparison bounds whole byte pairs. A keycap often touches
+     * fewer than 4 KiB out of a 406 KiB frame. */
+    for (int x=r.x;x<r.x+r.w;x++) {
+        size_t offset=x*(HEIGHT/2)+r.y/2;
+        memcpy(window+offset,c->bits+offset,r.h/2);
+    }
+    c->dirty=(mogo_rect_t){0};
+    return true;
+}
+
+uint32_t native_keyboard_delay(uint32_t limit)
+{
+    if (!keys.live) return limit;
+    uint32_t elapsed=native_elapsed(keys.last);
+    if (!epd_display_pipe_active()) return 0;
+    /* Give a contact already in flight the next poll. The driver's
+     * independent idle timeout still ends a held or abandoned gesture. */
+    if (elapsed>=KEY_IDLE_MS) {
+        if (!native_background_busy()) return 0;
+        return limit<PIPE_SYNC_MS ? limit : PIPE_SYNC_MS;
+    }
+    return KEY_IDLE_MS-elapsed<limit ? KEY_IDLE_MS-elapsed : limit;
+}
 
 static bool present(mogo_canvas_t *c,ripple_direction_t direction,bool settings,present_kind_t kind,bool fast)
 {
     if (!c->dirty.w) return true;
     native_slider_stop();
     if (!wait_transfer()) return false;
+    /* A failed direct scan may leave epoch codes in the shadow. Resubmit
+     * every desired nibble for the driver's INIT/GC16 recovery. */
+    if (!drain_required && !epd_panel_last_frame_succeeded()) {
+        c->dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
+        direction=RIPPLE_OFF;
+        fast=false;
+        epd_wave_request_full();
+    }
     if (!window) {
         /* Factory INIT returns the device to L8. Set GRAY4 after it completes. */
         uint16_t format=RTGRAPHIC_PIXEL_FORMAT_GRAY4;
@@ -169,15 +257,29 @@ void native_gesture_swipe(int dx)
 
 static bool present_page(mogo_canvas_t *c,ripple_direction_t swipe,present_kind_t kind)
 {
-    static int shown_tab=-1,last_kb_top;
-    static uint32_t last_kb_layer;
+    static int shown_tab=-1;
     /* A rejected or empty submission must not animate a later redraw. */
     ripple_direction_t gesture=gesture_direction;
     gesture_direction=RIPPLE_OFF;
     edge_feedback_merge(c);
+    if (!c->dirty.w && !keys.live) return true;
+    touch_scope_t scope=native_touch_scope();
+    bool editing=!gesture && !c->rotation && keyboard_cacheable(scope) &&
+                 (kind==PRESENT_SYSTEM || kind==PRESENT_PARTIAL);
+    if (editing && native_keyboard_ready(scope) && keyboard_delta(c)) {
+        /* A full UI repaint can amount to just one changed glyph. Keep queued
+         * contacts in this same layout, with the normal input ordering. */
+        native_input_frame(true,false);
+        return true;
+    }
+    if (keys.live) c->dirty=include_area(c->dirty,keys.repair);
+    /* Send an explicitly revealed password from the canvas itself. Never
+     * retain a second copy in the shared transfer / keyboard buffer. */
+    if (scope.password_visible && !c->rotation) c->dirty=(mogo_rect_t){0,0,WIDTH,HEIGHT};
+    keys.valid=keys.live=false;
+    keys.repair=(mogo_rect_t){0};
     if (!c->dirty.w) return true;
     bool whole=c->dirty.w==WIDTH && c->dirty.h==HEIGHT;
-    touch_scope_t scope=native_touch_scope();
     int tab=scope.tab;
     if (scope.blocked || scope.capture || c->rotation || (tab==2 && !scope.detail)) tab=-1;
     ripple_direction_t direction=RIPPLE_OFF;
@@ -191,16 +293,16 @@ static bool present_page(mogo_canvas_t *c,ripple_direction_t swipe,present_kind_
             else if (tab==3) direction=swipe;
         }
     }
-    bool kb_fast=!gesture && !c->rotation && scope.keys_top>0 &&
-                 scope.keys_top==last_kb_top && scope.layer==last_kb_layer &&
-                 kind!=PRESENT_READER_TURN && kind!=PRESENT_NIGHT_TURN;
     tab_mark(TT_SUBMIT);
     bool button_fast=kind==PRESENT_BUTTON && !whole && !c->rotation;
-    bool ok=present(c,direction,tab==3 && shown_tab==3,kind,kb_fast || button_fast);
+    bool ok=present(c,direction,tab==3 && shown_tab==3,kind,button_fast);
     tab_finish(tab,ok);
     shown_tab=ok?tab:-1;
-    last_kb_top=ok?scope.keys_top:0;
-    last_kb_layer=ok?scope.layer:0;
+    if (ok && (editing || (kind==PRESENT_KEY_SETTLE && !c->rotation && keyboard_cacheable(scope)))) {
+        memcpy(window,c->bits,MOGO_PIXELS/2);
+        keys.valid=true;
+        keys.scope=scope;
+    }
     native_input_frame(ok,whole);
     if (!ok) {
         drain_required=true;
@@ -209,6 +311,12 @@ static bool present_page(mogo_canvas_t *c,ripple_direction_t swipe,present_kind_
         device_log_event(LOG_PANEL_FAILURE,whole,0,0);
     }
     return ok;
+}
+
+bool native_keyboard_settle(mogo_canvas_t *c)
+{
+    if (!keys.live || native_keyboard_delay(1)) return true;
+    return present_page(c,RIPPLE_OFF,PRESENT_KEY_SETTLE);
 }
 
 bool native_present(mogo_canvas_t *c) { return present_page(c,RIPPLE_OFF,PRESENT_SYSTEM); }

@@ -34,6 +34,11 @@ bool rc_input_valid(const rc_input_t *p) {
     }
     return interval && (!p->locked || recovery);
 }
+uint32_t rc_turn_delay(const rc_timer_t *timer,unsigned seconds,uint32_t now) {
+    uint32_t interval=(seconds?seconds:10)*1000u;
+    uint32_t elapsed=now-timer->start;
+    return elapsed>=interval?0:interval-elapsed;
+}
 bool rc_due(rc_timer_t *timer,unsigned seconds,uint32_t now,bool eligible) {
     if (!timer->active || !eligible) { timer->armed=false; return false; }
     if (!timer->armed || now-timer->last>1000) {
@@ -41,7 +46,7 @@ bool rc_due(rc_timer_t *timer,unsigned seconds,uint32_t now,bool eligible) {
         timer->start=now;
     }
     timer->last=now;
-    if (now-timer->start<(seconds?seconds:10)*1000u) return false;
+    if (rc_turn_delay(timer,seconds,now)) return false;
     timer->armed=false;
     return true;
 }

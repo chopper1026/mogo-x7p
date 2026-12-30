@@ -16,6 +16,8 @@ static inline bool rc_input_panel(rc_panel_t p) {
 rc_input_t rc_input_default(bool reverse);
 bool rc_input_valid(const rc_input_t *);
 unsigned rc_interval(unsigned i);
+enum { RC_UNATTENDED_MS=30u*60u*1000u };
+uint32_t rc_turn_delay(const rc_timer_t *timer,unsigned seconds,uint32_t now);
 bool rc_due(rc_timer_t *timer,unsigned seconds,uint32_t now,bool eligible);
 rc_action_t rc_binding_choice(unsigned option);
 rc_action_t rc_input_hit(rc_panel_t,int x,int y);

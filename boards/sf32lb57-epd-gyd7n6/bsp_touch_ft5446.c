@@ -56,7 +56,7 @@ static bool touch_enabled = true;
 static bool touch_supply_suspended;
 static volatile bool touch_poll_standby;
 static volatile bool touch_standby_woke;
-static volatile bool touch_poll_wake_track;
+static volatile bool touch_contact_active;
 static volatile bool touch_irq_allowed;
 static bool touch_irq_attached;
 static rt_uint32_t touch_irq_mode;
@@ -88,7 +88,7 @@ bool bsp_touch_ft5446_active(void)
 {
     rt_base_t level = rt_hw_interrupt_disable();
     bool active = touch_state == TOUCH_ACTIVE && !touch_sleeping &&
-                  (touch_irq_allowed || touch_poll_standby) && !touch_power_owner;
+                  (touch_irq_allowed || touch_contact_active || touch_poll_standby) && !touch_power_owner;
     rt_hw_interrupt_enable(level);
     return active;
 }
@@ -279,7 +279,7 @@ static rt_err_t touch_reset_config_once_locked(void)
 #endif
     touch_poll_standby = false;
     touch_standby_woke = false;
-    touch_poll_wake_track = false;
+    touch_contact_active = false;
     /* Optional monitor configuration must not disable otherwise usable input. */
     return RT_EOK;
 }
@@ -291,6 +291,22 @@ static rt_err_t touch_reset_config_locked(void)
     ++touch_recovery_attempts;
     touch_recovery_error = touch_reset_config_once_locked();
     return touch_recovery_error;
+}
+
+/* Resume can observe the same contact as the falling-edge ISR. Claim its
+ * one wakeup before releasing the semaphore, with no IPC in the IRQ guard. */
+static void touch_queue_contact(void)
+{
+    rt_base_t level = rt_hw_interrupt_disable();
+    bool pending = touch_contact_active;
+    touch_contact_active = true;
+    rt_hw_interrupt_enable(level);
+    if (!pending)
+    {
+        rt_err_t result = rt_sem_release(driver.isr_sem);
+        RT_ASSERT(result == RT_EOK);
+        (void)result;
+    }
 }
 
 static rt_err_t touch_resume_locked(void)
@@ -310,7 +326,7 @@ static rt_err_t touch_resume_locked(void)
         touch_state = TOUCH_ACTIVE;
         touch_recovery_attempts = 0;
         /* Sample a contact whose falling edge occurred during reset. */
-        rt_sem_release(driver.isr_sem);
+        touch_queue_contact();
     }
     else
     {
@@ -327,7 +343,7 @@ static rt_err_t touch_sleep_locked(void)
 
     touch_poll_standby = false;
     touch_standby_woke = false;
-    touch_poll_wake_track = false;
+    touch_contact_active = false;
     touch_state = TOUCH_FAULT;
     err = was_active ? touch_mask_irq_locked() : touch_reset_config_locked();
     if (err != RT_EOK) return err;
@@ -408,7 +424,7 @@ static rt_err_t touch_apply_policy_locked(void)
         if (err != RT_EOK) return err;
         touch_poll_standby = false;
         touch_standby_woke = false;
-        touch_poll_wake_track = false;
+        touch_contact_active = false;
         touch_sleeping = true;
         touch_state = TOUCH_ASLEEP;
         touch_cut_sleep_supply_locked();
@@ -465,13 +481,17 @@ rt_err_t bsp_touch_ft5446_set_poll_standby(bool enabled, bool notify_contact)
             err = -RT_EBUSY;
             goto DONE;
         }
-        if (driver.isr_sem && driver.isr_sem->value > 0)
+        if (touch_contact_active || !touch_irq_allowed ||
+            (driver.isr_sem && driver.isr_sem->value > 0))
         {
             err = -RT_EBUSY;
             goto DONE;
         }
         err = touch_mask_irq_locked();
         if (err != RT_EOK) goto DONE;
+        /* An IRQ may have arrived between the guard and masking. tpread
+         * might already own the semaphore and be waiting for touch_lock. */
+        if (touch_contact_active) { err = -RT_EBUSY; goto DONE; }
 
         rt_uint8_t mode = 0xffu;
         err = write_reg(FT_ID_G_MODE, FT_G_MODE_POLLING);
@@ -521,8 +541,7 @@ rt_err_t bsp_touch_ft5446_set_poll_standby(bool enabled, bool notify_contact)
                 }
                 else
                 {
-                    touch_poll_wake_track = true;
-                    rt_sem_release(driver.isr_sem);
+                    touch_queue_contact();
                 }
                 err = -RT_EBUSY;
             }
@@ -578,8 +597,7 @@ rt_err_t bsp_touch_ft5446_set_poll_standby(bool enabled, bool notify_contact)
                     /* Track the wake-up contact until lift-off so a drag/swipe
                      * starting in G_MODE=0 cannot stall if FT5446U defers INT
                      * pulsing until the next touch cycle after G_MODE 0->1. */
-                    touch_poll_wake_track = true;
-                    rt_sem_release(driver.isr_sem);
+                    touch_queue_contact();
                 }
             }
             else
@@ -657,11 +675,15 @@ static rt_err_t read_point(touch_msg_t p_msg)
 
     if (touch_sleeping || touch_poll_standby || touch_state != TOUCH_ACTIVE)
     {
+        touch_contact_active = false;
         err = RT_EEMPTY;
         goto DONE;
     }
-    err = touch_enable_irq_locked();
-    if (err != RT_EOK) goto ERROR_HANDLE;
+    /* tpread repeats on RT_EOK at BSP_TOUCH_SAMPLE_HZ. Keep the IRQ masked
+     * across the contact, including a first sample requested by resume. */
+    bool tracking = touch_contact_active;
+    touch_contact_active = true;
+    if (touch_irq_allowed && touch_mask_irq_locked() != RT_EOK) goto ERROR_HANDLE;
 
     if (!ft_bus || read_regs(FT_TD_STATUS, sizeof(report), report) != RT_EOK)
         goto ERROR_HANDLE;
@@ -669,11 +691,20 @@ static rt_err_t read_point(touch_msg_t p_msg)
     uint8_t contacts = report[0];
     unsigned event = report[1] >> 6;
     /* A reserved TD_STATUS bit, unused contact ID or release ends the read. */
-    err = RT_EEMPTY;
     if (!contacts || (contacts & 0xf0u) || (report[3] >> 4) == 0x0fu ||
         (event != 0 && event != 2))
     {
-        touch_poll_wake_track = false;
+        touch_contact_active = false;
+        if (touch_enable_irq_locked() != RT_EOK) goto ERROR_HANDLE;
+        err = RT_EEMPTY;
+#ifdef TOUCH_IRQ_PIN
+        /* Cover a falling edge missed while masked. One extra sample per
+         * contact bounds retries even if INT stays low without valid data. */
+        if (tracking && rt_pin_read(TOUCH_IRQ_PIN) == PIN_LOW && touch_irq_allowed)
+            err = RT_EOK;
+#else
+        (void)tracking;
+#endif
         goto DONE;
     }
 
@@ -685,11 +716,13 @@ static rt_err_t read_point(touch_msg_t p_msg)
 #ifdef RT_USING_FINSH
     ++probe_contacts;
 #endif
-    if (contacts > 1 || touch_poll_wake_track) err = RT_EOK;
+    err = RT_EOK;
     goto DONE;
 
 ERROR_HANDLE:
-    touch_poll_wake_track = false;
+    touch_contact_active = false;
+    if (touch_state == TOUCH_ACTIVE && !touch_sleeping && !touch_poll_standby)
+        (void)touch_enable_irq_locked();
     LOG_E("Error, return Up event, x = %d, y = %d\n", p_msg->x, p_msg->y);
 
     err = RT_ERROR;
@@ -700,8 +733,6 @@ DONE:
 
 static void irq_handler(void *arg)
 {
-    rt_err_t ret = RT_ERROR;
-
     (void)arg;
     if (!touch_irq_allowed) return;
 #ifdef RT_USING_FINSH
@@ -717,10 +748,9 @@ static void irq_handler(void *arg)
         return;
     }
 
+    touch_irq_allowed = false;
     rt_touch_irq_pin_enable(0);
-
-    ret = rt_sem_release(driver.isr_sem);
-    RT_ASSERT(RT_EOK == ret);
+    touch_queue_contact();
 }
 
 static rt_err_t init(void)
@@ -751,7 +781,7 @@ static rt_err_t deinit(void)
     /* The framework owns subsequent power-down and the next init. */
     touch_poll_standby = false;
     touch_standby_woke = false;
-    touch_poll_wake_track = false;
+    touch_contact_active = false;
     touch_supply_suspended = false;
     touch_state = TOUCH_OFF;
     touch_recovery_attempts = 0;

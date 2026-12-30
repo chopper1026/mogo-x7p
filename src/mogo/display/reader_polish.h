@@ -7,9 +7,9 @@
 /* Unstaging returns true only if a saturated LUT deferred the polish. */
 bool epd_reader_polish_stage(const mogo_rect_t *spans,size_t count);
 
-/* Native GRAY4 has no prepared-frame erase mask. Probe with slot zero,
- * then tag unchanged white pixels directly after reserving a white-target
- * transition. As in the factory polish path, the low nibble stays white. */
+/* Selection dismissal supplies explicit spans independently of the prepared
+ * L8 erase mask. Probe with slot zero, then tag unchanged white pixels
+ * after reserving a white-target transition. Keep the low nibble white. */
 static inline EPD_GRAY_HOT unsigned reader_polish_apply(const mogo_rect_t *spans,size_t count,
         uint8_t *mixed,epd_gray_dirty_t *dirty,uint8_t slot) {
     unsigned tagged=0;

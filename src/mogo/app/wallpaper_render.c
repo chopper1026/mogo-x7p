@@ -2,14 +2,15 @@
 /* Adapted from E4P image_decode, ui_image_dither and book_lock_cover.
  * The same sampling window drives the lock face and its picker preview. */
 #include "services/gallery.h"
+#include "mogo_memory.h"
+#include "../../platform/epd_image.h"
 
 /// 按填满目标、居中裁剪计算的源图窗口；不拉伸。/ Source window for aspect fill and centered cropping, without stretching.
 typedef struct {
     unsigned x, y, width, height; ///< 源窗口坐标与尺寸 / Source window coordinates and dimensions
 } book_crop_t;
 
-/// 面板范围内的灰阶封面绘制；中心对齐、双线性、无额外位图。
-/// Center-aligned bilinear drawing for panel-sized cover windows; no extra bitmap.
+/* Center-aligned CPU reference, also used to check the EPIC result. */
 typedef struct { int32_t start, step, last; } image_gray_axis_t;
 typedef struct { const uint8_t *top, *bottom; unsigned frac; } image_gray_row_t;
 
@@ -64,6 +65,51 @@ static book_crop_t book_cover_crop(unsigned src_width, unsigned src_height,
 }
 #include "display/image_tone.h"
 enum picture_mode { BOOK, PHOTO, ART };
+
+/* EPIC uses endpoint-aligned Q10 scaling. Check the two edges of each
+ * hardware strip as well as the interior against our center-aligned filter.
+ * Reject visible strip errors and large phase shifts before touching GRAY4. */
+static bool scale_matches(const uint8_t *src,unsigned stride,unsigned w,unsigned h,
+                          const uint8_t *out,unsigned dw,unsigned dh) {
+    image_gray_axis_t xs=image_gray_axis(w,dw),ys=image_gray_axis(h,dh);
+    unsigned error=0,count=0;
+    for (unsigned j=0;j<=16;++j) {
+        unsigned y=(dh-1)*j/16;
+        image_gray_row_t row=image_gray_row(src,stride,ys,y);
+        for (unsigned i=0;i<=18;++i) {
+            unsigned x=i<=16?(dw-1)*i/16:447+(i-17);
+            if (x>=dw) continue;
+            int delta=(int)image_gray_sample(row,xs,x)-out[y*dw+x];
+            if (delta<0) delta=-delta;
+            if (delta>17) return false;
+            error+=(unsigned)delta;
+            ++count;
+        }
+    }
+    return error<=count*3;
+}
+
+/* Only opaque portrait renders. Keep the source alive for fallback and
+ * give the DMA output entire private cache lines, including the last row. */
+static uint8_t *scale_large(const cover_image_t *im,book_crop_t src,mogo_rect_t r,void **owner) {
+    unsigned w=(unsigned)r.w,h=(unsigned)r.h;
+    if (w*h<192u*1024u || (src.width==w && src.height==h) ||
+        src.width*4u<w || src.height*4u<h || src.width>w*4u || src.height>h*4u) return NULL;
+    size_t bytes=(w*h+31u)&~31u;
+    if (mogo_available()<2u*1024u*1024u+bytes+31u) return NULL;
+    void *p=mogo_alloc(bytes+31u);
+    if (!p) return NULL;
+    uint8_t *out=(uint8_t *)(((uintptr_t)p+31u)&~(uintptr_t)31u);
+    if (!epd_image_epic_gray_transform(im->gray,im->width,src.x,src.y,src.width,src.height,
+                                        out,w,h,w,bytes,false,false,NULL,NULL) ||
+        !scale_matches(im->gray+src.y*im->width+src.x,im->width,src.width,src.height,out,w,h)) {
+        mogo_free(p);
+        return NULL;
+    }
+    *owner=p;
+    return out;
+}
+
 static bool render(const cover_image_t *im,mogo_canvas_t *c,mogo_rect_t area,bool crop,enum picture_mode mode) {
     if (!im || !im->gray || !im->width || im->width>MOGO_WIDTH ||
         !im->height || im->height>MOGO_HEIGHT || !c || !c->bits || c->rotation>3 ||
@@ -100,9 +146,12 @@ static bool render(const cover_image_t *im,mogo_canvas_t *c,mogo_rect_t area,boo
     image_gray_axis_t xs=image_gray_axis(src.width,r.w),ys=image_gray_axis(src.height,r.h);
     /* An opaque full page already owns the entire damage rectangle. Pack
      * adjacent rows together and reuse the exact same tone and dither. */
-    if (!c->rotation && mode!=PHOTO && area.w==MOGO_WIDTH && area.h==MOGO_HEIGHT) {
+    if (!c->rotation && area.w==MOGO_WIDTH && area.h==MOGO_HEIGHT) {
+        void *owner=NULL;
+        const uint8_t *scaled=scale_large(im,src,r,&owner);
         uint8_t tones[256];
-        for (int i=0;i<256;i++) tones[i]=mode==ART?ui_image_wallpaper_tone(i):ui_image_cover_tone(i,100);
+        for (int i=0;i<256;i++) tones[i]=mode==ART?ui_image_wallpaper_tone(i):
+            mode==BOOK?ui_image_cover_tone(i,100):i;
         c->dirty=area;
         for (int y=0;y<r.h;) {
             int py=r.y+y;
@@ -111,14 +160,17 @@ static bool render(const cover_image_t *im,mogo_canvas_t *c,mogo_rect_t area,boo
             image_gray_row_t b=pair?image_gray_row(origin,w,ys,y+1):a;
             for (int x=0;x<r.w;x++) {
                 int px=r.x+x;
-                uint8_t lo=ui_image_dither_gray(tones[image_gray_sample(a,xs,x)],px,py)>>4;
+                uint8_t l=scaled?scaled[y*r.w+x]:image_gray_sample(a,xs,x);
+                uint8_t lo=ui_image_dither_gray(tones[l],px,py)>>4;
                 if (pair) {
-                    uint8_t hi=ui_image_dither_gray(tones[image_gray_sample(b,xs,x)],px,py+1)>>4;
+                    uint8_t u=scaled?scaled[(y+1)*r.w+x]:image_gray_sample(b,xs,x);
+                    uint8_t hi=ui_image_dither_gray(tones[u],px,py+1)>>4;
                     c->bits[(px*MOGO_HEIGHT+py)/2]=lo|(hi<<4);
                 } else mogo_pixel(c,px,py,lo);
             }
             y+=pair?2:1;
         }
+        if (owner) mogo_free(owner);
         return true;
     }
     for (int y=0;y<r.h;y++) {

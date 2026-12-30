@@ -33,7 +33,10 @@ static void reader_input_regression(void) {
         unsigned seconds=rc_interval(i);
         rc_timer_t timer={.active=true};
         uint32_t initial=UINT32_MAX-4100;
-        for (unsigned j=0;j<seconds;j++) assert(!rc_due(&timer,seconds,initial+j*1000,true));
+        for (unsigned j=0;j<seconds;j++) {
+            assert(!rc_due(&timer,seconds,initial+j*1000,true));
+            assert(rc_turn_delay(&timer,seconds,initial+j*1000)==(seconds-j)*1000);
+        }
         assert(rc_due(&timer,seconds,initial+seconds*1000,true) && !timer.armed);
     }
     assert(!mkdir("reader-input",0700) && !chdir("reader-input"));
@@ -75,8 +78,40 @@ static void reader_input_regression(void) {
     fail_save=false;
     for (int i=4;i>=0;i--) { tap(70+i*124,990); assert(s->input.seconds==rc_interval(i)); }
     tap(600,810); tap(350,282); assert(s->timer.active && s->panel==RC_BODY);
-    tick_reader(4300);
-    overlay=true; tick_reader(300);
+    home_process();
+    /* With no earlier service, input or lock deadline, count the waits of
+     * one complete interval. Wrap the clock in every configuration. */
+    uint32_t saved_now=now;
+    rc_timer_t saved_timer=s->timer;
+    uint8_t saved_seconds=s->input.seconds;
+    for (unsigned i=0;i<5;i++) {
+        now=UINT32_MAX-2100;
+        s->input.seconds=rc_interval(i);
+        s->timer=(rc_timer_t){.active=true,.interacted=now};
+        assert(!rc_due(&s->timer,s->input.seconds,now,true));
+        unsigned waits=0,ms=s->input.seconds*1000u;
+        do {
+            uint32_t delay=home_reader_wait();
+            assert(delay && delay<=4000 && ++waits<=8);
+            now+=delay;
+            home_reader_waited(delay);
+        } while (!rc_due(&s->timer,s->input.seconds,now,true));
+        assert(now-s->timer.interacted==ms && waits==(ms+3999)/4000);
+    }
+    now=saved_now;
+    s->timer=saved_timer;
+    s->input.seconds=saved_seconds;
+    uint32_t human=s->timer.interacted;
+    uint64_t read_before=active->book->progress.read_ms;
+    assert(home_reader_wait()==4000);
+    /* A pending service can shorten a sleep, without moving the deadline. */
+    now+=1350; home_reader_waited(1350); home_process();
+    assert(home_reader_wait()==3650);
+    now+=2650; home_reader_waited(2650); home_process();
+    assert(home_reader_wait()==1000 && s->timer.interacted==human);
+    assert(active->book->progress.read_ms==read_before+4000);
+    tick_reader(300);
+    overlay=true; assert(!home_reader_wait()); tick_reader(300);
     overlay=false; tick_reader(4250);
     assert(!active->book->progress.pos.offset && home_reader_timing());
     now+=1100; home_process();
@@ -88,7 +123,7 @@ static void reader_input_regression(void) {
     tick_reader(1600);
     fail_display=false; home_process();
     unsigned pos=active->book->progress.pos.offset;
-    assert(pos && active->session_turns==1);
+    assert(pos && active->session_turns==1 && s->timer.interacted==human);
     tick_reader(3000);
     assert(home_reader_gesture(3,RC_SINGLE)); home_process();
     assert(!active->book->progress.pos.offset);
@@ -100,6 +135,12 @@ static void reader_input_regression(void) {
     assert(!active->book->progress.pos.offset);
     touch(N_CANCEL,550,600);
     tick_reader(5500); assert(active->book->progress.pos.offset==pos);
+    home_process();
+    s->timer.interacted=now-RC_UNATTENDED_MS+25;
+    assert(home_reader_wait()==25);
+    now+=25; home_process();
+    assert(!s->timer.active && !home_reader_wait() && active->book->progress.pos.offset==pos);
+    s->timer=(rc_timer_t){.active=true,.interacted=now};
     home_pause(); assert(!s->timer.active);
     home_resume(); home_process(); tick_reader(6000); assert(active->book->progress.pos.offset==pos);
     rc_input_t binds=s->input;

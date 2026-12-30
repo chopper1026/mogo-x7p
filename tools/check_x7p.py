@@ -50,9 +50,19 @@ def check_sources():
             {f'project/{BOARD}/ptab.json', f'project/{BOARD}/link.lds'}, 'layout inputs')
     panel = PIN['product_panel_sha256']
     require(set(panel) == {'src/boards/epd_e0470a03_57x/reference57/epd_e0470a03.c',
+                           'src/boards/epd_e0470a03_57x/epd_display_chunks.h',
+                           'src/boards/epd_e0470a03_57x/epd_waveform.h',
+                           'src/boards/epd_e0470a03_57x/gyd7n6/epd_policy.c',
                            'src/boards/epd_e0470a03_57x/gyd7n6/reference_waveform.c'}
             and panel.keys() <= frozen.keys(), 'panel extension')
-    for name, expected in {**frozen, **layout, **panel}.items():
+    light = PIN['product_frontlight_sha256']
+    require(set(light) == {'boards/sf32lb57-epd-gyd7n6/bsp_frontlight.c',
+                           'src/boards/frontlight_device.h'}
+            and light.keys() <= frozen.keys(), 'frontlight extension')
+    touch = PIN['product_touch_sha256']
+    require(set(touch) == {'boards/sf32lb57-epd-gyd7n6/bsp_touch_ft5446.c'}
+            and touch.keys() <= frozen.keys(), 'touch extension')
+    for name, expected in {**frozen, **layout, **panel, **touch, **light}.items():
         require(sha((ROOT/name).read_bytes()) == expected, name)
     for top in ['boards','src/boards','components/sdcard','components/wlan']:
         for path in (ROOT/top).rglob('*'):
@@ -61,7 +71,7 @@ def check_sources():
     for path in (ROOT/'src').rglob('*'):
         if path.suffix in {'.c','.h','.cpp','.inc'} or path.name=='SConscript':
             screen(path.read_bytes(), path)
-    print(f'PASS SDK revision, {len(frozen)-len(panel)} factory files, pinned ripple driver, X7P linker and partition inputs, source scan')
+    print(f'PASS SDK revision, {len(frozen)-len(panel)-len(touch)-len(light)} factory files, pinned panel, frontlight and FT5446 drivers, X7P linker and partition inputs, source scan')
 
 
 def check_linked_font(linked):
@@ -279,6 +289,9 @@ def check_product(table, units, main, base):
                    'edge_feedback_show','edge_feedback_step',
                    'home_edge_back','home_horizontal_zone','home_gesture_capture',
                    'epd_display_pipe_begin','epd_display_pipe_l8_portrait','epd_display_pipe_commit',
+                   'epd_display_pipe_sync','epd_display_pipe_gray4_delta',
+                   'epd_image_epic_gray_transform','HAL_EPIC_BlendStartEx_IT',
+                   'ui_keyboard_hint_press','native_keyboard_settle',
                    'light_drag_process','frontlight_preview_mode','quick_preview_slider',
                    'native_font_init','home_process','native_pages_process','crf_batch',
                    'epd_power_process','board_pm_set_system_sleep'):
