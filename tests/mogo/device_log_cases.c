@@ -97,6 +97,9 @@ int main(void) {
     contents("+70999ms resume user=1","from=1");
     contents("sleep elapsed_s=25200 deep_returns=17 timer_wakes=16","from=1");
     contents("sleep before_mv=4130 wake_mv=4041","from=1");
+    device_log_event(LOG_WIRELESS,19,4,-7);
+    device_log_flush();
+    contents("wireless page=19 phase=4 rc=-7","ssid=");
     device_log_event(LOG_SLEEP_START,0,0,0);
     assert(device_log_clear(card));
     assert(!device_log_status().bytes && !device_log_status().lines && !access(SYSLOG_DIR,F_OK));

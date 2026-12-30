@@ -10,7 +10,7 @@ typedef struct {
     portal_upload_t upload;
     storage_info_t card;
     char station[33];
-    bool hotspot, show_url, failed, connected, connecting;
+    bool hotspot, show_url, failed, connected, connecting, timed_out;
 } transfer_view_t;
 
 static inline bool transfer_ready(const transfer_view_t *v) {

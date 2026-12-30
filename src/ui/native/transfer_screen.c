@@ -5,6 +5,7 @@
 #include "lock_view.h"
 #include "net/wlan_service.h"
 #include "portal/portal_http.h"
+#include "services/device_log.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,12 +16,23 @@ static bool waiting,usb_failed;
 static uint64_t capacity;
 static uint32_t card_revision;
 static wlan_lease_t wifi_lease;
+static uint32_t wifi_since;
+static int last_phase,last_error;
+static rt_err_t start_error;
+
+static void report(int phase,int error) {
+    if (phase==last_phase && error==last_error) return;
+    last_phase=phase;
+    last_error=error;
+    device_log_event(LOG_WIRELESS,mode,phase,error);
+}
 
 static void acquire_wifi(void) {
     if (wifi_lease.active) return;
     portal_snapshot_t s;
     portal_snapshot(&s);
-    if (!s.hotspot_requested) (void)wlan_service_lease_acquire(&wifi_lease);
+    wifi_since=native_ms();
+    start_error=s.hotspot_requested?RT_EOK:wlan_service_lease_acquire(&wifi_lease);
 }
 void transfer_screen_close(void) {
     wlan_service_lease_release(&wifi_lease);
@@ -43,11 +55,13 @@ static void poll_usb(void) {
 }
 static void start_ap(void) {
     view.show_url=false;
-    view.failed=!portal_http_files_idle() || portal_start()!=RT_EOK;
+    start_error=portal_http_files_idle()?portal_start():-RT_EBUSY;
+    view.failed=start_error!=RT_EOK;
 }
 void transfer_screen_open(native_page_t page) {
     transfer_screen_close();
     mode=page;
+    last_phase=-1;
     view=(transfer_view_t){.hotspot=page==N_HOTSPOT};
     if (page==N_USB) {
         usb_card_reader_status(&reader);
@@ -60,21 +74,37 @@ void transfer_screen_open(native_page_t page) {
     if (view.hotspot) start_ap();
     else acquire_wifi();
 }
+static int wifi_error(wlan_radio_status_t radio) {
+    if (!wifi_lease.active || radio.connected) return RT_EOK;
+    if (native_elapsed(wifi_since)>=45000) return -RT_ETIMEOUT;
+    return radio.busy?RT_EOK:radio.join_error;
+}
 static void sample_network(void) {
     portal_snapshot(&view.network);
     portal_upload_snapshot(&view.upload);
-    if (view.hotspot && !view.network.hotspot_requested) view.failed=true;
+    int error=start_error?start_error:view.network.error;
+    if (view.hotspot) {
+        view.failed=start_error || !view.network.hotspot_requested || view.network.phase==PORTAL_ERROR;
+        view.timed_out=view.failed && error==-RT_ETIMEOUT;
+    }
     if (!view.hotspot) {
-        view.failed=view.network.phase==PORTAL_ERROR;
         wlan_snapshot_t s={0};
-        view.connected=native_wifi_connected();
-        view.connecting=wifi_lease.active && !view.connected;
+        wlan_radio_status_t radio={0};
+        wlan_service_radio_status(&radio);
+        if (view.connected && !radio.connected) wifi_since=native_ms();
+        view.connected=radio.connected;
+        int join=wifi_error(radio);
+        if (join) error=join;
+        view.failed=join || (view.connected && view.network.phase==PORTAL_ERROR);
+        view.timed_out=join==-RT_ETIMEOUT;
+        view.connecting=wifi_lease.active && !view.connected && !view.failed;
         view.station[0]=0;
         if (wlan_service_snapshot(&s)==RT_EOK) {
             if (s.connected) memcpy(view.station,s.current.id.ssid,sizeof view.station);
             wlan_service_snapshot_free(&s);
         }
     }
+    report(view.hotspot && view.network.failure?(int)view.network.failure:(int)view.network.phase,error);
     if (!transfer_ready(&view))
         view.upload=(portal_upload_t){.revision=view.upload.revision};
     card_revision=storage_revision();
@@ -103,11 +133,14 @@ bool transfer_screen_changed(void) {
     portal_upload_t u;
     portal_snapshot(&s);
     portal_upload_snapshot(&u);
-    bool connected=!view.hotspot && native_wifi_connected();
-    bool connecting=!view.hotspot && wifi_lease.active && !connected;
+    wlan_radio_status_t radio={0};
+    if (!view.hotspot) wlan_service_radio_status(&radio);
+    int join=wifi_error(radio);
+    bool connecting=wifi_lease.active && !radio.connected && !join;
     return s.revision!=view.network.revision || u.revision!=view.upload.revision ||
            storage_revision()!=card_revision ||
-           (!view.hotspot && (view.connected!=connected || view.connecting!=connecting));
+           (!view.hotspot && (view.connected!=radio.connected || view.connecting!=connecting ||
+            view.timed_out!=(join==-RT_ETIMEOUT)));
 }
 bool transfer_screen_input(point_t from,point_t to,bool back,bool english) {
     int tab=back || mode==N_USB?-1:nav_tab(from.x,from.y,to.x,to.y);
@@ -149,7 +182,7 @@ bool transfer_screen_input(point_t from,point_t to,bool back,bool english) {
             native_open(N_WIFI);
             return true;
         }
-        if (view.hotspot && !view.failed) portal_stop();
+        if (view.hotspot && !start_error) portal_stop();
     }
     transfer_screen_close();
     native_open(N_HOME_VIEW);
@@ -168,7 +201,7 @@ bool transfer_screen_back(bool english) {
             native_notice(english?"Wait for transfer to finish":"请等待传输完成");
             return false;
         }
-        if (view.hotspot && !view.failed) portal_stop();
+        if (view.hotspot && !start_error) portal_stop();
     }
     transfer_screen_close();
     native_open(N_HOME_VIEW);

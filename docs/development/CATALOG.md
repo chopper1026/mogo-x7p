@@ -224,6 +224,7 @@
 - [docs/development/validation/20261230-x7p-settle.md](validation/20261230-x7p-settle.md)
 - [docs/development/validation/20261230-x7p-shelf-fade.md](validation/20261230-x7p-shelf-fade.md)
 - [docs/development/validation/20261230-x7p-temperature.md](validation/20261230-x7p-temperature.md)
+- [docs/development/validation/20261230-x7p-wireless.md](validation/20261230-x7p-wireless.md)
 
 ## 变更与历程
 
@@ -361,3 +362,4 @@
 - [docs/development/changes/20261230-x7p-settle.md](changes/20261230-x7p-settle.md)
 - [docs/development/changes/20261230-x7p-shelf-fade.md](changes/20261230-x7p-shelf-fade.md)
 - [docs/development/changes/20261230-x7p-temperature.md](changes/20261230-x7p-temperature.md)
+- [docs/development/changes/20261230-x7p-wireless.md](changes/20261230-x7p-wireless.md)

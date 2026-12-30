@@ -31,6 +31,7 @@ static int current_page;
 static const char *const events[]={
     [LOG_BOOT_INFO]="boot=%u crashes=%u reset=%u",
     [LOG_PAGE_CHANGE]="page=%d from=%d",
+    [LOG_WIRELESS]="wireless page=%d phase=%d rc=%d",
     [LOG_PANEL_FAILURE]="display_failed full=%d page=%d",
     [LOG_FONT_FAILURE]="font_failed page=%d",
     [LOG_SLEEP_START]="preparing_sleep page=%d",
@@ -59,7 +60,7 @@ void device_log_event(device_event_t event,int a,int b,int c) {
     size_t size=syslog_format_line(line,sizeof line,(int64_t)tick_ms*1000,
                                    system_time_get_utc(),body,(size_t)n);
     if (!size) return;
-    if (event==LOG_HEARTBEAT || event==LOG_PAGE_CHANGE)
+    if (event==LOG_HEARTBEAT || event==LOG_PAGE_CHANGE || event==LOG_WIRELESS)
         syslog_ring_push(&r->normal,line,size);
     else syslog_crit_push(&r->important,line,size);
 }

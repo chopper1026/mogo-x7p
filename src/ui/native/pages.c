@@ -2456,7 +2456,7 @@ void native_pages_process(void)
                     tab_stall_stop(PAGES_BG,pg_t0);
                     return;
                 }
-                if (wifi_from_files && s.connected) {
+                if (wifi_from_files && s.ready) {
                     wlan_service_snapshot_free(&s);
                     tab_stall_stop(PAGES_BG,pg_t0);
                     native_open(N_WIFI_TRANSFER);

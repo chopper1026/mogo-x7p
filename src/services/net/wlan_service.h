@@ -29,6 +29,8 @@ typedef struct
 {
     bool enabled, connected;
     int16_t rssi; /* 0 when the connected STA has no valid RSSI. */
+    rt_err_t join_error; /* Last completed join, excluding unrelated power-save errors. */
+    bool busy;
 } wlan_radio_status_t;
 
 typedef enum
@@ -96,8 +98,8 @@ rt_err_t wlan_service_connect(const wlan_network_id_t *id, const char *password)
 rt_err_t wlan_service_connect_ssid(const char *ssid, const char *password);
 rt_err_t wlan_service_disconnect(void);
 rt_err_t wlan_service_forget(const wlan_network_id_t *id);
-/* Auto-connect selects saved credentials only from a completed scan. A failed
- * network stays paused until explicit action or confirmed disappearance. */
+/* Auto-connect selects saved credentials from a completed scan. Failed
+ * candidates cool down before competing again on the normal scan schedule. */
 rt_err_t wlan_service_set_autoconnect(bool enabled);
 rt_err_t wlan_service_set_band(wlan_band_t band);
 rt_err_t wlan_service_radio_state(bool *enabled, bool *connected);

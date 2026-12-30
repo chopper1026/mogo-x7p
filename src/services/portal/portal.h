@@ -5,9 +5,13 @@
 #include <stdint.h>
 
 typedef enum { PORTAL_OFF, PORTAL_STARTING, PORTAL_ON, PORTAL_STOPPING, PORTAL_ERROR } portal_phase_t;
+/* Separate numeric range from portal_phase_t for redacted diagnostics. */
+typedef enum { PORTAL_FAIL_NONE, PORTAL_FAIL_RADIO=10, PORTAL_FAIL_AP,
+               PORTAL_FAIL_ADDRESS, PORTAL_FAIL_HTTP } portal_failure_t;
 typedef struct
 {
     portal_phase_t phase;
+    portal_failure_t failure;
     rt_err_t error;
     uint32_t revision;
     unsigned clients;

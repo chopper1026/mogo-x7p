@@ -5,6 +5,7 @@
 #include "app/file_hub.h"
 #include "lock_view.h"
 #include "net/wlan_service.h"
+#include "services/device_log.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,17 @@ static portal_upload_t progress;
 static usb_card_reader_status_t usb;
 static unsigned starts,stops,exports,lease_acquires,lease_releases,lease_active;
 static bool fail_start,fail_lease;
+static wlan_radio_status_t radio={.connected=true};
+static int last_rc,last_phase,wireless_events;
+extern uint32_t test_ui_ms;
+void device_log_event(device_event_t event,int page,int phase,int rc) {
+    assert(event==LOG_WIRELESS && (page==N_WIFI || page==N_HOTSPOT || page==N_WIFI_TRANSFER));
+    assert(phase>=0);
+    last_rc=rc;
+    last_phase=phase;
+    wireless_events++;
+}
+rt_err_t wlan_service_radio_status(wlan_radio_status_t *s) { *s=radio; return RT_EOK; }
 
 rt_err_t wlan_service_lease_acquire(wlan_lease_t *lease) {
     if (!lease) return -1;
@@ -134,6 +146,34 @@ void test_transfer(mogo_canvas_t *c) {
         transfer_screen_resume();
         assert(lease_active==1);
         assert(transfer_screen_back(en) && lease_active==0);
+        network=(portal_snapshot_t){0};
+        radio=(wlan_radio_status_t){0};
+        test_ui_ms=UINT32_MAX-500;
+        transfer_screen_open(N_WIFI_TRANSFER);
+        render_frame(c,"connecting",en,false);
+        int events=wireless_events;
+        assert(!transfer_screen_changed());
+        radio.join_error=-1;
+        assert(transfer_screen_changed());
+        render_frame(c,"failed-wifi",en,false);
+        assert(last_rc==-1 && !transfer_screen_changed());
+        render_frame(c,"failed-wifi",en,false);
+        assert(wireless_events==events+1);
+        radio.busy=true;
+        assert(transfer_screen_changed());
+        render_frame(c,"joining",en,false);
+        test_ui_ms+=44999;
+        assert(!transfer_screen_changed());
+        ++test_ui_ms;
+        assert(transfer_screen_changed());
+        render_frame(c,"timeout",en,false);
+        assert(last_rc==-RT_ETIMEOUT && !transfer_screen_changed());
+        radio=(wlan_radio_status_t){.connected=true};
+        assert(transfer_screen_changed());
+        render_frame(c,"recovered",en,false);
+        assert(last_rc==0 && !transfer_screen_changed());
+        transfer_screen_close();
+        test_ui_ms=1;
         /* Active hotspot prevents Wi-Fi transfer from acquiring an STA lease. */
         network=(portal_snapshot_t){.phase=PORTAL_ON,.hotspot_requested=true,.url="http://192.168.4.1/"};
         unsigned before_ap=lease_acquires;
@@ -147,6 +187,10 @@ void test_transfer(mogo_canvas_t *c) {
         frame(c,"retry",en);
         fail_start=false;
         assert(press(340,1014) && starts==2);
+        network=(portal_snapshot_t){.phase=PORTAL_ERROR,.failure=PORTAL_FAIL_HTTP,.error=-7,
+                                    .hotspot_requested=true,.revision=2};
+        render_frame(c,"failed-listener",en,false);
+        assert(last_rc==-7 && last_phase==PORTAL_FAIL_HTTP && press(340,1014) && starts==3);
         network=(portal_snapshot_t){.phase=PORTAL_ON,.hotspot_requested=true,.clients=1,
             .ssid="EPD-1234",.password="12345678",.url="http://192.168.4.1/"};
         frame(c,"join",en);

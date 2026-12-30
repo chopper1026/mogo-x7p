@@ -29,7 +29,7 @@
 
 墨云芯 X7pro 上的独立 mogo 阅读固件，当前源码版本为 [0.1.1-beta.5](docs/development/changes/20261228-x7p-beta5.md)。主核和副核均已移除 LVGL 运行时，触摸和显示直接使用原厂设备接口。[签名包版本检查](docs/development/validation/20261222-x7p-version.md)已通过主机测试。可从「设置 → 系统 → 电源使用情况」查看[近 24 小时和近 7 天图表](docs/development/validation/20261222-x7p-energy.md)，已接入[触摸积压处理与连续翻页](docs/development/validation/20261222-x7p-replay.md)。X7P 独立保存数据，已取消跨机型转换和设置备份，见[数据隔离验证](docs/development/validation/20261222-x7p-independent.md)。各功能的实现情况与验证记录见[功能矩阵](docs/development/FEATURES.md)。最近一次实板回读和首帧见[局域网版验证](docs/development/validation/20261222-x7p-lab.md)。此前的 [alpha.28 整片回读、首页与电量图表实测](docs/development/validation/20261222-x7p-board.md)单独记录。[首次引导页实测](docs/development/validation/20261221-x7p-board-check.md)仅适用于 alpha.4，首版功能尚未全部验收。
 
-在「设置 → 系统 → 日志调试」可开启本机[诊断日志](docs/development/validation/20261222-x7p-syslog.md)。默认关闭。请核对[开关状态文字和已写行数](docs/development/validation/20261222-x7p-logfix.md)。启用后日志写入 TF 卡 `/.mogo-x7p/logs/`，清空需要连续确认两次。离线版不上传。局域网测试版可点「上传至 X7P 测试服务」，核对大小后确认。仅发送本机诊断格式的两份日志，完成后显示接收编号。本地文件保留。电脑端文件位于 `outputs/x7p-lab/private/logs/`，不提供远程读取。见[直传与回执验证](docs/development/validation/20261222-x7p-logsend.md)。
+在「设置 → 系统 → 日志调试」可开启本机[诊断日志](docs/development/validation/20261222-x7p-syslog.md)。默认关闭。请核对[开关状态文字和已写行数](docs/development/validation/20261222-x7p-logfix.md)。无线网络和传书页的诊断记录只包含页面、阶段与错误码，不记录网络名称、口令或地址。启用后日志写入 TF 卡 `/.mogo-x7p/logs/`，清空需要连续确认两次。离线版不上传。局域网测试版可点「上传至 X7P 测试服务」，核对大小后确认。仅发送本机诊断格式的两份日志，完成后显示接收编号。本地文件保留。电脑端文件位于 `outputs/x7p-lab/private/logs/`，不提供远程读取。见[直传与回执验证](docs/development/validation/20261222-x7p-logsend.md)。
 
 首次设置后直接进入 mogo 首页。书架扫描 TF 卡 `/books` 下的 TXT、EPUB、MOBI 和 AZW3。点击正文左右区域、滑动或使用侧键翻页，从底部上滑后点工具栏最右侧的“退出”，返回开书来源。长按选词使用 `/dictionaries` 中的 `chinese.mgdict`、`english-zh.mgdict` 或 `english-en.mgdict`。当前仅有基础正文排版，具体限制见[功能表](docs/development/FEATURES.md)。
 
@@ -61,8 +61,8 @@
 
 文件页固定提供三种[传输方式](docs/development/validation/20261222-x7p-transfer.md)。阅读同步和快捷目录仍在下方。
 
-- **WiFi 传输**　设备与手机或电脑连接同一网络。未联网时点“连接 WiFi”，连接成功后回到传书页。扫码或在浏览器输入页面显示的地址。传完后点“停止传输服务”或返回文件管理。
-- **热点传输**　打开页面启动热点。先扫“连接设备热点”的二维码，再切换到“打开传书网页”扫码。也可以手动输入口令和地址。文件上传完成后点“停止传输服务”或返回，关闭热点。
+- **WiFi 传输**　设备与手机或电脑连接同一网络。自动连接失败后会再次尝试。等待 45 秒仍未连上时显示超时，可点“连接 WiFi”手动选择网络。设备取得网络地址后回到传书页。扫码或在浏览器输入页面显示的地址。传完后点“停止传输服务”或返回文件管理。
+- **热点传输**　打开页面启动热点。设备会暂停后台自动连接，遇到临时故障时自动重试一次。若仍未启动，按提示点“重试热点传书”。先扫“连接设备热点”的二维码，再切换到“打开传书网页”扫码。也可以手动输入口令和地址。文件上传完成后点“停止传输服务”或返回，关闭热点。
 - **USB 传输**　用数据线连接电脑。设备交出 TF 卡后，书籍放入 `books`，TTF 字体放入 `fonts`。目录缺失时在电脑上新建即可。等复制完成，在电脑上安全弹出磁盘，再结束读卡。再次共享需重新进入 USB 页。
 
 打开[传书网页](docs/development/validation/20261222-x7p-web.md)直接进入文件传输，无需配对码或账号。选“书籍”后点“选择文件”，书会保存到 TF 卡的 `/books`。网页也能查看划线笔记、设置锁屏壁纸和签名、下载系统日志。

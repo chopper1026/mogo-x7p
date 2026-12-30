@@ -86,6 +86,8 @@ static void status(mogo_canvas_t *c,const transfer_view_t *v,bool ready,bool eng
     char line[128],a[24],b[24];
     ui_draw_round_rect_raw(c,(mogo_rect_t){36,676,612,270},24,0);
     transfer_label(c,64,718,26,556,42,!v->card.mounted?TR("请检查 TF 卡","Check TF card"):
+        v->timed_out?(v->hotspot?TR("热点启动超时","Hotspot timed out"):TR("WiFi 连接超时","Wi-Fi timed out")):
+        v->failed && !v->hotspot && !v->connected?TR("WiFi 连接失败","Wi-Fi connection failed"):
         v->failed?(v->hotspot?TR("热点传书未启动","Hotspot unavailable"):TR("WiFi 传书未启动","Wi-Fi transfer unavailable")):
         !v->hotspot && !v->connected?(v->connecting?TR("正在连接 WiFi…","Connecting to Wi-Fi..."):TR("请先连接 WiFi","Connect to Wi-Fi first")):
         !ready?TR("正在准备传书…","Preparing transfer..."):
@@ -125,15 +127,23 @@ void transfer_network_draw(mogo_canvas_t *c,const transfer_view_t *v,bool englis
                      TR("准备中","Preparing"),ALIGN_RIGHT,0,15);
     char hint[80];
     snprintf(hint,sizeof hint,TR("口令：%s","Password  %s"),s->password);
-    transfer_label(c,66,259,19,548,48,ap?(v->failed?TR("请重试或检查无线网络","Retry or check wireless settings"):
+    transfer_label(c,66,259,19,548,48,ap?(
+        v->failed && s->failure==PORTAL_FAIL_RADIO?TR("无线模块未就绪，请重试","Radio not ready. Try again"):
+        v->failed && s->failure==PORTAL_FAIL_ADDRESS?TR("热点未获取到地址，请重试","No hotspot address. Try again"):
+        v->failed && s->failure==PORTAL_FAIL_HTTP?TR("传书网页启动失败，请重试","Web service failed. Try again"):
+        v->failed?TR("请重试或检查无线网络","Retry or check wireless settings"):
+        s->phase==PORTAL_STARTING && s->error?TR("正在重试启动热点","Retrying hotspot"):
         *s->password?hint:TR("等待热点启动","Waiting for hotspot")):
         ready?TR("设备已连接，手机需同网","Connect your phone to the same Wi-Fi"):
         s->hotspot_requested?TR("请先关闭传书热点","Stop the hotspot first"):
+        v->failed && !v->connected?TR("点下方“连接 WiFi”重新连接","Tap Connect Wi-Fi to reconnect"):
+        v->failed?TR("传书网页启动失败，正在重试","Web service failed. Retrying"):
         v->connected?TR("正在等待网络地址","Waiting for network address"):
         v->connecting?TR("正在自动连接已保存的 WiFi","Connecting to saved Wi-Fi"):TR("尚未连接 WiFi","Wi-Fi disconnected"));
     if (!ready || !draw_qr(c,s,ap && !v->show_url)) {
         ui_draw_round_rect_raw(c,(mogo_rect_t){222,330,240,240},8,160);
-        center(c,450,19,218,50,ready?TR("请手动连接","Connect manually"):v->failed?TR("服务启动失败","Service failed"):
+        center(c,450,19,218,50,ready?TR("请手动连接","Connect manually"):v->timed_out?TR("请重试","Try again"):
+               v->failed && !ap && !v->connected?TR("请重新连接","Reconnect"):v->failed?TR("服务启动失败","Service failed"):
                TR("等待网络地址…","Waiting for address"));
     }
     if (ap) {

@@ -20,6 +20,7 @@ int main(void) {
     const char *valid[]={"boot=30 crashes=3 reset=0","page=5 from=7","display_failed full=1 page=2",
         "font_failed page=2","preparing_sleep page=2","resume user=1","shutdown page=2",
         "awake battery=-1 charging=0 page=2","card_ready page=4",
+        "wireless page=18 phase=4 rc=-7",
         "sleep elapsed_s=25200 deep_returns=17 timer_wakes=16","sleep before_mv=4130 wake_mv=-1"};
     for (unsigned i=0;i<sizeof valid/sizeof *valid;i++) {
         char line[128];
@@ -32,6 +33,7 @@ int main(void) {
         }
     }
     const char *reject[]={ROW "wifi=secret\n","---- +12ms page=0 from=2 password=x\n",
+        "---- +12ms wireless page=19 phase=4 rc=-1 ssid=private\n",
         "---- +12ms sleep before_mv=4130 wake_mv=4041 extra=1\n",
         "---- +12ms book=abcd\n","---- +2ms page=9 from=7\r\n",HEADER "bad\n","---- +1ms page= from=3\n"};
     for (unsigned i=0;i<sizeof reject/sizeof *reject;i++)

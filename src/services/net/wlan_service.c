@@ -153,6 +153,7 @@ static struct
 {
     wlan_network_id_t id;
     unsigned missed_scans;
+    rt_tick_t failed_at;
 } auto_failed[RT_WLAN_CFG_INFO_MAX];
 
 static void wake(uint32_t bits) { if (worker) (void)rt_event_send(&wakeup, bits); }
@@ -768,12 +769,18 @@ static bool same_saved_network(const wlan_network_id_t *a, const wlan_network_id
 }
 
 /* Called with lock held; SDK calls stay outside this lock. */
+static bool sta_blocked_by_ap(void)
+{
+    return (ap_hold && (!enabled || !capabilities.concurrent)) ||
+           (hotspot.active && !hotspot.concurrent);
+}
+
 static bool auto_allowed(void)
 {
     return (enabled || lease_count > 0) && (automatic || sleep_reconnect || lease_count > 0) &&
         (!manual_disconnect || lease_count > 0) &&
         !reset_paused && !sleep_hold && !reset_pending && !policy_dirty &&
-        !(hotspot.active && !hotspot.concurrent) &&
+        !sta_blocked_by_ap() &&
         credentials_result == RT_EOK && policy_result == RT_EOK && band_result == RT_EOK;
 }
 
@@ -787,7 +794,13 @@ static void auto_scan_finished(void)
 static bool auto_blocked(const wlan_network_id_t *id)
 {
     for (unsigned i = 0; i < RT_WLAN_CFG_INFO_MAX; ++i)
-        if (same_saved_network(id, &auto_failed[i].id)) return true;
+        if (same_saved_network(id, &auto_failed[i].id))
+        {
+            if ((rt_tick_t)(rt_tick_get() - auto_failed[i].failed_at) <
+                rt_tick_from_millisecond(15000)) return true;
+            memset(&auto_failed[i], 0, sizeof(auto_failed[i]));
+            break;
+        }
     return false;
 }
 
@@ -798,6 +811,7 @@ static void auto_connect_failed(const wlan_network_id_t *id)
         {
             auto_failed[i].id = *id;
             auto_failed[i].missed_scans = 0;
+            auto_failed[i].failed_at = rt_tick_get();
             return;
         }
 }
@@ -1387,7 +1401,7 @@ static void wlan_worker(void *parameter)
                 result = RT_EOK;
             }
         }
-        if (command.kind == CMD_SCAN) auto_scan_finished();
+        if (command.kind == CMD_SCAN && !command_cancelled(&command)) auto_scan_finished();
         if (!apply) restore_sleep_powersave();
         memset(&command, 0, sizeof(command));
         bool low_latency_retry = false;
@@ -1808,6 +1822,8 @@ rt_err_t wlan_service_radio_status(wlan_radio_status_t *out)
     bool on = radio_enabled();
     out->enabled = on;
     out->connected = on && published.ready && !published.suspended;
+    out->busy = published.busy;
+    out->join_error = connection_error;
     if (out->connected && published.rssi_error == RT_EOK) out->rssi = published.current.rssi;
     give();
     return RT_EOK;
@@ -1833,7 +1849,7 @@ rt_err_t wlan_service_lease_acquire(wlan_lease_t *lease)
 
     take();
     if (sleep_hold || reset_paused || reset_pending || resetting ||
-        (ap_hold && !enabled) || (hotspot.active && !hotspot.concurrent) ||
+        sta_blocked_by_ap() ||
         pending.kind == CMD_AP_START || active_operation == WLAN_OP_HOTSPOT_START)
     {
         give();
@@ -1861,7 +1877,7 @@ rt_err_t wlan_service_lease_acquire(wlan_lease_t *lease)
 
     take();
     if (sleep_hold || reset_paused || reset_pending || resetting ||
-        (ap_hold && !enabled) || (hotspot.active && !hotspot.concurrent) ||
+        sta_blocked_by_ap() ||
         pending.kind == CMD_AP_START || active_operation == WLAN_OP_HOTSPOT_START)
     {
         give();
@@ -1875,6 +1891,7 @@ rt_err_t wlan_service_lease_acquire(wlan_lease_t *lease)
     bool was_on = radio_enabled();
     ++lease_count;
     lease->active = true;
+    connection_error = RT_EOK;
     auto_reset_requested = true;
     if (!was_on)
     {
@@ -1905,7 +1922,7 @@ bool wlan_service_lease_wait_ready(wlan_lease_t *lease, uint32_t timeout_ms,
         if (reset_held() || system_reset_blocks_apps()) return false;
         take();
         bool abort = sleep_hold || reset_paused || reset_pending || resetting ||
-            !radio_enabled() || (ap_hold && !enabled) || (hotspot.active && !hotspot.concurrent) ||
+            !radio_enabled() || sta_blocked_by_ap() ||
             (credentials_result == RT_EOK && !saved_present);
         bool ready = !abort && !policy_dirty && published.ready && !published.suspended &&
             (lease->reused || (!working && pending.kind == CMD_NONE));
@@ -1987,6 +2004,16 @@ rt_err_t wlan_service_ap_acquire(void)
     }
     bool was_on = radio_enabled();
     ap_hold = true;
+    /* Reserve the next turn before waiting for idle. Never discard a manual
+     * command queued while the background worker was finishing. */
+    bool preempt = !capabilities.concurrent && (background_work || pending.background) &&
+        (pending.kind == CMD_NONE || pending.background);
+    if (preempt)
+    {
+        ++operation_epoch;
+        memset(&pending, 0, sizeof(pending));
+        cancel_radio(WLAN_CANCEL_SCAN | WLAN_CANCEL_JOIN);
+    }
     if (!was_on)
     {
         policy_dirty = true;
@@ -1996,7 +2023,7 @@ rt_err_t wlan_service_ap_acquire(void)
         ++published.revision;
     }
     give();
-    if (!was_on) wake(WAKE_COMMAND);
+    if (!was_on || preempt) wake(WAKE_COMMAND);
     return RT_EOK;
 }
 
@@ -2027,8 +2054,8 @@ void wlan_service_ap_release(void)
     {
         ui_app_status_changed();
         cancel_radio(WLAN_CANCEL_ALL);
-        wake(WAKE_COMMAND);
     }
+    wake(WAKE_COMMAND);
 }
 
 rt_err_t wlan_service_snapshot(wlan_snapshot_t *out)

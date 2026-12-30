@@ -6,7 +6,7 @@
 // Native UI thread only. No strings from the card, reader or network enter this API.
 typedef enum { LOG_BOOT_INFO, LOG_PAGE_CHANGE, LOG_PANEL_FAILURE, LOG_FONT_FAILURE,
     LOG_SLEEP_START, LOG_RESUMED, LOG_STOPPING, LOG_HEARTBEAT, LOG_CARD_READY,
-    LOG_SLEEP_REPORT, LOG_SLEEP_VOLTAGE } device_event_t;
+    LOG_SLEEP_REPORT, LOG_SLEEP_VOLTAGE, LOG_WIRELESS } device_event_t;
 typedef struct {
     bool enabled, ready;
     uint32_t session, bytes, lines, dropped, errors;

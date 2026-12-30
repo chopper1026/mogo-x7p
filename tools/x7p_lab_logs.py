@@ -13,6 +13,7 @@ EVENT = re.compile(
     rb'(?:----|\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \+\d{1,12}ms '
     rb'(?:boot=\d+ crashes=\d+ reset=\d+|page=-?\d+ from=-?\d+|display_failed full=-?\d+ page=-?\d+|'
     rb'(?:font_failed|preparing_sleep|shutdown|card_ready) page=-?\d+|resume user=-?\d+|'
+    rb'wireless page=\d{1,10} phase=\d{1,10} rc=-?\d{1,10}|'
     rb'sleep elapsed_s=\d{1,10} deep_returns=\d{1,10} timer_wakes=\d{1,10}|'
     rb'sleep before_mv=-?\d{1,10} wake_mv=-?\d{1,10}|'
     rb'awake battery=-?\d+ charging=-?\d+ page=-?\d+)')

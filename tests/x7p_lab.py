@@ -161,6 +161,7 @@ def run(root, optional_release=None):
             sample = (b'\n# syslog fmt=1 tz=UTC+8 session=2 product=mogo-x7p fw=0.1.1-alpha.2\n'
                       b'---- +25200000ms sleep elapsed_s=25200 deep_returns=17 timer_wakes=16\n'
                       b'---- +25200000ms sleep before_mv=4130 wake_mv=-1\n'
+                      b'---- +25200000ms wireless page=19 phase=4 rc=-7\n'
                       +b'2026-12-22 08:45:00 +37ms page=2 from=1\n'*2000)
             start = dict(size=len(sample))
             call(logs+'start', start, sign=False, expected=401)

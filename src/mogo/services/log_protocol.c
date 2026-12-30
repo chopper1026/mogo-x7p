@@ -35,6 +35,7 @@ static bool event(const char *s) {
         "boot=# crashes=# reset=#", "page=# from=#", "display_failed full=# page=#",
         "font_failed page=#", "preparing_sleep page=#", "resume user=#", "shutdown page=#",
         "awake battery=# charging=# page=#", "card_ready page=#",
+        "wireless page=# phase=# rc=#",
         "sleep elapsed_s=# deep_returns=# timer_wakes=#", "sleep before_mv=# wake_mv=#"
     };
     if (!prefix(&s,"----")) {

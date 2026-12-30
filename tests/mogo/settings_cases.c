@@ -52,7 +52,8 @@ void native_open(native_page_t next) {
 }
 void native_notice(const char *s) { assert(s && *s); errors++; }
 void home_nav_draw(mogo_canvas_t *c,unsigned tab) { nav_paint(c,0,tab); }
-uint32_t native_ms(void) { return 1; }
+uint32_t test_ui_ms=1;
+uint32_t native_ms(void) { return test_ui_ms; }
 lock_face_t native_lock_sample(bool t) { return (lock_face_t){.valid=t,.hour=8,.minute=27,.year=2026,.month=12,.day=22,.weekday=2,.charge.percent=86}; }
 bool native_wifi_connected(void) { return connected; }
 bool native_bluetooth_enabled(void) { return bluetooth; }

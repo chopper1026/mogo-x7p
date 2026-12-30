@@ -4,12 +4,14 @@
 #include "net/wlan_service.h"
 #include "ui_settings_internal.h"
 #include "lock_view.h"
+#include "services/device_log.h"
 
 #define T(zh,en) (english?(en):(zh))
 static enum { WIFI_LIST_VIEW, WIFI_DETAIL, WIFI_CONFIRM } view,previous;
 static unsigned start,count;
 static bool saved,more,valid,enabled,scanning,linked,reveal;
 static uint32_t revision;
+static int logged_op,logged_error;
 static wlan_network_t rows[PREF_WIFI_ROWS],target,current;
 static char password[WLAN_SERVICE_PASSWORD_BYTES+1];
 static ui_text_edit_t edit;
@@ -19,6 +21,7 @@ void wifi_screen_scope(touch_scope_t *s) {
     s->layout=revision;
 }
 void wifi_screen_open(void) {
+    logged_op=-1;
     view=WIFI_LIST_VIEW;
     saved=valid=false;
     start=count=0;
@@ -43,6 +46,12 @@ void wifi_screen_draw(mogo_canvas_t *c,bool english) {
         return;
     }
     revision=s.revision;
+    int op=s.operation;
+    if (op!=logged_op || logged_error!=s.error) {
+        device_log_event(LOG_WIRELESS,N_WIFI,op,s.error);
+        logged_op=op;
+        logged_error=s.error;
+    }
     enabled=s.enabled;
     scanning=s.scanning;
     linked=s.connected;

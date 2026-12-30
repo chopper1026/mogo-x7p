@@ -102,13 +102,6 @@ static void request_hotspot(bool requested)
     rt_hw_interrupt_enable(level);
 }
 
-static void stop_failed_request(uint32_t generation)
-{
-    rt_base_t level = rt_hw_interrupt_disable();
-    if (hotspot_generation == generation) request_hotspot(false);
-    rt_hw_interrupt_enable(level);
-}
-
 void portal_power_prepare(void)
 {
     rt_base_t level = rt_hw_interrupt_disable();
@@ -149,6 +142,7 @@ static void publish(portal_phase_t phase, rt_err_t error)
     bool changed = published.phase != phase || published.error != error;
     published.phase = phase;
     published.error = error;
+    if (!error) published.failure = PORTAL_FAIL_NONE;
     if (changed) ++published.revision;
     rt_hw_interrupt_enable(level);
     if (changed && phase == PORTAL_ERROR) rt_kprintf("portal: failed rc=%d\n", error);
@@ -274,7 +268,7 @@ static bool wait_interface(epd_service_t *service, network_source_t source,
 }
 
 static rt_err_t start_hotspot(epd_service_t *service, wlan_network_id_t *previous,
-                              bool *accepted, bool *concurrent)
+                              bool *accepted, bool *concurrent, portal_failure_t *failure)
 {
     char ssid[33] = "", password[17] = "";
     rt_base_t level = rt_hw_interrupt_disable();
@@ -311,7 +305,9 @@ static rt_err_t start_hotspot(epd_service_t *service, wlan_network_id_t *previou
         }
         if (ready) break;
         if (epd_service_cancelled(service) || !hotspot_requested()) return -RT_EBUSY;
-        if ((rt_tick_t)(rt_tick_get() - started) >= rt_tick_from_millisecond(30000)) return -RT_ETIMEOUT;
+        /* Cancellation is cooperative. Give an in-flight 30s join and the
+         * radio claim (up to 35s) time to drain before declaring failure. */
+        if ((rt_tick_t)(rt_tick_get() - started) >= rt_tick_from_millisecond(40000)) return -RT_ETIMEOUT;
         rt_thread_mdelay(100);
     }
     if (epd_service_cancelled(service) || !hotspot_requested() ||
@@ -320,6 +316,7 @@ static rt_err_t start_hotspot(epd_service_t *service, wlan_network_id_t *previou
         memset(password, 0, sizeof(password));
         return -RT_EBUSY;
     }
+    *failure = PORTAL_FAIL_AP;
     wlan_capabilities_t caps;
     if (wlan_service_capabilities(&caps) != RT_EOK || !caps.hotspot) return -RT_ENOSYS;
     *concurrent = caps.concurrent && sta_enabled;
@@ -341,7 +338,7 @@ static rt_err_t start_hotspot(epd_service_t *service, wlan_network_id_t *previou
     return wait_wlan(service, true, false, 30000);
 }
 
-static void stop_hotspot(epd_service_t *service, const wlan_network_id_t *previous, bool concurrent)
+static void stop_hotspot(epd_service_t *service, const wlan_network_id_t *restore)
 {
     /* Do not release the radio lifetime while an accepted start/stop is pending. */
     for (;;)
@@ -363,9 +360,10 @@ static void stop_hotspot(epd_service_t *service, const wlan_network_id_t *previo
         }
         rt_thread_mdelay(500);
     }
-    if (!concurrent && previous->ssid_length && !board_power_pending() && !system_reset_busy())
+    if (restore && restore->ssid_length && !hotspot_requested() &&
+        !board_power_pending() && !system_reset_busy())
     {
-        rt_err_t error = wlan_service_connect(previous, NULL);
+        rt_err_t error = wlan_service_connect(restore, NULL);
         if (error == RT_EOK) error = wait_wlan(service, false, true, 30000);
         if (error != RT_EOK) publish(PORTAL_ERROR, error);
     }
@@ -380,6 +378,8 @@ static void stop_hotspot(epd_service_t *service, const wlan_network_id_t *previo
 static void run(epd_service_t *service)
 {
     bool owns_ap = false, concurrent = false, ap_held = false;
+    bool retried = false;
+    uint32_t retry_generation = 0;
     wlan_network_id_t previous = {0};
     rt_err_t error = RT_EOK;
     rt_base_t level = rt_hw_interrupt_disable();
@@ -387,7 +387,7 @@ static void run(epd_service_t *service)
     rt_hw_interrupt_enable(level);
     while (!epd_service_cancelled(service) && !board_power_pending() && !system_reset_busy())
     {
-        if (!owns_ap && !begin_work(service))
+        if (!ap_held && !begin_work(service))
         {
             /* The HTTP loop has closed every socket and freed its buffers.
              * Stay registered so preparation does not see a stopping service. */
@@ -405,10 +405,13 @@ static void run(epd_service_t *service)
         bool wanted = published.hotspot_requested;
         uint32_t request_generation = hotspot_generation;
         rt_hw_interrupt_enable(level);
-        if (owns_ap && !wanted)
+        portal_failure_t failure = PORTAL_FAIL_RADIO;
+        if (request_generation != retry_generation) retried = false;
+        retry_generation = request_generation;
+        if (ap_held && !wanted)
         {
             publish(PORTAL_STOPPING, RT_EOK);
-            stop_hotspot(service, &previous, concurrent);
+            stop_hotspot(service, concurrent ? NULL : &previous);
             owns_ap = false;
             memset(&previous, 0, sizeof(previous));
             if (ap_held) { wlan_service_ap_release(); ap_held = false; }
@@ -417,18 +420,13 @@ static void run(epd_service_t *service)
         if (wanted && !owns_ap)
         {
             publish(PORTAL_STARTING, RT_EOK);
-            error = wlan_service_ap_acquire();
+            error = ap_held ? RT_EOK : wlan_service_ap_acquire();
             if (error == RT_EOK)
             {
                 ap_held = true;
-                error = start_hotspot(service, &previous, &owns_ap, &concurrent);
+                error = start_hotspot(service, &previous, &owns_ap, &concurrent, &failure);
             }
-            if (error != RT_EOK)
-            {
-                if (!hotspot_requested() || epd_service_cancelled(service)) error = RT_EOK;
-                stop_failed_request(request_generation);
-                break;
-            }
+            if (error != RT_EOK) goto ap_failed;
         }
         if (epd_service_cancelled(service)) break;
         if (!owns_ap && selected_web() != PORTAL_WEB_LAN) break;
@@ -448,9 +446,9 @@ static void run(epd_service_t *service)
         if (!wait_interface(service, bound_source, &state))
         {
             if (!owns_ap) break;
-            error = hotspot_requested() && !epd_service_cancelled(service) ? -RT_ETIMEOUT : RT_EOK;
-            stop_failed_request(request_generation);
-            break;
+            failure = PORTAL_FAIL_ADDRESS;
+            error = -RT_ETIMEOUT;
+            goto ap_failed;
         }
         bound_address = state.address;
         bound_mask = state.netmask;
@@ -473,9 +471,44 @@ static void run(epd_service_t *service)
          * only initialization and accepted requests, not idle listening. */
         if (!owns_ap) epd_service_sleep_release(service);
         error = portal_http_run(&config);
-        if (error != RT_EOK) break;
+        if (error == RT_EOK) continue;
+        if (!owns_ap) break;
+        failure = PORTAL_FAIL_HTTP;
+ap_failed:
+        if (epd_service_cancelled(service) || board_power_pending() || system_reset_busy())
+        {
+            error = RT_EOK;
+            break;
+        }
+        bool retry = !retried && ap_held && (error == -RT_EBUSY || error == -RT_ETIMEOUT ||
+                     error == -RT_EIO || error == -RT_ERROR || error == -RT_ENOMEM);
+        level = rt_hw_interrupt_disable();
+        if (!published.hotspot_requested || request_generation != hotspot_generation)
+        {
+            rt_hw_interrupt_enable(level);
+            error = RT_EOK;
+            break;
+        }
+        published.failure = failure;
+        published.address[0] = published.url[0] = 0;
+        ++published.revision;
+        if (!retry) request_hotspot(false);
+        published.phase = retry ? PORTAL_STARTING : PORTAL_ERROR;
+        published.error = error;
+        rt_hw_interrupt_enable(level);
+        if (!retry) break;
+        /* Retain the AP and its QR credentials on listener-only failures.
+         * A failed radio/address setup must drain before a fresh attempt. */
+        retried = true;
+        if (owns_ap && failure != PORTAL_FAIL_HTTP)
+        {
+            stop_hotspot(service, NULL);
+            owns_ap = false;
+        }
+        error = RT_EOK;
+        rt_thread_mdelay(500);
     }
-    if (owns_ap) stop_hotspot(service, &previous, concurrent);
+    if (owns_ap || (ap_held && previous.ssid_length)) stop_hotspot(service, concurrent ? NULL : &previous);
     if (ap_held) { wlan_service_ap_release(); ap_held = false; }
     level = rt_hw_interrupt_disable();
     published.address[0] = published.url[0] = 0;
@@ -483,7 +516,8 @@ static void run(epd_service_t *service)
     published.ssid[0] = 0;
     ++published.revision;
     rt_hw_interrupt_enable(level);
-    publish(error == RT_EOK ? PORTAL_OFF : PORTAL_ERROR, error);
+    /* A newer request can already be waiting while the old radio drains. */
+    if (!hotspot_requested()) publish(error == RT_EOK ? PORTAL_OFF : PORTAL_ERROR, error);
     epd_service_sleep_release(service);
     level = rt_hw_interrupt_disable();
     worker_active = false;
@@ -574,7 +608,10 @@ void portal_process(void)
 rt_err_t portal_start(void)
 {
     if (!accepting_work() || board_power_pending() || system_reset_busy() || storage_changing()) return -RT_EBUSY;
+    rt_base_t level = rt_hw_interrupt_disable();
+    if (!published.hotspot_requested) publish(PORTAL_STARTING, RT_EOK);
     request_hotspot(true);
+    rt_hw_interrupt_enable(level);
     rt_err_t error = ensure_service();
     if (error != RT_EOK) request_hotspot(false);
     return error;

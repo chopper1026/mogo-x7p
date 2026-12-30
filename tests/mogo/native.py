@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='x7p-native-') as out:
     path = Path(out)/'font.bin'
     path.write_bytes(h+struct.pack('<I',zlib.crc32(h))+compressed)
     exe = Path(out)/'native'
-    (Path(out)/'rtthread.h').write_text('#pragma once\ntypedef int rt_err_t,rt_tick_t,rt_int32_t;\n#define RT_EOK 0\n')
+    (Path(out)/'rtthread.h').write_text('#pragma once\ntypedef int rt_err_t,rt_tick_t,rt_int32_t;\n#define RT_EOK 0\n#define RT_EBUSY 7\n#define RT_ETIMEOUT 2\n')
     (Path(out)/'lwip').mkdir()
     (Path(out)/'lwip/ip_addr.h').write_text('#define LWIP_IPV4 1\n#define LWIP_IPV6 0\n#define LWIP_IPV6_NUM_ADDRESSES 0\n#define IPADDR_STRLEN_MAX 48\n')
     lib = root/'components/compute_reader_font'
