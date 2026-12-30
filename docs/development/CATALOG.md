@@ -357,6 +357,7 @@
 - [docs/development/changes/20261227-x7p-standby.md](changes/20261227-x7p-standby.md)
 - [docs/development/changes/20261228-x7p-beta5.md](changes/20261228-x7p-beta5.md)
 - [docs/development/changes/20261230-x7p-beta6.md](changes/20261230-x7p-beta6.md)
+- [docs/development/changes/20261230-x7p-cnb.md](changes/20261230-x7p-cnb.md)
 - [docs/development/changes/20261230-x7p-interaction.md](changes/20261230-x7p-interaction.md)
 - [docs/development/changes/20261230-x7p-motion.md](changes/20261230-x7p-motion.md)
 - [docs/development/changes/20261230-x7p-response.md](changes/20261230-x7p-response.md)
