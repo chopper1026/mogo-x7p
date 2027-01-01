@@ -83,7 +83,11 @@ static rt_int32_t open_retry_wait(const open_retry_t *retry, rt_tick_t now)
 static void open_retry_result(open_retry_t *retry, rt_err_t result, rt_bool_t powered_down)
 {
     if (result == RT_EOK) retry->attempts = 0;
-    retry->pending = result != RT_EOK && powered_down && retry->attempts < OPEN_RETRY_LIMIT;
+    /* A busy controller can reject OPEN before it ever powers up. In that
+     * case there is no rollback flag, but waiting for a new request stalls
+     * auto-connect indefinitely. Keep the same bounded backoff. */
+    retry->pending = (result == -RT_EBUSY || (result != RT_EOK && powered_down)) &&
+        retry->attempts < OPEN_RETRY_LIMIT;
     if (retry->pending)
     {
         ++retry->attempts;
@@ -662,9 +666,10 @@ static void refresh_snapshot(rt_err_t result)
         published.connected = next.connected; published.ready = next.ready;
         published.rssi_error = -RT_ENOMEM;
         published.suspended = sleep_hold && sleep_result == RT_EOK;
-        published.operation = active_operation;
-        published.scanning = active_operation == WLAN_OP_SCAN;
+        published.operation = pending.kind != CMD_NONE ? operation_for(pending.kind) : active_operation;
+        published.scanning = published.operation == WLAN_OP_SCAN;
         published.busy = working || pending.kind != CMD_NONE || policy_dirty || reset_pending;
+        published.join_error = RT_EOK;
         published.error = -RT_ENOMEM; ++published.revision;
         give();
         return;
@@ -725,19 +730,20 @@ static void refresh_snapshot(rt_err_t result)
     next.enabled = enabled; next.automatic = automatic;
     next.band = sta_band;
     next.suspended = sleep_hold && sleep_result == RT_EOK;
-    next.operation = active_operation;
-    next.scanning = active_operation == WLAN_OP_SCAN;
+    next.operation = pending.kind != CMD_NONE ? operation_for(pending.kind) : active_operation;
+    next.scanning = next.operation == WLAN_OP_SCAN;
     next.busy = working || pending.kind != CMD_NONE || policy_dirty || reset_pending;
     if (next.powersave_error == RT_EOK && sleep_powersave_error != RT_EOK)
         next.powersave_error = sleep_powersave_error;
+    next.join_error = connection_error;
     next.error = result ? result : persistence_error ? persistence_error :
-        connection_error ? connection_error : sleep_powersave_error;
+        next.join_error ? next.join_error : sleep_powersave_error;
     if (!next.error && radio_enabled() && ap_active && !radio_live) next.error = -RT_EIO;
     bool changed = next.count != published.count || next.available != published.available ||
         next.enabled != published.enabled || next.automatic != published.automatic ||
         next.band != published.band || next.busy != published.busy ||
         next.connected != published.connected || next.ready != published.ready || next.error != published.error ||
-        next.truncated != published.truncated || next.suspended != published.suspended ||
+        next.join_error != published.join_error || next.truncated != published.truncated || next.suspended != published.suspended ||
         next.operation != published.operation || next.powersave_level != published.powersave_level ||
         next.powersave_error != published.powersave_error || next.rssi_error != published.rssi_error ||
         memcmp(&next.hotspot, &published.hotspot, sizeof(next.hotspot)) ||
@@ -1183,6 +1189,104 @@ static rt_err_t run_command(command_t *command)
     return result;
 }
 
+/* Run in the WLAN worker only. A manual CONNECT is allowed to wait for
+ * transient driver contention. Never repeat authentication failures or
+ * replay a completed association whose credential save failed. */
+static bool can_retry_join(const command_t *command)
+{
+    if (command->kind != CMD_CONNECT || command->background ||
+        command_cancelled(command) || rt_wlan_is_connected() || rt_wlan_ap_is_active())
+        return false;
+    take();
+    bool allowed = enabled && !ap_hold && !hotspot.active && !reset_paused &&
+        !reset_pending && !resetting && pending.kind == CMD_NONE;
+    give();
+    return allowed;
+}
+
+/* Only an idle, standalone STA may be reopened on a saved-network tap.
+ * Use the normal checked mode transition. No forced bus reset, AP stop,
+ * preference change or credential deletion. */
+static rt_err_t reopen_idle_station(const command_t *command)
+{
+    if (!command->reuse_password || credentials_result != RT_EOK ||
+        rt_wlan_get_mode(RT_WLAN_DEVICE_AP_NAME) != RT_WLAN_NONE) return RT_EOK;
+    struct wlan_control_state state = {0};
+    if (radio_control(WLAN_CTRL_GET_STATE, &state) != RT_EOK || !state.radio_enabled ||
+        state.active_roles != WLAN_ROLE_STA || state.busy) return RT_EOK;
+    rt_err_t result = finish_cfg_jobs();
+    if (result != RT_EOK) return result;
+    if (!can_retry_join(command)) return -RT_EBUSY;
+    take();
+    bool idle = !lease_count && !ap_hold && !low_latency_refs_get() &&
+        !sleep_hold && command->epoch == operation_epoch && pending.kind == CMD_NONE;
+    give();
+    if (!idle) return RT_EOK;
+    result = rt_wlan_set_mode(RT_WLAN_DEVICE_STA_NAME, RT_WLAN_NONE);
+    if (result == RT_EOK)
+    {
+        low_latency_active = false;
+        low_latency_saved = -1;
+        if (!can_retry_join(command))
+        {
+            take(); policy_dirty = true; give();
+            wake(WAKE_COMMAND);
+            return -RT_EBUSY;
+        }
+    }
+    return result;
+}
+
+static rt_err_t start_and_run(command_t *command, open_retry_t *retry)
+{
+    bool station = command->kind != CMD_AP_START && command->kind != CMD_AP_STOP &&
+        !(hotspot.active && !hotspot.concurrent);
+    for (unsigned attempt = 0; ; ++attempt)
+    {
+        rt_bool_t powered_down = RT_FALSE;
+        rt_err_t result = physical_radio_ready() ? RT_EOK : radio_control(WLAN_CTRL_POWER_ON, &powered_down);
+        if (result == RT_EOK && station)
+        {
+            result = rt_wlan_set_mode(RT_WLAN_DEVICE_STA_NAME, RT_WLAN_STATION);
+            if (result == RT_EOK && !driver_ready()) result = -RT_EIO;
+        }
+        open_retry_result(retry, result, powered_down);
+        if (result == RT_EOK && command->kind != CMD_POWERSAVE) restore_sleep_powersave();
+        bool executing = result == RT_EOK && command->kind != CMD_NONE;
+        if (executing) result = run_command(command);
+        if (result != -RT_EBUSY || attempt >= 2 || powered_down ||
+            !station || !can_retry_join(command)) return result;
+
+        /* No service or device mutex is held. A later tap, sleep, or
+         * transfer request must be able to supersede this attempt. */
+        rt_thread_mdelay(attempt ? 750 : 250);
+        if (!can_retry_join(command)) return result;
+        if (attempt == 1 && executing)
+        {
+            result = reopen_idle_station(command);
+            if (result != RT_EOK) return result;
+            if (!can_retry_join(command)) return -RT_EBUSY;
+        }
+    }
+}
+
+static void record_join_failure(const command_t *command, rt_err_t result)
+{
+    take();
+    if (command->epoch == operation_epoch)
+    {
+        connection_error = result;
+        /* Busy is not a user disconnect. Restore normal selection on the
+         * existing scan schedule, including after a prior explicit stop. */
+        if (!command->background)
+        {
+            manual_disconnect = result != -RT_EBUSY;
+            if (!manual_disconnect) auto_scan_finished();
+        }
+    }
+    give();
+}
+
 static rt_err_t perform_reset(void)
 {
     rt_wlan_config_autoreconnect(false);
@@ -1237,6 +1341,9 @@ static void wlan_worker(void *parameter)
     {
         bool ready = driver_ready();
         bool connected = ready && rt_wlan_is_connected();
+        /* A recovered link should not keep displaying an old controller
+         * busy result. Configuration and join failures have their own state. */
+        if (connected && rt_wlan_is_ready() && result == -RT_EBUSY) result = RT_EOK;
         if (!connected || (received & WAKE_STA_CHANGE)) powersave_attempts = 0;
         if (!connected || (received & (WAKE_STA_CHANGE | WAKE_LOW_LATENCY))) low_latency_attempts = 0;
         if (!radio_seen)
@@ -1367,19 +1474,7 @@ static void wlan_worker(void *parameter)
         {
             if (!on || !radio_seen || held || sleeping || system_reset_blocks_apps() ||
                 command_cancelled(&command)) result = -RT_EBUSY;
-            else
-            {
-                rt_bool_t powered_down = RT_FALSE;
-                result = physical_radio_ready() ? RT_EOK : radio_control(WLAN_CTRL_POWER_ON, &powered_down);
-                open_retry_result(&open_retry, result, powered_down);
-                if (result == RT_EOK && command.kind != CMD_AP_START && command.kind != CMD_AP_STOP &&
-                    !(hotspot.active && !hotspot.concurrent))
-                    result = rt_wlan_set_mode(RT_WLAN_DEVICE_STA_NAME, RT_WLAN_STATION);
-                if (result == RT_EOK && command.kind != CMD_AP_START && command.kind != CMD_AP_STOP &&
-                    !(hotspot.active && !hotspot.concurrent) && !driver_ready()) result = -RT_EIO;
-                if (result == RT_EOK && command.kind != CMD_POWERSAVE) restore_sleep_powersave();
-                if (result == RT_EOK && command.kind != CMD_NONE) result = run_command(&command);
-            }
+            else result = start_and_run(&command, &open_retry);
             bool cancelled = command.kind != CMD_NONE && command_cancelled(&command);
             if (command.kind == CMD_SCAN)
             {
@@ -1396,8 +1491,7 @@ static void wlan_worker(void *parameter)
             {
                 /* A later connection success clears only the connection
                  * error, without hiding a credential persistence failure. */
-                connection_error = result;
-                if (!command.background) { take(); manual_disconnect = true; give(); }
+                record_join_failure(&command, result);
                 result = RT_EOK;
             }
         }
@@ -1519,8 +1613,16 @@ static rt_err_t submit(const command_t *command)
     bool replace_connect = (command->kind == CMD_CONNECT || command->kind == CMD_DISCONNECT) &&
         (!working || active_operation == WLAN_OP_CONNECT) &&
         (pending.kind == CMD_NONE || pending.kind == CMD_CONNECT);
-    bool replace_background = (background_work || pending.background) &&
-        (pending.kind == CMD_NONE || pending.background);
+    /* Cancelling an in-flight scan only discards its results. The native
+     * call must still finish. Reserve the next turn for the user, even if
+     * auto_after_scan has just queued its own choice under this lock. */
+    bool slot_available = pending.kind == CMD_NONE || pending.background;
+    bool queue_connect = command->kind == CMD_CONNECT && slot_available &&
+        working && !ap_hold && !reset_pending && !resetting &&
+        (active_operation == WLAN_OP_SCAN || active_operation == WLAN_OP_ENABLE ||
+         active_operation == WLAN_OP_DISCONNECT);
+    bool replace_background = !queue_connect && slot_available &&
+        (background_work || pending.background);
     bool replace_policy = (command->kind == CMD_AUTO || command->kind == CMD_BAND) &&
         pending.kind == CMD_NONE &&
         working && (active_operation == WLAN_OP_SCAN || active_operation == WLAN_OP_CONNECT);
@@ -1528,7 +1630,8 @@ static rt_err_t submit(const command_t *command)
         command->kind == CMD_AP_DEAUTH;
     if (!(enabled || (ap_cmd && ap_hold)) || !published.available) result = -RT_ENOSYS;
     else if (reset_paused || sleep_hold ||
-             ((working || pending.kind != CMD_NONE) && !replace_connect && !replace_background && !replace_policy)) result = -RT_EBUSY;
+             ((working || pending.kind != CMD_NONE) && !queue_connect &&
+              !replace_connect && !replace_background && !replace_policy)) result = -RT_EBUSY;
     else if (hotspot.active && !hotspot.concurrent &&
              command->kind != CMD_AP_STOP && command->kind != CMD_AP_START &&
              command->kind != CMD_AP_DEAUTH && command->kind != CMD_AUTO)
@@ -1558,7 +1661,7 @@ static rt_err_t submit(const command_t *command)
         pending = *command;
         pending.epoch = operation_epoch;
         connection_error = RT_EOK;
-        published.busy = true; published.error = RT_EOK; ++published.revision;
+        published.busy = true; published.error = published.join_error = RT_EOK; ++published.revision;
         published.operation = operation_for(command->kind);
         published.scanning = command->kind == CMD_SCAN;
     }
@@ -1574,6 +1677,7 @@ rt_err_t wlan_service_enable(bool on)
     enabled = on;
     bool active = radio_enabled();
     policy_dirty = true; manual_disconnect = false;
+    connection_error = published.join_error = RT_EOK;
     update_power_permission();
     auto_reset_requested = true;
     if (on) config_retry_requested = true;

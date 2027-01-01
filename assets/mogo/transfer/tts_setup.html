@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>mogo 墨水屏 · 小米听书密钥配置</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#111;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.6}
+.wrap{max-width:620px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:14px;border-bottom:1px solid #e5e5e5;margin-bottom:16px}
+.brand{font-size:20px;font-weight:700;letter-spacing:-0.01em}
+.sub{font-size:13px;color:#555;margin-top:2px}
+.back{font-size:13px;color:#111;text-decoration:none;border:1px solid #ccc;border-radius:999px;padding:6px 12px;white-space:nowrap}
+.card{border:1px solid #d9d9d9;border-radius:14px;padding:16px;margin-bottom:14px;background:#fff}
+.card-strong{border:1.5px solid #111}
+.badge{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid #111;margin-bottom:8px}
+.badge-solid{background:#111;color:#fff}
+h2{font-size:16px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.step-num{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:999px;background:#111;color:#fff;font-size:13px;font-weight:700;flex:none}
+p{margin:0 0 10px;font-size:14px;color:#333}
+ol{margin:0 0 10px;padding-left:20px;font-size:14px;color:#333}
+li{margin-bottom:6px}
+.status-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.status-val{font-size:15px;font-weight:600}
+.muted{font-size:13px;color:#666}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:11px 16px;border-radius:10px;font-size:15px;font-weight:600;border:1.5px solid #111;cursor:pointer;text-decoration:none;background:#fff;color:#111;transition:opacity .15s}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:#111;color:#fff}
+.btn-sm{padding:7px 12px;font-size:13px;border-radius:8px;border-width:1px}
+.btn-grow{flex:1;min-width:130px}
+.input-wrap{position:relative;display:flex;align-items:center;margin-top:8px}
+input[type="text"],input[type="password"]{width:100%;padding:12px 64px 12px 12px;border:1.5px solid #222;border-radius:10px;font-size:15px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#fff;color:#111}
+.toggle-vis{position:absolute;right:8px;border:none;background:transparent;color:#444;font-size:13px;font-weight:600;padding:6px 8px;cursor:pointer}
+.msg{margin-top:10px;padding:10px 12px;border-radius:10px;font-size:14px;border:1px solid #d0d0d0;background:#fff;display:none}
+.msg.show{display:block}
+.msg.ok{border-color:#111;font-weight:600}
+.msg.err{border-color:#111;border-style:dashed}
+details{margin-top:10px;border-top:1px solid #ececec;padding-top:10px}
+summary{cursor:pointer;font-size:13px;font-weight:600;color:#222}
+details p{margin-top:8px;font-size:13px;color:#555}
+a.ext{color:#111;font-weight:600}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;border:1px solid #e0e0e0;border-radius:4px;padding:1px 5px;background:#fff}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="brand">mogo 墨水屏 · 听书密钥配置</div>
+      <div class="sub">保存小米 MiMo API Key 到 TF 卡（/sdcard/mimo.key）</div>
+    </div>
+    <a class="back" href="/">传书首页</a>
+  </header>
+
+  <section class="card card-strong">
+    <span class="badge badge-solid">当前限时免费 · 无需充值与实名</span>
+    <p style="margin-bottom:6px">本机听书调用的小米 <code>mimo-v2.5-tts</code> 语音模型，在小米 MiMo 开放平台处于<strong>官方限时免费</strong>阶段（国内与海外定价页均标注限时免费，账户余额 ¥0.00、未实名认证即可直接免费听书）。</p>
+    <div class="muted">官方依据：<a class="ext" href="https://mimo.mi.com/docs/zh-CN/price/pay-as-you-go" target="_blank" rel="noopener">查看小米 MiMo 官方定价页 ↗</a>（具体计费政策以小米官方最新公告为准）</div>
+  </section>
+
+  <section class="card">
+    <div class="status-row">
+      <div>
+        <div class="muted">墨水屏当前密钥状态</div>
+        <div id="keyStatus" class="status-val">正在读取…</div>
+      </div>
+      <button id="deleteBtn" class="btn btn-sm" style="display:none" type="button">删除密钥</button>
+    </div>
+    <div id="sdWarn" class="msg err">未检测到已挂载的 TF 卡，请先将 TF 卡插入墨水屏后再保存。</div>
+  </section>
+
+  <section class="card">
+    <h2><span class="step-num">1</span>登录小米 MiMo 开放平台</h2>
+    <p>点击下方按钮打开小米控制台 API Keys 页面。首次访问会先跳转到「小米账号」登录页（支持手机号验证码、扫码、微信/支付宝或注册新号，需先勾选底部协议），登录后会自动回到 API Keys 页面，<strong>无需实名认证，也无需充值</strong>。</p>
+    <div class="row">
+      <a class="btn btn-primary btn-grow" href="https://mimo.mi.com/platform/console/api-keys" target="_blank" rel="noopener">前往小米 API Keys 页面 ↗</a>
+      <button id="copyUrlBtn" class="btn" type="button">复制网址</button>
+    </div>
+    <div class="muted" style="margin-top:8px">若微信或扫码工具拦截外链，可点「复制网址」粘贴到系统浏览器打开。</div>
+  </section>
+
+  <section class="card">
+    <h2><span class="step-num">2</span>新建并复制 API Key</h2>
+    <ol>
+      <li>在「API Keys」页面点击右上角「<strong>新建 API Key</strong>」。</li>
+      <li>在弹窗的「<strong>API Key 名称</strong>」中填写任意备注（如 <code>mogo</code>），点击「<strong>确认</strong>」。</li>
+      <li>立即复制生成的 <code>sk-</code> 开头完整密钥（关闭弹窗后列表会脱敏为 <code>sk-***</code>，无法再次查看完整内容）。</li>
+    </ol>
+    <details>
+      <summary>常见问题：如果以后提示限流或余额不足怎么办？</summary>
+      <p>限时免费阶段无需充值即可直接听书。如果未来官方调整计费或触发额度限制，可前往 <a class="ext" href="https://mimo.mi.com/docs/zh-CN/price/pay-as-you-go" target="_blank" rel="noopener">官方定价页 ↗</a> 或 <a class="ext" href="https://mimo.mi.com/platform/console/balance" target="_blank" rel="noopener">账户余额页 ↗</a> 查看最新说明（余额页点「自定义」支持最低 ¥1 充值）。</p>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2><span class="step-num">3</span>粘贴并保存到墨水屏</h2>
+    <p>粘贴刚才复制的密钥（系统会自动清理首尾空格和误复制的 <code>Bearer</code> 前缀），密钥仅保存在你的 TF 卡中，本页绝不回显明文。</p>
+    <div class="input-wrap">
+      <input id="keyInput" type="password" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="粘贴 sk- 开头的完整 API Key">
+      <button id="visBtn" class="toggle-vis" type="button">显示</button>
+    </div>
+    <div id="cleanHint" class="muted" style="margin-top:6px"></div>
+    <div class="row">
+      <button id="saveVerifyBtn" class="btn btn-primary btn-grow" type="button">保存并试播验证</button>
+      <button id="saveOnlyBtn" class="btn" type="button">仅保存</button>
+    </div>
+    <div id="resultMsg" class="msg"></div>
+  </section>
+</div>
+
+<script>
+(function(){
+  const API_URL = "https://mimo.mi.com/platform/console/api-keys";
+  const keyStatus = document.getElementById("keyStatus");
+  const deleteBtn = document.getElementById("deleteBtn");
+  const sdWarn = document.getElementById("sdWarn");
+  const keyInput = document.getElementById("keyInput");
+  const visBtn = document.getElementById("visBtn");
+  const cleanHint = document.getElementById("cleanHint");
+  const saveVerifyBtn = document.getElementById("saveVerifyBtn");
+  const saveOnlyBtn = document.getElementById("saveOnlyBtn");
+  const resultMsg = document.getElementById("resultMsg");
+  const copyUrlBtn = document.getElementById("copyUrlBtn");
+  let sdReady = true;
+  let busy = false;
+  let pollTimer = null;
+
+  function showMsg(text, kind){
+    resultMsg.textContent = text;
+    resultMsg.className = "msg show " + (kind || "");
+  }
+
+  function sanitizeKey(raw){
+    let s = (raw || "").trim();
+    if (/^bearer\s+/i.test(s)) s = s.replace(/^bearer\s+/i, "").trim();
+    return s;
+  }
+
+  function validateKey(s){
+    return s.length >= 11 && s.length < 256 && s.startsWith("sk-") && /^[A-Za-z0-9._-]+$/.test(s);
+  }
+
+  function updateHint(){
+    const raw = keyInput.value;
+    if (!raw){ cleanHint.textContent = ""; return; }
+    const cleaned = sanitizeKey(raw);
+    if (cleaned !== raw){
+      cleanHint.textContent = validateKey(cleaned) ? "已自动清理多余空格或 Bearer 前缀，格式有效。" : "格式无效：请确认复制了 sk- 开头的完整密钥。";
+    } else if (validateKey(cleaned)){
+      cleanHint.textContent = "密钥格式有效，可以保存。";
+    } else {
+      cleanHint.textContent = "格式无效：需以 sk- 开头，长度不少于 11 位，且仅含英文、数字和 . _ -";
+    }
+  }
+
+  function setBusy(on){
+    busy = on;
+    saveVerifyBtn.disabled = on || !sdReady;
+    saveOnlyBtn.disabled = on || !sdReady;
+    deleteBtn.disabled = on;
+  }
+
+  async function refreshStatus(){
+    try{
+      const r = await fetch("/api/tts-key", {cache:"no-store"});
+      if (!r.ok) throw new Error("http " + r.status);
+      const d = await r.json();
+      sdReady = !!d.sd_ready;
+      sdWarn.classList.toggle("show", !sdReady);
+      if (d.configured){
+        keyStatus.textContent = "已配置（" + (d.masked || "sk-****") + "）";
+        deleteBtn.style.display = "inline-flex";
+      } else {
+        keyStatus.textContent = sdReady ? "未配置" : "TF 卡未就绪";
+        deleteBtn.style.display = "none";
+      }
+      setBusy(busy);
+    }catch(e){
+      keyStatus.textContent = "与墨水屏断开连接（配置完成后服务会自动关闭）";
+    }
+  }
+
+  function stopPoll(){
+    if (pollTimer){ clearInterval(pollTimer); pollTimer = null; }
+  }
+
+  function startVerifyPoll(){
+    stopPoll();
+    let tries = 0;
+    pollTimer = setInterval(async () => {
+      tries++;
+      try{
+        const r = await fetch("/api/tts-verify", {cache:"no-store"});
+        if (!r.ok) throw new Error("closed");
+        const d = await r.json();
+        const st = d.status || "idle";
+        if (st === "running" || st === "pending"){
+          showMsg("密钥已保存，墨水屏正在连接小米并试播验证…", "");
+          if (tries > 45){
+            stopPoll();
+            setBusy(false);
+            showMsg("验证等待超时，密钥已保存在 TF 卡，可直接在墨水屏试听。", "err");
+          }
+          return;
+        }
+        stopPoll();
+        setBusy(false);
+        if (st === "ok"){
+          showMsg("验证通过！墨水屏已播报提示音，即将自动进入听书页面。", "ok");
+        } else if (st === "key_error"){
+          showMsg("密钥已保存，但小米返回认证失败（401/403），请核对是否复制完整或重新新建。", "err");
+        } else if (st === "limit"){
+          showMsg("密钥已保存，但触发小米限流或余额不足（402/429），请稍后再试或检查账户状态。", "err");
+        } else if (st === "timeout"){
+          showMsg("密钥已保存，但连接小米服务器超时，请检查路由器外网与设备时间。", "err");
+        } else if (st === "audio_error"){
+          showMsg("密钥已保存，但外放试播失败，请直接在墨水屏上重试。", "err");
+        } else {
+          showMsg("密钥已保存，但试播验证未成功（" + st + "），可稍后在墨水屏重试。", "err");
+        }
+        refreshStatus();
+      }catch(e){
+        stopPoll();
+        setBusy(false);
+        showMsg("墨水屏已完成配置并退出配置页，现在可以直接开始听书！", "ok");
+      }
+    }, 900);
+  }
+
+  async function submitKey(verify){
+    if (busy) return;
+    const cleaned = sanitizeKey(keyInput.value);
+    if (!validateKey(cleaned)){
+      showMsg("密钥格式无效：请粘贴完整的 sk- 开头 API Key。", "err");
+      keyInput.focus();
+      return;
+    }
+    keyInput.value = cleaned;
+    updateHint();
+    setBusy(true);
+    showMsg(verify ? "正在保存密钥并启动试播验证…" : "正在保存密钥到 TF 卡…", "");
+    try{
+      const r = await fetch("/api/tts-key", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({key: cleaned, verify: !!verify})
+      });
+      const d = await r.json().catch(()=>({}));
+      if (!r.ok || !d.ok){
+        setBusy(false);
+        showMsg(d.error || "保存失败，请检查 TF 卡是否已插入。", "err");
+        return;
+      }
+      keyInput.value = "";
+      cleanHint.textContent = "";
+      if (d.masked) keyStatus.textContent = "已配置（" + d.masked + "）";
+      deleteBtn.style.display = "inline-flex";
+      if (verify && d.verifying){
+        showMsg("密钥已保存，墨水屏正在试播验证…", "");
+        startVerifyPoll();
+      } else {
+        setBusy(false);
+        showMsg("密钥已保存到 TF 卡（" + (d.masked || "sk-****") + "），墨水屏即将进入听书页面。", "ok");
+      }
+    }catch(e){
+      setBusy(false);
+      showMsg("发送失败，请确认手机与墨水屏连接在同一 Wi-Fi。", "err");
+    }
+  }
+
+  visBtn.addEventListener("click", () => {
+    const show = keyInput.type === "password";
+    keyInput.type = show ? "text" : "password";
+    visBtn.textContent = show ? "隐藏" : "显示";
+  });
+  keyInput.addEventListener("input", updateHint);
+  saveVerifyBtn.addEventListener("click", () => submitKey(true));
+  saveOnlyBtn.addEventListener("click", () => submitKey(false));
+  deleteBtn.addEventListener("click", async () => {
+    if (busy || !confirm("确认删除 TF 卡中保存的小米听书密钥？")) return;
+    setBusy(true);
+    try{
+      const r = await fetch("/api/tts-key", {method:"DELETE"});
+      const d = await r.json().catch(()=>({}));
+      if (!r.ok || !d.ok) showMsg(d.error || "删除失败，请重试。", "err");
+      else showMsg("已删除 TF 卡中的小米听书密钥。", "ok");
+    }catch(e){
+      showMsg("请求失败，请检查网络连接。", "err");
+    }
+    setBusy(false);
+    refreshStatus();
+  });
+  copyUrlBtn.addEventListener("click", async () => {
+    try{
+      await navigator.clipboard.writeText(API_URL);
+      copyUrlBtn.textContent = "已复制";
+      setTimeout(()=>{ copyUrlBtn.textContent = "复制网址"; }, 1800);
+    }catch(e){
+      prompt("请手动复制下方网址：", API_URL);
+    }
+  });
+
+  refreshStatus();
+})();
+</script>
+</body>
+</html>

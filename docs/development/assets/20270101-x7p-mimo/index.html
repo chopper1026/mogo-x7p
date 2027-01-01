@@ -1,0 +1,844 @@
+<!doctype html>
+<!-- E4P 03ce69d · tools/icons/mogo · © 2026 mindreset. SVG sources adapted as inline groups.
+Lucide icons from tools/icons/lucide
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>mogo X7pro · 小米 MiMo 听书交互预览</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eeeee8;color:#222a25;font:15px/1.6 system-ui,"PingFang SC",sans-serif}
+main{display:grid;grid-template-columns:330px minmax(300px,460px);gap:clamp(30px,8vw,112px);justify-content:center;align-items:center;padding:32px 24px;min-height:100svh}
+header{font-weight:650;letter-spacing:.06em;color:#37614e}
+h1{margin:12px 0 8px;font-size:38px;letter-spacing:-.04em;line-height:1.3}
+p{margin:0;color:#59645e;font-size:14px;line-height:1.8}
+nav,.keys{display:grid;gap:7px;grid-template-columns:repeat(3,1fr);margin:14px 0 22px}
+button{font:inherit;font-weight:500;color:inherit;cursor:pointer;border:1px solid #cdd1c9;border-radius:7px;padding:8px 0;background:transparent;touch-action:manipulation}
+button:hover,button:focus-visible{background:#fafaf6;border-color:#496954}
+button[aria-pressed=true]{background:#264f3f;color:#fff;border-color:#264f3f}
+h2{font-size:15px;font-weight:650;margin:22px 0 6px;padding-top:15px;border-top:1px solid #cdd1c9}
+.keys{font-size:13px;margin:10px 0 15px}
+.keys button{background:#fbfbf7}
+.keys button:disabled{opacity:.5;cursor:default;background:transparent;border-color:#cdd1c9}
+#hint{min-height:76px}
+footer{font-size:12px;color:#636b66}
+figure{position:relative;margin:0 auto;width:min(100%,calc((100svh - 94px)*.5625 + 24px));min-width:290px;border-radius:21px;border:12px solid #252827;box-shadow:0 14px 32px #2f382f29,0 2px 3px #20241e33;overflow:hidden}
+#phone{position:absolute;inset:0;overflow:auto;background:white;font-size:16px;overscroll-behavior:contain}
+#variants{width:100%;padding:7px;border:1px solid #cdd1c9;border-radius:7px;background:#fbfbf7;color:inherit;font:inherit}
+svg{background:white;display:block;width:100%;user-select:none;color:#000;font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+[role=button]{cursor:pointer;outline:none}
+[role=button]:focus-visible rect,[role=button]:active rect{stroke:currentColor;stroke-width:3}
+@media(max-width:760px){
+ main{display:flex;flex-direction:column;gap:18px;padding:18px 12px}
+ aside{display:contents}header{font-size:12px}h1{font-size:26px;margin:0}
+ figure{order:2;width:min(92vw,360px,calc((100svh - 170px)*.5625 + 24px));min-width:0}
+ section{order:3;width:min(100%,390px)}footer{order:4}aside>p{display:none}h2{margin:0}
+}
+</style>
+<main>
+<aside>
+<header>mogo　/　X7pro　·　交互预览</header>
+<h1>小米 MiMo 听书</h1>
+<p>点屏幕操作，或选一个场景直接体验。</p>
+<section>
+<nav aria-label="场景"></nav>
+<h2 id="caption"></h2><p id="hint" aria-live="polite"></p>
+<select id="variants" aria-label="预览原文状态" hidden></select>
+<h2>模拟设备按键</h2>
+<div class="keys">
+<button data-op="sideUp">上键 · 音量＋</button><button data-op="power">短按电源</button><button data-op="sideDown">下键 · 音量－</button>
+<button data-op="holdUp">长按上</button><button data-op="double">双击侧键</button><button data-op="holdDown">长按下</button>
+</div>
+<footer id="info"></footer>
+</section>
+<footer>离线示意 · 无声音，不读取密钥或连接设备。<br>684 × 1216　/　F-TTS　/　2027.01.01</footer>
+</aside>
+<figure><svg viewBox="0 0 684 1216" aria-label="听书界面"></svg><div id="phone" hidden></div></figure>
+</main>
+<textarea hidden id="e4pSource">&lt;!doctype html&gt;
+&lt;html lang="zh-CN"&gt;
+&lt;head&gt;
+&lt;meta charset="utf-8"&gt;
+&lt;meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"&gt;
+&lt;title&gt;mogo 墨水屏 · 小米听书密钥配置&lt;/title&gt;
+&lt;style&gt;
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#111;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.6}
+.wrap{max-width:620px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:14px;border-bottom:1px solid #e5e5e5;margin-bottom:16px}
+.brand{font-size:20px;font-weight:700;letter-spacing:-0.01em}
+.sub{font-size:13px;color:#555;margin-top:2px}
+.back{font-size:13px;color:#111;text-decoration:none;border:1px solid #ccc;border-radius:999px;padding:6px 12px;white-space:nowrap}
+.card{border:1px solid #d9d9d9;border-radius:14px;padding:16px;margin-bottom:14px;background:#fff}
+.card-strong{border:1.5px solid #111}
+.badge{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid #111;margin-bottom:8px}
+.badge-solid{background:#111;color:#fff}
+h2{font-size:16px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.step-num{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:999px;background:#111;color:#fff;font-size:13px;font-weight:700;flex:none}
+p{margin:0 0 10px;font-size:14px;color:#333}
+ol{margin:0 0 10px;padding-left:20px;font-size:14px;color:#333}
+li{margin-bottom:6px}
+.status-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.status-val{font-size:15px;font-weight:600}
+.muted{font-size:13px;color:#666}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:11px 16px;border-radius:10px;font-size:15px;font-weight:600;border:1.5px solid #111;cursor:pointer;text-decoration:none;background:#fff;color:#111;transition:opacity .15s}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:#111;color:#fff}
+.btn-sm{padding:7px 12px;font-size:13px;border-radius:8px;border-width:1px}
+.btn-grow{flex:1;min-width:130px}
+.input-wrap{position:relative;display:flex;align-items:center;margin-top:8px}
+input[type="text"],input[type="password"]{width:100%;padding:12px 64px 12px 12px;border:1.5px solid #222;border-radius:10px;font-size:15px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#fff;color:#111}
+.toggle-vis{position:absolute;right:8px;border:none;background:transparent;color:#444;font-size:13px;font-weight:600;padding:6px 8px;cursor:pointer}
+.msg{margin-top:10px;padding:10px 12px;border-radius:10px;font-size:14px;border:1px solid #d0d0d0;background:#fff;display:none}
+.msg.show{display:block}
+.msg.ok{border-color:#111;font-weight:600}
+.msg.err{border-color:#111;border-style:dashed}
+details{margin-top:10px;border-top:1px solid #ececec;padding-top:10px}
+summary{cursor:pointer;font-size:13px;font-weight:600;color:#222}
+details p{margin-top:8px;font-size:13px;color:#555}
+a.ext{color:#111;font-weight:600}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;border:1px solid #e0e0e0;border-radius:4px;padding:1px 5px;background:#fff}
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;div class="wrap"&gt;
+  &lt;header&gt;
+    &lt;div&gt;
+      &lt;div class="brand"&gt;mogo 墨水屏 · 听书密钥配置&lt;/div&gt;
+      &lt;div class="sub"&gt;保存小米 MiMo API Key 到 TF 卡（/sdcard/mimo.key）&lt;/div&gt;
+    &lt;/div&gt;
+    &lt;a class="back" href="/"&gt;传书首页&lt;/a&gt;
+  &lt;/header&gt;
+
+  &lt;section class="card card-strong"&gt;
+    &lt;span class="badge badge-solid"&gt;当前限时免费 · 无需充值与实名&lt;/span&gt;
+    &lt;p style="margin-bottom:6px"&gt;本机听书调用的小米 &lt;code&gt;mimo-v2.5-tts&lt;/code&gt; 语音模型，在小米 MiMo 开放平台处于&lt;strong&gt;官方限时免费&lt;/strong&gt;阶段（国内与海外定价页均标注限时免费，账户余额 ¥0.00、未实名认证即可直接免费听书）。&lt;/p&gt;
+    &lt;div class="muted"&gt;官方依据：&lt;a class="ext" href="https://mimo.mi.com/docs/zh-CN/price/pay-as-you-go" target="_blank" rel="noopener"&gt;查看小米 MiMo 官方定价页 ↗&lt;/a&gt;（具体计费政策以小米官方最新公告为准）&lt;/div&gt;
+  &lt;/section&gt;
+
+  &lt;section class="card"&gt;
+    &lt;div class="status-row"&gt;
+      &lt;div&gt;
+        &lt;div class="muted"&gt;墨水屏当前密钥状态&lt;/div&gt;
+        &lt;div id="keyStatus" class="status-val"&gt;正在读取…&lt;/div&gt;
+      &lt;/div&gt;
+      &lt;button id="deleteBtn" class="btn btn-sm" style="display:none" type="button"&gt;删除密钥&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;div id="sdWarn" class="msg err"&gt;未检测到已挂载的 TF 卡，请先将 TF 卡插入墨水屏后再保存。&lt;/div&gt;
+  &lt;/section&gt;
+
+  &lt;section class="card"&gt;
+    &lt;h2&gt;&lt;span class="step-num"&gt;1&lt;/span&gt;登录小米 MiMo 开放平台&lt;/h2&gt;
+    &lt;p&gt;点击下方按钮打开小米控制台 API Keys 页面。首次访问会先跳转到「小米账号」登录页（支持手机号验证码、扫码、微信/支付宝或注册新号，需先勾选底部协议），登录后会自动回到 API Keys 页面，&lt;strong&gt;无需实名认证，也无需充值&lt;/strong&gt;。&lt;/p&gt;
+    &lt;div class="row"&gt;
+      &lt;a class="btn btn-primary btn-grow" href="https://mimo.mi.com/platform/console/api-keys" target="_blank" rel="noopener"&gt;前往小米 API Keys 页面 ↗&lt;/a&gt;
+      &lt;button id="copyUrlBtn" class="btn" type="button"&gt;复制网址&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;div class="muted" style="margin-top:8px"&gt;若微信或扫码工具拦截外链，可点「复制网址」粘贴到系统浏览器打开。&lt;/div&gt;
+  &lt;/section&gt;
+
+  &lt;section class="card"&gt;
+    &lt;h2&gt;&lt;span class="step-num"&gt;2&lt;/span&gt;新建并复制 API Key&lt;/h2&gt;
+    &lt;ol&gt;
+      &lt;li&gt;在「API Keys」页面点击右上角「&lt;strong&gt;新建 API Key&lt;/strong&gt;」。&lt;/li&gt;
+      &lt;li&gt;在弹窗的「&lt;strong&gt;API Key 名称&lt;/strong&gt;」中填写任意备注（如 &lt;code&gt;mogo&lt;/code&gt;），点击「&lt;strong&gt;确认&lt;/strong&gt;」。&lt;/li&gt;
+      &lt;li&gt;立即复制生成的 &lt;code&gt;sk-&lt;/code&gt; 开头完整密钥（关闭弹窗后列表会脱敏为 &lt;code&gt;sk-***&lt;/code&gt;，无法再次查看完整内容）。&lt;/li&gt;
+    &lt;/ol&gt;
+    &lt;details&gt;
+      &lt;summary&gt;常见问题：如果以后提示限流或余额不足怎么办？&lt;/summary&gt;
+      &lt;p&gt;限时免费阶段无需充值即可直接听书。如果未来官方调整计费或触发额度限制，可前往 &lt;a class="ext" href="https://mimo.mi.com/docs/zh-CN/price/pay-as-you-go" target="_blank" rel="noopener"&gt;官方定价页 ↗&lt;/a&gt; 或 &lt;a class="ext" href="https://mimo.mi.com/platform/console/balance" target="_blank" rel="noopener"&gt;账户余额页 ↗&lt;/a&gt; 查看最新说明（余额页点「自定义」支持最低 ¥1 充值）。&lt;/p&gt;
+    &lt;/details&gt;
+  &lt;/section&gt;
+
+  &lt;section class="card"&gt;
+    &lt;h2&gt;&lt;span class="step-num"&gt;3&lt;/span&gt;粘贴并保存到墨水屏&lt;/h2&gt;
+    &lt;p&gt;粘贴刚才复制的密钥（系统会自动清理首尾空格和误复制的 &lt;code&gt;Bearer&lt;/code&gt; 前缀），密钥仅保存在你的 TF 卡中，本页绝不回显明文。&lt;/p&gt;
+    &lt;div class="input-wrap"&gt;
+      &lt;input id="keyInput" type="password" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="粘贴 sk- 开头的完整 API Key"&gt;
+      &lt;button id="visBtn" class="toggle-vis" type="button"&gt;显示&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;div id="cleanHint" class="muted" style="margin-top:6px"&gt;&lt;/div&gt;
+    &lt;div class="row"&gt;
+      &lt;button id="saveVerifyBtn" class="btn btn-primary btn-grow" type="button"&gt;保存并试播验证&lt;/button&gt;
+      &lt;button id="saveOnlyBtn" class="btn" type="button"&gt;仅保存&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;div id="resultMsg" class="msg"&gt;&lt;/div&gt;
+  &lt;/section&gt;
+&lt;/div&gt;
+
+&lt;script&gt;
+(function(){
+  const API_URL = "https://mimo.mi.com/platform/console/api-keys";
+  const keyStatus = document.getElementById("keyStatus");
+  const deleteBtn = document.getElementById("deleteBtn");
+  const sdWarn = document.getElementById("sdWarn");
+  const keyInput = document.getElementById("keyInput");
+  const visBtn = document.getElementById("visBtn");
+  const cleanHint = document.getElementById("cleanHint");
+  const saveVerifyBtn = document.getElementById("saveVerifyBtn");
+  const saveOnlyBtn = document.getElementById("saveOnlyBtn");
+  const resultMsg = document.getElementById("resultMsg");
+  const copyUrlBtn = document.getElementById("copyUrlBtn");
+  let sdReady = true;
+  let busy = false;
+  let pollTimer = null;
+
+  function showMsg(text, kind){
+    resultMsg.textContent = text;
+    resultMsg.className = "msg show " + (kind || "");
+  }
+
+  function sanitizeKey(raw){
+    let s = (raw || "").trim();
+    if (/^bearer\s+/i.test(s)) s = s.replace(/^bearer\s+/i, "").trim();
+    return s;
+  }
+
+  function validateKey(s){
+    return s.length &gt;= 11 &amp;&amp; s.length &lt; 256 &amp;&amp; s.startsWith("sk-") &amp;&amp; /^[A-Za-z0-9._-]+$/.test(s);
+  }
+
+  function updateHint(){
+    const raw = keyInput.value;
+    if (!raw){ cleanHint.textContent = ""; return; }
+    const cleaned = sanitizeKey(raw);
+    if (cleaned !== raw){
+      cleanHint.textContent = validateKey(cleaned) ? "已自动清理多余空格或 Bearer 前缀，格式有效。" : "格式无效：请确认复制了 sk- 开头的完整密钥。";
+    } else if (validateKey(cleaned)){
+      cleanHint.textContent = "密钥格式有效，可以保存。";
+    } else {
+      cleanHint.textContent = "格式无效：需以 sk- 开头，长度不少于 11 位，且仅含英文、数字和 . _ -";
+    }
+  }
+
+  function setBusy(on){
+    busy = on;
+    saveVerifyBtn.disabled = on || !sdReady;
+    saveOnlyBtn.disabled = on || !sdReady;
+    deleteBtn.disabled = on;
+  }
+
+  async function refreshStatus(){
+    try{
+      const r = await fetch("/api/tts-key", {cache:"no-store"});
+      if (!r.ok) throw new Error("http " + r.status);
+      const d = await r.json();
+      sdReady = !!d.sd_ready;
+      sdWarn.classList.toggle("show", !sdReady);
+      if (d.configured){
+        keyStatus.textContent = "已配置（" + (d.masked || "sk-****") + "）";
+        deleteBtn.style.display = "inline-flex";
+      } else {
+        keyStatus.textContent = sdReady ? "未配置" : "TF 卡未就绪";
+        deleteBtn.style.display = "none";
+      }
+      setBusy(busy);
+    }catch(e){
+      keyStatus.textContent = "与墨水屏断开连接（配置完成后服务会自动关闭）";
+    }
+  }
+
+  function stopPoll(){
+    if (pollTimer){ clearInterval(pollTimer); pollTimer = null; }
+  }
+
+  function startVerifyPoll(){
+    stopPoll();
+    let tries = 0;
+    pollTimer = setInterval(async () =&gt; {
+      tries++;
+      try{
+        const r = await fetch("/api/tts-verify", {cache:"no-store"});
+        if (!r.ok) throw new Error("closed");
+        const d = await r.json();
+        const st = d.status || "idle";
+        if (st === "running" || st === "pending"){
+          showMsg("密钥已保存，墨水屏正在连接小米并试播验证…", "");
+          if (tries &gt; 45){
+            stopPoll();
+            setBusy(false);
+            showMsg("验证等待超时，密钥已保存在 TF 卡，可直接在墨水屏试听。", "err");
+          }
+          return;
+        }
+        stopPoll();
+        setBusy(false);
+        if (st === "ok"){
+          showMsg("验证通过！墨水屏已播报提示音，即将自动进入听书页面。", "ok");
+        } else if (st === "key_error"){
+          showMsg("密钥已保存，但小米返回认证失败（401/403），请核对是否复制完整或重新新建。", "err");
+        } else if (st === "limit"){
+          showMsg("密钥已保存，但触发小米限流或余额不足（402/429），请稍后再试或检查账户状态。", "err");
+        } else if (st === "timeout"){
+          showMsg("密钥已保存，但连接小米服务器超时，请检查路由器外网与设备时间。", "err");
+        } else if (st === "audio_error"){
+          showMsg("密钥已保存，但外放试播失败，请直接在墨水屏上重试。", "err");
+        } else {
+          showMsg("密钥已保存，但试播验证未成功（" + st + "），可稍后在墨水屏重试。", "err");
+        }
+        refreshStatus();
+      }catch(e){
+        stopPoll();
+        setBusy(false);
+        showMsg("墨水屏已完成配置并退出配置页，现在可以直接开始听书！", "ok");
+      }
+    }, 900);
+  }
+
+  async function submitKey(verify){
+    if (busy) return;
+    const cleaned = sanitizeKey(keyInput.value);
+    if (!validateKey(cleaned)){
+      showMsg("密钥格式无效：请粘贴完整的 sk- 开头 API Key。", "err");
+      keyInput.focus();
+      return;
+    }
+    keyInput.value = cleaned;
+    updateHint();
+    setBusy(true);
+    showMsg(verify ? "正在保存密钥并启动试播验证…" : "正在保存密钥到 TF 卡…", "");
+    try{
+      const r = await fetch("/api/tts-key", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({key: cleaned, verify: !!verify})
+      });
+      const d = await r.json().catch(()=&gt;({}));
+      if (!r.ok || !d.ok){
+        setBusy(false);
+        showMsg(d.error || "保存失败，请检查 TF 卡是否已插入。", "err");
+        return;
+      }
+      keyInput.value = "";
+      cleanHint.textContent = "";
+      if (d.masked) keyStatus.textContent = "已配置（" + d.masked + "）";
+      deleteBtn.style.display = "inline-flex";
+      if (verify &amp;&amp; d.verifying){
+        showMsg("密钥已保存，墨水屏正在试播验证…", "");
+        startVerifyPoll();
+      } else {
+        setBusy(false);
+        showMsg("密钥已保存到 TF 卡（" + (d.masked || "sk-****") + "），墨水屏即将进入听书页面。", "ok");
+      }
+    }catch(e){
+      setBusy(false);
+      showMsg("发送失败，请确认手机与墨水屏连接在同一 Wi-Fi。", "err");
+    }
+  }
+
+  visBtn.addEventListener("click", () =&gt; {
+    const show = keyInput.type === "password";
+    keyInput.type = show ? "text" : "password";
+    visBtn.textContent = show ? "隐藏" : "显示";
+  });
+  keyInput.addEventListener("input", updateHint);
+  saveVerifyBtn.addEventListener("click", () =&gt; submitKey(true));
+  saveOnlyBtn.addEventListener("click", () =&gt; submitKey(false));
+  deleteBtn.addEventListener("click", async () =&gt; {
+    if (busy || !confirm("确认删除 TF 卡中保存的小米听书密钥？")) return;
+    setBusy(true);
+    try{
+      const r = await fetch("/api/tts-key", {method:"DELETE"});
+      const d = await r.json().catch(()=&gt;({}));
+      if (!r.ok || !d.ok) showMsg(d.error || "删除失败，请重试。", "err");
+      else showMsg("已删除 TF 卡中的小米听书密钥。", "ok");
+    }catch(e){
+      showMsg("请求失败，请检查网络连接。", "err");
+    }
+    setBusy(false);
+    refreshStatus();
+  });
+  copyUrlBtn.addEventListener("click", async () =&gt; {
+    try{
+      await navigator.clipboard.writeText(API_URL);
+      copyUrlBtn.textContent = "已复制";
+      setTimeout(()=&gt;{ copyUrlBtn.textContent = "复制网址"; }, 1800);
+    }catch(e){
+      prompt("请手动复制下方网址：", API_URL);
+    }
+  });
+
+  refreshStatus();
+})();
+&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</textarea>
+<script>
+const $=s=>document.querySelector(s)
+const icons={
+  "sliders-horizontal": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M10 5H3\" />\n  <path d=\"M12 19H3\" />\n  <path d=\"M14 3v4\" />\n  <path d=\"M16 17v4\" />\n  <path d=\"M21 12h-9\" />\n  <path d=\"M21 19h-5\" />\n  <path d=\"M21 5h-7\" />\n  <path d=\"M8 10v4\" />\n  <path d=\"M8 12H3\" />\n</g>",
+  "type": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M12 4v16\" />\n  <path d=\"M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2\" />\n  <path d=\"M9 20h6\" />\n</g>",
+  "bookmark": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z\" />\n</g>",
+  "list": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M3 5h.01\" />\n  <path d=\"M3 12h.01\" />\n  <path d=\"M3 19h.01\" />\n  <path d=\"M8 5h13\" />\n  <path d=\"M8 12h13\" />\n  <path d=\"M8 19h13\" />\n</g>",
+  "play": "<g\n     fill=\"currentColor\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <polygon points=\"8.1,5.0 19.8,12.0 8.1,19.0\" />\n</g>",
+  "pause": "<g\n     fill=\"currentColor\" stroke=\"none\">\n  <rect x=\"5.8\" y=\"4.5\" width=\"4.4\" height=\"15\" rx=\"1.6\" />\n  <rect x=\"13.8\" y=\"4.5\" width=\"4.4\" height=\"15\" rx=\"1.6\" />\n</g>",
+  "skip-back": "<g\n     fill=\"currentColor\" stroke=\"none\">\n  <rect x=\"4.6\" y=\"5.0\" width=\"2.8\" height=\"14\" rx=\"1.2\" />\n  <polygon points=\"18.6,5.8 9.8,12.0 18.6,18.2\" fill=\"currentColor\" stroke=\"currentColor\" stroke-width=\"1.6\" />\n</g>",
+  "skip-forward": "<g\n     fill=\"currentColor\" stroke=\"none\">\n  <polygon points=\"5.4,5.8 14.2,12.0 5.4,18.2\" fill=\"currentColor\" stroke=\"currentColor\" stroke-width=\"1.6\" />\n  <rect x=\"16.6\" y=\"5.0\" width=\"2.8\" height=\"14\" rx=\"1.2\" />\n</g>",
+  "volume-low": "<g\n     fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <path d=\"M5 9.2h3.4l4.4-3.7v13l-4.4-3.7H5a1 1 0 0 1-1-1v-3.6a1 1 0 0 1 1-1Z\" fill=\"currentColor\" stroke=\"currentColor\" stroke-width=\"1.2\" />\n  <path d=\"M16.2 8.8a4.6 4.6 0 0 1 0 6.4\" stroke-width=\"2.1\" />\n</g>",
+  "volume-high": "<g\n     fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <path d=\"M3.6 9.2H7l4.4-3.7v13L7 14.8H3.6a1 1 0 0 1-1-1v-3.6a1 1 0 0 1 1-1Z\" fill=\"currentColor\" stroke=\"currentColor\" stroke-width=\"1.2\" />\n  <path d=\"M14.8 8.8a4.6 4.6 0 0 1 0 6.4\" stroke-width=\"2.0\" />\n  <path d=\"M17.8 6.0a8.5 8.5 0 0 1 0 12.0\" stroke-width=\"2.0\" />\n</g>",
+  "mic": "<g\n     fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <rect x=\"9\" y=\"2.5\" width=\"6\" height=\"11\" rx=\"3\" />\n  <path d=\"M5.5 10.5a6.5 6.5 0 0 0 13 0\" />\n  <line x1=\"12\" y1=\"17\" x2=\"12\" y2=\"21\" />\n  <line x1=\"8.5\" y1=\"21\" x2=\"15.5\" y2=\"21\" />\n</g>",
+  "key": "<g\n     fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <circle cx=\"7.8\" cy=\"15.5\" r=\"4.5\" />\n  <path d=\"M11.1 12.2 20.5 2.8\" />\n  <path d=\"M17.2 6.1 20.0 8.9\" />\n  <path d=\"M14.6 8.7 16.8 10.9\" />\n</g>",
+  "close": "<g\n     fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <line x1=\"6\" y1=\"6\" x2=\"18\" y2=\"18\" />\n  <line x1=\"18\" y1=\"6\" x2=\"6\" y2=\"18\" />\n</g>",
+  "headphones": "<g\n     fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <path d=\"M4 14v-2a8 8 0 0 1 16 0v2\" />\n  <rect x=\"3\" y=\"13.5\" width=\"4\" height=\"6.5\" rx=\"1.8\" />\n  <rect x=\"17\" y=\"13.5\" width=\"4\" height=\"6.5\" rx=\"1.8\" />\n</g>",
+  "timer": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <line x1=\"10\" x2=\"14\" y1=\"2\" y2=\"2\" />\n  <line x1=\"12\" x2=\"15\" y1=\"14\" y2=\"11\" />\n  <circle cx=\"12\" cy=\"14\" r=\"8\" />\n</g>",
+  "power": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M12 2v10\" />\n  <path d=\"M18.4 6.6a9 9 0 1 1-12.77.04\" />\n</g>",
+  "chevron-left": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m15 18-6-6 6-6\" />\n</g>",
+  "chevron-right": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m9 18 6-6-6-6\" />\n</g>",
+  "lock": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\" />\n  <path d=\"M7 11V7a5 5 0 0 1 10 0v4\" />\n</g>",
+  "check": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M20 6 9 17l-5-5\" />\n</g>",
+  "wifi": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M12 20h.01\" />\n  <path d=\"M2 8.82a15 15 0 0 1 20 0\" />\n  <path d=\"M5 12.859a10 10 0 0 1 14 0\" />\n  <path d=\"M8.5 16.429a5 5 0 0 1 7 0\" />\n</g>",
+  "bluetooth": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m7 7 10 10-5 5V2l5 5L7 17\" />\n</g>",
+  "clock": "<g\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <circle cx=\"12\" cy=\"12\" r=\"10\" />\n  <path d=\"M12 6v6l4 2\" />\n</g>"
+}
+const voices=['茉莉','冰糖','苏打','白桦','Chloe','Mia','Milo','Dean','默认']
+const speeds=['0.8×','1.0×','1.25×','1.5×','1.75×','2.0×']
+const timers=['关闭','15 分钟','30 分钟','60 分钟','读完本章']
+const scenes={
+ player:['播放器','点中央圆键开始。左上角返回正文并保留听书，右下角关闭会结束会话。点音量条可直接选档。'],
+ voice:['音色','选中项以黑底显示，点击抽屉上方可收起。'],
+ speed:['倍速','六档在本机实时变速，音调保持不变。切换倍速时继续播放现有音频。'],
+ timer:['定时','计时到期或读完本章后暂停，保留续播位置。原型展示选中状态，不运行真实倒计时。'],
+ body:['正文跟读','点右侧半圆展开控件，依次可播停、回播放器、关闭。点空白只收起胶囊。点正文中央查看阅读工具。'],
+ night:['夜间跟读','夜间浮标随正文反色，播放器保持白底。点悬浮胶囊中间的耳机回到播放器。'],
+ lock:['防误触','屏内保留 E4P 原文。X7pro 单击上、下侧键调节音量，双击和长按无操作。'],
+ key:['设备配钥','点击示意码进入手机端，无法实际扫码。可切换提示预览原文。网络、清除和试播仅模拟，费用说明沿用 E4P 原文。'],
+ phone:['手机配钥','向下滚动查看 E4P 完整原页。输入框只读，保存使用虚构值，复制与外链均已隔离。费用说明沿用原文。按 Esc 回到设备。'],
+ menu:['阅读入口','点「听书」进入播放器。沿用 X7pro 的五个工具位置，将原「设置」改名为「更多」，保留三个设置标签。'],
+ settings:['连接设置','点「小米听书密钥」管理或验证密钥。从设置进入时，保存后留在配置页。'],
+ tools:['阅读工具','点第四项「更多」，在操作标签里找到听书。原型只开放听书相关操作。'],
+ bind:['按键绑定','以「上音量键 · 长按」为例，选择「听书」可绑定到正文。进入播放器后使用听书专用按键。'],
+ nocard:['未插卡','密钥保存在 TF 卡。无卡时不开放写入或试播。点「重试检测」模拟插卡。'],
+ error:['认证失败','点底部带圆点的密钥图标，重新配钥或验证。错误时不会自动重发书页。']
+}
+let view='player',from='player',sheet='',night=false,fold=true,active=true,playing=false
+let page=8,volume=40,voice=0,speed=1,timer=0,configured=true,origin='book',notice='',error=false
+let pending=0,bound=false,state='',net='online',emptyBook=false
+const statuses={
+  "TTS_IDLE": "准备就绪",
+  "TTS_WAIT_WIFI": "正在连接 Wi-Fi…",
+  "TTS_LOADING": "正在合成语音…",
+  "TTS_PLAYING": "正在朗读",
+  "TTS_STOPPING": "正在停止…",
+  "TTS_DONE": "已读到书末",
+  "TTS_PAUSED": "已暂停",
+  "TTS_BAD_TEXT": "本页没有可朗读的文字",
+  "TTS_WIFI_ERROR": "请检查 Wi-Fi 连接和系统时间",
+  "TTS_SOURCE_ERROR": "小米语音服务暂不可用",
+  "TTS_AUDIO_ERROR": "音频播放失败",
+  "TTS_NO_MEMORY": "可用内存不足",
+  "TTS_KEY_ERROR": "小米密钥无效，请点下方「密钥」",
+  "TTS_LIMIT_ERROR": "小米限流或账户额度不足",
+  "TTS_TIMEOUT": "小米响应超时，请稍后重试",
+  "TTS_AMP_ERROR": "外放功放控制失败",
+  "TTS_UART_ERROR": "外放控制串口异常",
+  "TTS_MODE_TIMEOUT": "外放芯片响应超时",
+  "TTS_I2S_ERROR": "音频通道初始化失败",
+  "TTS_WRITE_TIMEOUT": "音频写入超时",
+  "TTS_WRITE_ERROR": "音频写入失败",
+  "TTS_AUDIO_NO_MEMORY": "外放驱动内存不足",
+  "other": "听书状态异常"
+}
+const notices=[
+  "正在连接小米并试播验证…",
+  "验证通过！密钥已保存，可以开始听书",
+  "密钥认证失败（401/403），请核对后重填",
+  "小米返回限流或余额不足（402/429）",
+  "连接小米超时，请检查外网与系统时间",
+  "外放试播失败，但密钥已保存到 TF 卡",
+  "验证未通过，请检查网络后重试",
+  "Wi-Fi 已连接，正在开启配置网页…",
+  "TF 卡已拔出，无法保存密钥",
+  "密钥已保存到 TF 卡",
+  "已删除 TF 卡中的小米密钥",
+  "启动 Wi-Fi 服务失败，可切换或重连",
+  "正在重新连接 Wi-Fi…",
+  "已清除 TF 卡中的小米密钥"
+]
+const previewOptions=()=>view==='player'&&!sheet?[['','跟随播放状态'],...Object.entries(statuses),['fallback','缺书名、章节、封面及总页数'],['noKey','配置密钥']]:
+ view==='lock'?[['','正常书目'],['fallback','缺书名、章节和封面']]:
+ view==='body'&&active?[['','正文跟读'],['alarm','定时关闭已到，已暂停听书'],['chapter','本章朗读完毕，已定时停止']]:
+ view==='key'?[['','选择设备提示'],['offline','尚未连接 Wi-Fi'],['error','Wi-Fi 连接失败'],['loading','正在生成二维码…'],...notices.map(t=>[t,t])]:
+ view==='phone'?['ok','key_error','limit','timeout','audio_error','failed'].map(t=>[t,'模拟试播 · '+t]):[]
+$('#variants').onchange=e=>{
+ const value=e.target.value
+ if(view==='phone')return
+ if(view==='body'){
+  clearTimeout(pending)
+  if(value){
+   playing=false;timer=0;fold=true
+   const message=e.target.selectedOptions[0].text
+   render()
+   $('svg').insertAdjacentHTML('beforeend',box(60,1040,564,72,18,'black')+label(342,1076,23,message,'middle','white'))
+   pending=setTimeout(render,2500)
+  }else render()
+  return
+ }
+ if(view==='lock'){emptyBook=value==='fallback';render();return}
+ if(view==='player'){
+  emptyBook=value==='fallback'
+  configured=value!=='noKey'
+  state=statuses[value]?value:''
+  error=state==='TTS_KEY_ERROR'
+  playing=state==='TTS_PLAYING'
+ }else{
+  net=['offline','error','loading'].includes(value)?value:'online'
+  notice=notices.includes(value)?value:''
+  if(['密钥已保存到 TF 卡','已删除 TF 卡中的小米密钥','已清除 TF 卡中的小米密钥',...notices.slice(0,7)].includes(notice))configured=!/删除|清除/.test(notice)
+  if(notice==='TF 卡已拔出，无法保存密钥'){view='nocard';configured=false}
+ }
+ render()
+}
+const label=(x,y,size,t,a='middle',c='currentColor',w=400)=>`<text x="${x}" y="${y}" font-size="${size}" font-weight="${w}" dominant-baseline="central" text-anchor="${a}" fill="${c}">${t}</text>`
+const box=(x,y,w,h,r=0,c='#eee',line='none',sw=1)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}" stroke="${line}" stroke-width="${sw}"/>`
+const dot=(x,y,r,c)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`
+const icon=(name,x,y,s,c='currentColor')=>`<g color="${c}" transform="translate(${x-s/2} ${y-s/2}) scale(${s/24})">${icons[name]}</g>`
+const hit=(cmd,title,x,y,w,h)=>`<g role="button" aria-label="${title}" tabindex="0" data-op="${cmd}">${box(x,y,w,h,6,'transparent')}</g>`
+const head=()=>label(36,40,25,'09:41','start')+label(342,40,22,'mogo')+icon('wifi',518,40,26)+label(610,40,23,'82%','end')+box(620,31,32,18,4,'none','currentColor',2)+box(623,34,21,12,2,'currentColor')
+const back=()=>'<image x="34" y="90" width="48" height="48" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAAAAAByaaZbAAAB4klEQVR4nJVWbbWDMAzNdp6BWKiFWsBCJwELPAlYmIVOApNQJIAEkJB3kg7a0sJe8wtKbnKT5oMbQZ3cK/XhJztZ13Gc5xVQKa0Rs++UimsjJUTduoNCCnBNZhEbdwqYTE6AIWaKlG4hS6/fWb5rpbUCgHkc53HlI9WbQgy9mMfOLcHc4jp/2ueURD/1HvHE/ggQS8pSQSzzwy4FWNE/pnDLnWKEjQET6+uMzk5LM2KKAObC/u7DBMCggsuyWNw0BNDs+FgGrYMRw5w3wMCpzgIQt/vbwlEOHwCjt6wdUhPeuw8LIFo0gJoK9pO4JgWgFwE4BGiK9p/xUQOAjugOwAXGiY7k/ZhZv43PNMA6SvFxCPabfSLrgwAitu4u+Ys4n1ggStJ3Zp+I+O4E4B+C8DWW7l0BKgk6GxvS/sVmRQm6TMmeU9LHoH1zcB0Ugr4DSMPHng332Px4pXxmtiKjkoPkGwnScIOvv+/kcOQPEkOpNApX0fjSOCs+H0e5+KhY3t5HsbyJGwij8RV8nDQQ6WKLWoUnLUqhxf85BKh2zFD1IKPaUUnVw5iqxz1VLxTyrnkLtk8GLe7ZfnaksidLsY0WbrR8TcwzXbtDvkev1i7L18Uerd1tBlz/OuSAL1L9N/MHNaIqJ0+AuMIAAAAASUVORK5CYII="/>'+hit('back','返回',20,74,88,74)
+const book='雾中渡口',chapter='第三章　沿河的路'
+function cover(x,y,w){
+ if(emptyBook)return box(x,y,w,w*426/312,2,'#eee','#555')+box(x+12,y,2,w*426/312,0,'black')+label(x+w/2,y+w*213/312,24,'当前图书')
+ let art=box(0,0,312,426,2,'#eee')+dot(222,131,37,'#fff')
+ for(let k=0;k<5;k++){
+  let d='M0 426'
+  for(let i=0;i<=312;i+=2){
+   const z=212+47*k+32*Math.sin(i/68+k*2)+10*Math.cos(i/20+k)+4*Math.cos(i/6+k*7)+2*Math.sin(i*i+k)
+   d+=' L'+i+' '+Math.min(426,Math.round(z))
+  }
+  art+=`<path d="${d} L312 426Z" fill="${['#ccc','#aaa','#888','#555','#222'][k]}"/>`
+ }
+ art+=box(0,0,312,426,2,'none','#555',2)+box(12,0,2,426,0,'#111', 'none')
+ art+=`<g font-family="Songti SC,STSong,serif">${[...book].map((v,i)=>label(70,58+43*i,38,v)).join('')}</g>`
+ art+=label(232,390,12,'河 岸 文 库','middle','#fff')
+ return `<g transform="translate(${x} ${y}) scale(${w/312})">${art}</g>`
+}
+function player(){
+ const rate=25+page,thumb=126+432*volume/100,tm=timer===4?'本章末':timer?timers[timer].replace(' 分钟','分'):'定时'
+ let s=head()+back()+label(342,112,22,statuses[state]||(error?statuses.TTS_KEY_ERROR:playing?statuses.TTS_PLAYING:statuses.TTS_PAUSED))
+ s+=cover(186,174,312)+label(342,656,30,emptyBook?'正在阅读':book)+label(342,702,21,(emptyBook?'':chapter+' · ')+voices[voice])
+ s+=box(56,754,572,6,3,'#ddd')+box(56,754,572*rate/100,6,3,'black')
+ s+=label(56,786,19,emptyBook?page+'/--':'第 '+page+' / 26 页','start')+label(628,786,19,(timer?tm+(timer===4?'停':'后停')+' · ':'')+rate+'%','end')
+ s+=icon('skip-back',170,898,48)+dot(342,898,58,'black')+icon(playing||['TTS_WAIT_WIFI','TTS_LOADING'].includes(state)?'pause':'play',342,898,61,'white')+icon('skip-forward',514,898,48)
+ s+=hit('prev','上一页',116,844,108,108)+hit('toggle',playing?'暂停':'播放',282,838,120,120)+hit('next','下一页',460,844,108,108)
+ s+=icon('volume-low',82,1018,36)+icon('volume-high',602,1018,36)+box(126,1012,432,12,6,'#ddd')+box(126,1012,thumb-126,12,6,'black')
+ const tx=Math.min(548,Math.max(136,thumb))
+ s+=dot(tx,1018,11,'black')+dot(tx,1018,4,'white')+hit('down','减小音量',48,984,68,68)+hit('up','增大音量',568,984,68,68)+hit('vol','设置音量',120,984,444,68)+box(48,1072,588,1,0,'#ccc')
+ ;[voices[voice],'倍速',tm,configured?'密钥':'配置密钥','关闭'].forEach((name,i)=>{
+  let x=94+124*i
+  s+=(i===1?label(x,1113,26,speeds[speed]):icon(['mic','','timer','key','power'][i],x,1112,40))
+  s+=label(x,1159,20,name)+hit(['voice','speed','timer','key','close'][i],['选择音色','朗读倍速','定时关闭',configured?'密钥':'配置密钥','关闭听书'][i],x-62,1080,124,106)
+ })
+ if(!configured||error||state==='TTS_LIMIT_ERROR')s+=dot(486,1098,5,'black')
+ return sheet?'<g inert="" aria-hidden="true" style="pointer-events:none">'+s.replaceAll('tabindex="0"','tabindex="-1"')+'</g>'+drawer():s
+}
+function drawer(){
+ let y={voice:548,speed:708,timer:604}[sheet]
+ let s=hit('dismiss','收起',0,0,684,y)+box(0,y,684,1244-y,28,'white','#777',2)+box(304,y+16,76,6,3,'#ccc')
+ s+=label(44,y+64,30,{voice:'选择音色',speed:'朗读倍速',timer:'定时关闭'}[sheet],'start')+icon('close',614,y+64,31)+hit('dismiss','收起选项',584,y+34,60,60)
+ if(sheet==='timer'){
+  timers.forEach((t,i)=>{
+   const top=y+112+94*i,sub=timer!==i||!i?'':i===4?'当前章节结束后暂停':'约剩 '+t
+   if(i)s+=box(44,top,596,1,0,'#ddd')
+   s+=label(48,top+(sub?33:47),25,t,'start')+(sub?label(48,top+67,18,sub,'start'):'')+(timer===i?icon('check',614,top+47,36):'')+hit('pick'+i,t,44,top,596,94)
+  })
+ }else{
+  const v=sheet==='voice'
+  if(v)['中文人声','英文人声','系统默认'].forEach((t,i)=>s+=label(44,y+141+138*i,20,t,'start'))
+  ;(v?voices:speeds).forEach((t,i)=>{
+   const x=44+(v?i%4*152:i%3*204),top=y+(v?168+Math.floor(i/4)*138:132+Math.floor(i/3)*108),w=v?(i===8?596:140):188,h=v?76:84
+   const selected=(v?voice:speed)===i,c=selected?'white':'black'
+   s+=box(x,top,w,h,18,selected?'black':'#eee')+(i===8?label(70,top+38,25,'默认音色','start',c)+label(614,top+38,20,'mimo_default','end',c):label(x+w/2,top+h/2,v?25:28,t,'middle',c))+hit('pick'+i,t,x,top,w,h)
+  })
+  s+=label(342,y+(v?562:386),19,v?'切换后将从当前句无缝续播':'切换后实时生效，不中断当前朗读')
+ }
+ return s
+}
+function body(menu=false){
+ if(view==='tools'){
+  let bar=box(0,1096,684,120,0,'white')+box(0,1096,684,2,0,'black')
+  ;['目录','书签','排版','更多','退出'].forEach((t,i)=>{
+   const x=81+i*130
+   bar+=icon(['list','bookmark','type','sliders-horizontal','chevron-left'][i],x,1138,40)+label(x,1179,24,t)
+  })
+  return bodyPage()+hit('back','收起工具栏',0,0,684,1096)+bar+hit('menu','更多',407,1096,130,120)
+ }
+ if(view==='bind'){
+  let s=bodyPage()+box(0,552,684,700,26,'white','#555')+label(342,607,28,'上音量键 · 长按')+icon('chevron-left',64,607,40)+hit('menu','返回更多',32,577,64,64)
+  ;['上一页','下一页','上一章','下一章','返回','返回主页','阅读工具栏','手动全刷','前光开关','触摸开关','截屏','夜间模式','听书','不操作'].forEach((t,i)=>{
+   const x=36+314*(i%2),y=652+72*Math.floor(i/2)+(i>=4?14:0)
+   s+=box(x,y,298,64,10,'white',i===(bound?12:4)?'black':'#ddd',2)+label(x+16,y+32,26,t,'start')
+   if(i===(bound?12:4))s+=icon('check',x+274,y+32,26)
+   if(i===12||i===4)s+=hit(i===12?'setbind':'unsetbind',t,x,y,298,64)
+  })
+  return s+label(342,1186,20,'从底部上滑可随时打开阅读工具栏')
+ }
+ return bodyPage(menu)
+}
+function bodyPage(menu=false){
+ const fg=night?'white':'black',bg=night?'black':'white'
+ let s=box(0,0,684,1216,0,bg)+head()+label(46,111,22,chapter,'start')
+ const lines=['　　石阶的尽头，河水漫过了木桩。','昨夜的雨已经停了，远处却还看不','清山的轮廓。摆渡人提着一盏小灯，','走下斜坡，把船从芦苇里牵了出来。','　　「今天也要过河吗？」他问。','　　我点了点头，把信收进衣袋。','船身轻轻一晃，一圈水纹推开倒影，','岸上的灯就碎成了许多小小的星。','　　从这儿到对岸，原本只要一刻','钟。小时候，每逢放学，我都会沿','着河岸奔跑，追上这条慢悠悠的船。','　　船头的绳结早已换过几次了。','我认得那只旧木箱，还放在老位置。','箱子上搭着一件洗得发白的蓝布衫。','　　等到太阳升高，雾渐渐散了。','从河心望去，两岸的屋顶一层一层','露了出来，像摊开在水面上的信。']
+ s+='<g font-family="Songti SC,STSong,serif">'+lines.map((t,i)=>label(46,180+i*56,32,t,'start')).join('')+'</g>'+label(342,1168,20,page+' / 26')
+ if(view==='tools'||view==='bind')return '<g color="'+fg+'">'+s+'</g>'
+ if(menu){
+  s+=hit('back','返回正文',0,0,684,412)+box(0,412,684,830,26,'white','#666')+label(342,467,31,'更多')
+  ;['操作','页面','刷新'].forEach((t,i)=>s+=box(36+i*208,520,196,64,16,i?'#eee':'black')+label(134+i*208,552,24,t,'middle',i?'black':'white'))
+  ;['翻页方式','按键控制','关闭触摸','自动翻页','听书'].forEach((t,i)=>{
+   let y=608+120*i
+   s+=box(56,y+111,572,1,0,'#aaa')+label(56,y+32,27,t,'start')+label(56,y+80,22,['左右翻页','短按与长按动作','先在按键控制绑定触摸开关','关闭 · 10 秒',playing?'正在朗读':'小米 MiMo'][i],'start')+icon('chevron-right',612,y+56,28)
+  })
+  return s+hit('bind','按键控制',36,728,612,112)+hit('enter','听书',36,1088,612,112)
+ }
+ s+=hit(fold?'tools':'fold',fold?'阅读工具':'收起胶囊',0,0,684,1216)
+ if(active){
+  if(fold)s+=dot(684,705,44,fg)+dot(684,705,42,bg)+(error?label(664,705,32,'!'):icon(playing?'pause':'play',664,705,29))+hit('fold','展开听书',640,661,44,89)
+  else{
+   s+=box(418,663,252,84,42,bg,fg,2)
+   ;[playing?'pause':'play','headphones','power'].forEach((t,i)=>{
+    if(i)s+=box(418+i*84,685,2,40,0,'#999')
+    s+=icon(t,460+i*84,705,35)+hit(['toggle','enter','close'][i],['播放或暂停','回播放器','关闭听书'][i],418+i*84,663,84,84)
+   })
+  }
+ }
+ return '<g color="'+fg+'">'+s+'</g>'
+}
+function standby(){
+ return head()+icon('lock',342,162,44)+label(342,223,28,'听书防误触待机中')+label(342,265,20,'前光已关闭，触摸已锁定，听书继续播放')+cover(216,316,252)+label(342,708,28,emptyBook?'当前图书':book)+label(342,752,20,emptyBook?'正在连续朗读':chapter)+box(84,856,516,1,0,'#ccc')+label(342,905,21,'短按电源键：恢复屏幕操作')+label(342,953,20,'侧边音量键：调节外放音量')+label(342,999,20,'中键：暂停 / 继续 · 左 / 右键：上一页 / 下一页')
+}
+function settings(){
+ let s=head()+label(42,112,37,'设置','start')
+ ;['连接','显示','个性','系统'].forEach((t,i)=>s+=label(112+152*i,196,25,t,'middle',i?'#777':'black'))
+ s+=box(82,226,60,4,2,'black')+label(50,265,18,'连接与时间','start')
+ ;['Wi-Fi','蓝牙翻页器','日期与时间','小米听书密钥'].forEach((t,i)=>{
+  const y=325+78*i
+  s+=icon(['wifi','bluetooth','clock','key'][i],70,y,30)+label(120,y,25,t,'start')+label(575,y,21,['已连接','关闭','自动',configured?'已配置':'未配置'][i],'end')+icon('chevron-right',618,y,26)+box(42,y+38,600,1,0,'#ddd')
+ })
+ return s+hit('key','小米听书密钥',36,520,612,78)+label(50,645,18,'设备名称与头像','start')+box(36,666,612,156,20,'#eee')+label(166,744,30,'mogo','start')+icon('chevron-right',618,744,26)
+}
+function key(){
+ const missing=view==='nocard',offline=net==='offline'
+ let s=head()+back()+label(342,111,31,'小米听书密钥')+box(92,166,500,48,24)+label(342,190,19,'小米 MiMo 语音限时免费 · 无需充值与实名')
+ s+=box(198,252,300,300,28,'#ddd')+box(192,244,300,300,28,'white','#aaa')
+ if(missing||net!=='online'){
+  if(offline&&!missing)s+=icon('wifi',342,360,46)
+  s+=label(342,434,23,missing?'请先插入 TF 卡':offline?'尚未连接 Wi-Fi':net==='error'?'Wi-Fi 连接失败':'正在生成二维码…')
+  s+=label(342,587,25,missing?'未检测到 TF 卡':offline?'请先连接 Wi-Fi':'正在开启扫码配置网页…')
+  s+=label(342,627,20,missing?'插入 TF 卡后点击下方「重试检测」':offline?'连网后自动生成手机扫码配置页':'正在连接已保存网络')
+ }else{
+  for(let i=0;i<25;i++)for(let j=0;j<25;j++)if(Math.sin(i*93+j*57+i*j)>0)s+=box(242+i*8,294+j*8,8,8,0,'#333')
+  for(const [x,y] of [[242,294],[386,294],[242,438]])s+=box(x-6,y-6,68,68,0,'white')+box(x,y,56,56,0,'black')+box(x+8,y+8,40,40,0,'white')+box(x+16,y+16,24,24,0,'black')
+  s+=hit('phone','模拟扫码',192,244,300,300)+label(342,587,25,'http://192.0.2.1/tts')+label(342,627,20,'已连 Wi-Fi：阅读室')
+ }
+ ;['手机与墨水屏连同一 Wi-Fi 并扫码打开','按网页三步指引新建小米 API Key','粘贴提交，密钥自动存入 TF 卡'].forEach((t,i)=>s+=dot(71,690+i*50,15,'black')+label(71,690+i*50,18,i+1,'middle','white')+label(100,691+i*50,21,t,'start'))
+ if(notice)s+=box(56,830,572,54,18)+label(342,857,20,notice)
+ s+=box(56,906,572,1,0,'#ccc')+label(56,942,21,'当前状态','start')+label(628,942,21,missing?'TF 卡未挂载':configured?'已配置 · sk-****demo':offline?'等待连接 Wi-Fi':'未配置 · 等待提交','end')
+ const primary=missing?'重试检测':offline?'去连接 Wi-Fi':configured?'试播验证密钥':'重新连接 Wi-Fi'
+ s+=box(56,984,572,82,20,'black')+label(342,1025,26,primary,'middle','white')+hit(missing?'key':offline||!configured?'wifi':'verify',primary,56,984,572,82)
+ s+=label(configured?216:342,1118,21,'切换 Wi-Fi')+hit('wifi','切换 Wi-Fi',configured?96:180,1084,configured?240:324,68)
+ if(configured)s+=label(342,1118,21,'·')+label(468,1118,21,'清除密钥')+hit('delete','清除密钥',348,1084,240,68)
+ return s
+}
+// Scope the original page to the preview. All requests and clipboard operations stay local.
+const mobile=$('#phone').attachShadow({mode:'open'})
+let poll=0,verifyResult='ok'
+async function offlineRequest(path,options={}){
+ const result=verifyResult
+ if(options.method==='DELETE'){
+  clearTimeout(pending)
+  configured=false
+  notice='已删除 TF 卡中的小米密钥'
+ }else if(options.method==='POST'){
+  verifyResult=$('#variants').value
+  const verify=JSON.parse(options.body).verify
+  configured=true
+  error=false
+  notice=verify?notices[0]:'密钥已保存到 TF 卡'
+  if(!verify)returnToDevice(1400)
+  return {ok:true,json:async()=>({ok:true,verifying:verify,masked:'sk-****demo'})}
+ }else if(path==='/api/tts-verify'){
+  notice=notices[1+['ok','key_error','limit','timeout','audio_error','failed'].indexOf(result)]
+  if(result==='ok')returnToDevice(1600)
+  return {ok:true,json:async()=>({status:result})}
+ }
+ return {ok:true,json:async()=>({ok:true,configured,sd_ready:true,masked:configured?'sk-****demo':''})}
+}
+function returnToDevice(ms){
+ clearTimeout(pending)
+ pending=setTimeout(()=>{view=origin==='settings'?'key':'player';active=view==='player';render()},ms)
+}
+function phone(){
+ const source=new DOMParser().parseFromString($('#e4pSource').value,'text/html')
+ const style=source.querySelector('style')
+ style.textContent=style.textContent.replace('body{',':host{')
+ const wrap=source.querySelector('.wrap')
+ for(const link of wrap.querySelectorAll('a'))link.href='#'
+ wrap.addEventListener('click',event=>{
+  if(event.target.closest('a'))event.preventDefault()
+  if(event.target.closest('#saveOnlyBtn,#saveVerifyBtn')){
+   const input=mobile.getElementById('keyInput')
+   input.value='sk-preview.demo'
+   input.dispatchEvent(new Event('input'))
+  }
+ },true)
+ wrap.querySelector('input').readOnly=true
+ mobile.replaceChildren(style,wrap)
+ $('#phone').scrollTop=0
+ // Only the bundled E4P script is run. No dynamic data enters the script.
+ const script=document.createElement('script')
+ script.textContent='(function(document,fetch,navigator,setInterval){\n'+source.querySelector('script').textContent+
+  '\n})(mobile,offlineRequest,{clipboard:{writeText:async()=>{}}},(fn,ms)=>poll=window.setInterval(fn,ms))'
+ mobile.append(script)
+ return ''
+}
+function render(){
+ let id=sheet||(error&&view==='player'?'error':night&&view==='body'?'night':view)
+ $('nav').innerHTML=Object.entries(scenes).map(([k,[t]])=>`<button data-scene="${k}" aria-pressed="${id===k}">${t}</button>`).join('')
+ clearInterval(poll)
+ $('#phone').hidden=view!=='phone'
+ if(view!=='phone')mobile.replaceChildren()
+ const opts=previewOptions(),select=$('#variants')
+ select.hidden=!opts.length
+ select.replaceChildren(...opts.map(([value,label])=>new Option(label,value)))
+ if(view==='player')select.value=emptyBook?'fallback':!configured?'noKey':state||(error?'TTS_KEY_ERROR':'')
+ if(view==='lock'&&emptyBook)select.value='fallback'
+ if(view==='key')select.value=net==='online'?notice:net
+ $('svg').innerHTML=({player,lock:standby,menu:()=>body(true),body,tools:body,bind:body,key,phone,settings,nocard:key})[view]()
+ $('#caption').textContent=scenes[id][0]
+ const inBody=view==='body'
+ $('.keys [data-op="sideUp"]').textContent=inBody?'上键 · 上页':'上键 · 音量＋'
+ $('.keys [data-op="sideDown"]').textContent=inBody?'下键 · 下页':'下键 · 音量－'
+ $('.keys [data-op="holdUp"]').textContent=inBody?(bound?'长按上 · 听书':'长按上 · 返回'):'长按上'
+ $('.keys [data-op="holdDown"]').textContent=inBody?'长按下 · 返回':'长按下'
+ for(const button of document.querySelectorAll('.keys button')){
+  const op=button.dataset.op
+  const enabled=op==='power'||op==='sideUp'||op==='sideDown'
+  button.disabled=!(enabled&&(inBody||view==='player'||view==='lock')||inBody&&bound&&op==='holdUp')
+ }
+ $('#hint').textContent=inBody&&!active?'听书已关闭。点正文，选择「更多」再点「听书」重新打开。':scenes[id][1]
+ $('#info').textContent=[active?(playing?'正在朗读':error?'密钥无效':'已暂停'):'未开启','第 '+page+' 页',voices[voice],speeds[speed],'音量 '+volume+'%'].join(' · ')
+}
+function scene(id){
+ clearTimeout(pending)
+ state='';net='online';emptyBook=false
+ sheet='';night=id==='night';fold=!night;notice='';error=id==='error';origin='book'
+ active=!['key','phone','menu','settings','tools','bind','nocard'].includes(id);playing=['body','night','lock'].includes(id)
+ configured=!['key','phone','nocard'].includes(id)
+ view=night?'body':error?'player':id
+ if(['voice','speed','timer'].includes(id)){view='player';sheet=id}
+ from='player'
+ render()
+}
+function act(op,event){
+ if(pending){clearTimeout(pending);pending=0}
+ if(['key','toggle','close','enter'].includes(op))state=''
+ if(view==='body'&&op==='holdUp'&&bound){act(active?'toggle':'enter');return}
+ if(!active&&['power','up','down','toggle'].includes(op))return
+ if(sheet&&!op.startsWith('pick')&&op!=='power'){sheet='';render();return}
+ switch(op){
+ case 'prev':case 'next':page=Math.min(26,Math.max(1,page+(op==='prev'?-1:1)));break
+ case 'up':case 'down':volume=Math.max(0,Math.min(100,volume+(op==='up'?10:-10)));break
+ case 'vol':if(event.type==='keydown')break;volume=Math.max(0,Math.min(100,10*Math.round(((event.clientX-$('svg').getBoundingClientRect().left)*684/$('svg').getBoundingClientRect().width-126)/43.2)));break
+ case 'toggle':if(error||!configured){act('key');return}playing=!playing;fold=true;break
+ case 'power':if(view==='lock')view=from;else if(playing){from=view==='player'?'player':'body';view='lock';sheet='';fold=true}else{$('#hint').textContent='请先点播放，再短按电源进入防误触。暂停时短按电源按系统规则锁屏，此处不模拟系统锁屏。';return}break
+ case 'voice':case 'speed':case 'timer':sheet=op;break
+ case 'fold':fold=!fold;break
+ case 'menu':case 'bind':case 'tools':view=op;break
+ case 'setbind':case 'unsetbind':bound=op==='setbind';view='menu';break
+ case 'enter':if(!configured){act('key');return}active=true;view='player';break
+ case 'close':active=false;playing=false;timer=0;error=false;view='body';fold=true;break
+ case 'back':fold=true;view=view==='phone'?'key':view==='key'?(origin==='settings'?'settings':configured?'player':'body'):'body';if(view==='player')active=true;break
+ case 'key':net='online';origin=view==='settings'?'settings':view==='nocard'?origin:'book';active=playing=false;timer=0;notice='';view='key';break
+ case 'wifi':if(view!=='nocard'){notice=net==='offline'?'Wi-Fi 已连接，正在开启配置网页…':'正在重新连接 Wi-Fi…';net='online'}break
+ case 'phone':notice='';view='phone';break
+ case 'delete':configured=false;error=false;notice='已清除 TF 卡中的小米密钥';break
+ case 'verify':error=false;notice=notices[0];pending=setTimeout(()=>{notice=notices[1];render()},900);break
+ default:
+  if(op.startsWith('pick')){
+   let i=Number(op.slice(4))
+   if(sheet==='voice')voice=i
+   if(sheet==='speed')speed=i
+   if(sheet==='timer')timer=i
+   sheet=''
+  }
+ }
+ render()
+}
+let sideTimer=0,sideOp=''
+function sideClick(op){
+ if(view==='body'){act(op==='sideUp'?'prev':'next');return}
+ const change=key=>{volume=Math.max(0,Math.min(100,volume+(key==='sideUp'?10:-10)));render()}
+ if(sideTimer){
+  clearTimeout(sideTimer);sideTimer=0
+  if(sideOp===op)return
+  change(sideOp)
+ }
+ sideOp=op
+ sideTimer=setTimeout(()=>{sideTimer=0;change(op)},260)
+}
+function action(e){
+ const target=e.target.closest('[data-scene],[data-op]')
+ if(!target)return
+ const op=target.dataset.op
+ if(op==='sideUp'||op==='sideDown'){sideClick(op);return}
+ if(target.dataset.scene||['back','power','close','key'].includes(op)){
+  clearTimeout(sideTimer);sideTimer=0
+ }
+ if(target.dataset.scene)scene(target.dataset.scene)
+ else act(target.dataset.op,e)
+}
+document.addEventListener('click',action)
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&view!=='lock'&&view!=='settings')act(sheet?'dismiss':'back',e)
+ if(['Enter',' '].includes(e.key)&&e.target.matches('[role=button]')){e.preventDefault();action(e)}
+})
+render()
+</script>
+</html>

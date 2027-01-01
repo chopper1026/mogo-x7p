@@ -32,6 +32,7 @@
 #include "drv_flash.h"
 #endif
 #endif
+#include "services/tts.h"
 #ifdef AUDIO_USING_MANAGER
 #include "platform/epd_pcm_output.h"
 #else
@@ -883,7 +884,7 @@ uint32_t epd_power_next_delay(uint32_t delay)
         delay > 20u) delay = 20u;
 #ifdef EPD_FOREGROUND_STANDBY
     if (state == POWER_ACTIVE && !native_busy() &&
-        !epd_audio_is_active())
+        !(epd_audio_is_active() || tts_busy()))
     {
         uint32_t wait_ms = 0u;
         if (bsp_touch_disabled() && !epd_lock_active())
@@ -925,7 +926,7 @@ static bool foreground_standby_allowed(uint32_t delay)
 #ifdef EPD_FOREGROUND_STANDBY
     if (delay < FOREGROUND_STANDBY_MIN_WAIT_MS || !bsp_touch_disabled() ||
         state != POWER_ACTIVE || shutdown_state != SHUTDOWN_IDLE ||
-        epd_audio_is_active() ||
+        (epd_audio_is_active() || tts_busy()) ||
         storage_changing() || storage_release_requested() ||
         epd_lock_active() || native_busy() ||
         native_elapsed(last_activity) < FOREGROUND_STANDBY_IDLE_MS ||
@@ -954,7 +955,7 @@ static bool touch_standby_allowed(uint32_t delay)
     if (!board_pm_touch_poll_standby_enabled() || delay < TOUCH_STANDBY_MIN_DELAY_MS ||
         bsp_touch_disabled() || !bsp_touch_ft5446_active() ||
         state != POWER_ACTIVE || shutdown_state != SHUTDOWN_IDLE ||
-        epd_audio_is_active() ||
+        (epd_audio_is_active() || tts_busy()) ||
         storage_changing() || storage_release_requested() ||
         native_busy() ||
         native_elapsed(last_activity) < (TOUCH_STANDBY_IDLE_MS) ||
@@ -987,7 +988,7 @@ static bool touch_standby_allowed(uint32_t delay)
 static bool standby_imminent(uint32_t delay)
 {
     if (state != POWER_ACTIVE || shutdown_state != SHUTDOWN_IDLE ||
-        epd_audio_is_active() || storage_changing() || storage_release_requested() ||
+        (epd_audio_is_active() || tts_busy()) || storage_changing() || storage_release_requested() ||
         native_busy() ||
         standby_backoff_active(NULL) ||
         !btpan_is_standby_idle() || !app_service_workers_idle() || !epd_compute_idle())
@@ -1087,7 +1088,7 @@ void epd_power_wait(uint32_t delay)
                     rt_tick_from_millisecond(slice), &events);
                 if (wait_err == RT_EOK) break;
                 if (board_pm_key_pressed() || !bsp_touch_disabled() ||
-                    epd_audio_is_active() ||
+                    (epd_audio_is_active() || tts_busy()) ||
                     board_pm_non_aon_snapshot() != non_aon ||
                     !app_service_workers_idle() || !epd_compute_idle()) break;
             }
@@ -1152,7 +1153,7 @@ void epd_power_wait(uint32_t delay)
                         break;
                     }
                     if (wait_err == RT_EOK || board_pm_key_pressed() ||
-                        epd_audio_is_active() ||
+                        (epd_audio_is_active() || tts_busy()) ||
                         !board_pm_touch_poll_standby_enabled() ||
                         board_pm_non_aon_snapshot() != non_aon ||
                         !app_service_workers_idle() || !epd_compute_idle())

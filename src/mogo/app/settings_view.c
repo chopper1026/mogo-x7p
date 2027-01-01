@@ -5,6 +5,7 @@
 #include "reader_input.h"
 #include "reader_pattern.h"
 #include "../../../assets/mogo/settings.inc"
+#include "../../../assets/mogo/tts_key.inc"
 #include "../../../assets/mogo/setup_font_samples.inc"
 #include <stdlib.h>
 #include <stdio.h>
@@ -13,6 +14,7 @@
 typedef struct { int icon; const char *zh,*en; } item_t;
 static const item_t items[PREF_COUNT]={
     [PREF_WIFI]={0,"WiFi","Wi-Fi"}, [PREF_BT]={1,"蓝牙翻页器","Bluetooth page turner"},
+    [PREF_TTS]={17,"小米听书密钥","小米听书密钥"},
     [PREF_TIME]={2,"日期与时间","Date & time"},
     [PREF_FONT]={3,"系统字体","System font"}, [PREF_FULL]={4,"首页强刷","Full refresh on Home"},
     [PREF_RIPPLE]={4,"主页刷新","Main refresh"},
@@ -34,7 +36,7 @@ typedef struct {
     const char *zh,*en;
 } group_t;
 static const group_t groups[PREF_TABS][2]={
-    {{PREF_WIFI,PREF_TIME,"连接与时间","Connections & time"},
+    {{PREF_WIFI,PREF_TTS,"连接与时间","Connections & time"},
      {PREF_PROFILE,PREF_PROFILE,"设备名称与头像","Device name & avatar"}},
     {{PREF_FONT,PREF_RIPPLE,"画面与刷新","Screen & refresh"},
      {PREF_LOCK_WAIT,PREF_SLEEP,"休眠与锁屏","Sleep & lock"}},
@@ -63,8 +65,8 @@ pref_action_t pref_hit(unsigned tab,int x,int y) {
     }
     for (int j=0;j<2;j++) {
         const group_t *g=&groups[tab][j];
-        if (y<group_top[j]) continue;
-        int row=(y-group_top[j])/group_row_height(g);
+        if (y<(tab==0 && j?666:group_top[j])) continue;
+        int row=(y-(tab==0 && j?666:group_top[j]))/group_row_height(g);
         if (row<=(int)g->last-(int)g->first) return g->first+row;
     }
     return PREF_NONE;
@@ -98,7 +100,7 @@ static int line(mogo_canvas_t *c,int x,int cy,int w,int base,const char *s,enum 
 static void arrow(mogo_canvas_t *c,int cy) { ui_draw_icon(c,618,cy,24,UI_ICON_CHEVRON_RIGHT,0x70); }
 static void badge(mogo_canvas_t *c,int cy,unsigned index) {
     pill(c,58,cy-23,46,46,13,12);
-    const uint8_t *mask=mogo_settings_icons+index*338;
+    const uint8_t *mask=index==17?mogo_tts_key:mogo_settings_icons+index*338;
     for (int i=0;i<676;i++) {
         int a=(mask[i/2]>>(i%2?0:4))&15;
         if (a<15) mogo_pixel(c,68+i%26,cy-13+i/26,1+(11*a+7)/15);
@@ -151,7 +153,7 @@ void pref_draw(mogo_canvas_t *c,const pref_view_t *v) {
     int zoom=ui_zoom();
     for (int j=0;j<2;j++) {
         const group_t *g=&groups[tab][j];
-        int top=group_top[j],h=group_row_height(g);
+        int top=(tab==0 && j?666:group_top[j]),h=group_row_height(g);
         ui_line(c,50,top-21,584,32,18,T(g->zh,g->en),ALIGN_LEFT,0,15);
         pref_card(c,top,(g->last-g->first+1)*h);
         for (pref_action_t a=g->first;a<=g->last;a++) {
@@ -521,8 +523,9 @@ void pref_wifi(mogo_canvas_t *c,bool english,const pref_wifi_t *v) {
     line(c,42,179,360,24,T("当前网络","Current network"),ALIGN_LEFT,15);
     pref_toggle(c,570,179,v->enabled);
     pref_connection_card(c,210,142);
-    const char *msg=v->error?T("操作失败，请检查密码或信号","Check password or signal"):
-        !v->enabled?T("请打开上方开关","Turn on Wi-Fi above"):
+    const char *msg=!v->enabled?T("请打开上方开关","Turn on Wi-Fi above"):
+        v->error?v->error:
+        v->linked && !v->connected?T("正在获取网络地址…","Getting network address…"):
         v->connected?T("已连接，可传书和对时","Ready for transfers and time sync"):
         T("连接后可传书和对时","Connect for transfers and time sync");
     if (v->current) {

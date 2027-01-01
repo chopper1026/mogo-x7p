@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /* Bounded TF-card copy/move/delete helpers; preserve source on copy failure and never overwrite existing targets. */
 #include "file_tree.h"
+#include "tts_private.h"
 #include "mogo_memory.h"
 #include "storage.h"
 #include <dirent.h>
@@ -136,7 +137,7 @@ static file_tree_err_t inspect_at(const char *path, unsigned depth, file_tree_in
 }
 
 file_tree_err_t file_tree_inspect(const char *path, file_tree_info_t *info) {
-    if (!path || !*path || !info) return FT_ERR_ARG;
+    if (tts_private_path(path) || !path || !*path || !info) return FT_ERR_ARG;
     *info = (file_tree_info_t){0};
     return inspect_at(path, 0, info);
 }
@@ -266,7 +267,7 @@ static file_tree_err_t copy_at(const char *source, const char *target, unsigned 
 }
 
 static file_tree_err_t target_available(const char *source, const char *target) {
-    if (!source || !target || !*source || !*target ||
+    if (tts_private_path(source) || tts_private_path(target) || !source || !target || !*source || !*target ||
         strlen(source) >= TREE_PATH_MAX || strlen(target) >= TREE_PATH_MAX ||
         !strcmp(source, target) || file_tree_same_or_below(target, source))
         return FT_ERR_ARG;

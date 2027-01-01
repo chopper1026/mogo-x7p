@@ -3,7 +3,7 @@
 #include "display/canvas.h"
 
 enum { WIDTH=MOGO_WIDTH, HEIGHT=MOGO_HEIGHT };
-typedef enum { N_HOME_VIEW, N_INTRO, N_SETTINGS, N_LIGHT, N_USB, N_WIFI, N_TRANSFER, N_PASSWORD, N_LOCK, N_POWER, N_RESET, N_SHELF_STYLE, N_WALLPAPER, N_USAGE, N_LOG_VIEW, N_UPGRADE, N_QUICK, N_PREF_DETAIL, N_WIFI_TRANSFER, N_HOTSPOT } native_page_t;
+typedef enum { N_HOME_VIEW, N_INTRO, N_SETTINGS, N_LIGHT, N_USB, N_WIFI, N_TRANSFER, N_PASSWORD, N_LOCK, N_POWER, N_RESET, N_SHELF_STYLE, N_WALLPAPER, N_USAGE, N_LOG_VIEW, N_UPGRADE, N_QUICK, N_PREF_DETAIL, N_WIFI_TRANSFER, N_HOTSPOT, N_TTS_SETUP } native_page_t;
 typedef enum { N_DOWN, N_MOVE, N_HOLD, N_UP, N_CANCEL } touch_event_t;
 typedef struct { int x,y; } point_t;
 
@@ -59,7 +59,7 @@ bool home_reader_scan_begin(mogo_canvas_t *canvas);
 void home_reader_scan_end(void);
 bool home_reader_locked(void);
 bool home_reader_hold(int key);
-bool home_reader_gesture(int key,unsigned gesture);
+bool home_reader_gesture(int key,unsigned gesture,uint32_t released);
 void home_reader_interrupt(void);
 bool home_reader_timing(void);
 uint32_t home_reader_wait(void);

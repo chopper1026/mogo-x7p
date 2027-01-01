@@ -196,6 +196,42 @@ static mogo_result_t paginate(const re_chapter_data_t *d,const re_layout_metrics
     return paginate_flow(d,metrics,visit,ctx,NULL);
 }
 
+typedef struct {
+    bool (*visit)(void *,const re_page_t *);
+    void *ctx;
+    bool accepted;
+} first_page_t;
+
+static mogo_result_t visit_first(void *ctx,uint32_t index,const re_page_t *page) {
+    first_page_t *first=ctx;
+    first->accepted=!index && first->visit(first->ctx,page);
+    return MOGO_ERR_NOT_FINISHED;
+}
+
+bool re_chapter_visit_first(const re_doc_t *doc,uint16_t fragment,const re_chapter_options_t *opts,
+                            bool (*visit)(void *,const re_page_t *),void *ctx) {
+    if (!doc || !opts || !visit || fragment>=re_doc_count(doc) || opts->geometry.bounded_recovery ||
+        opts->geometry.replay_bank || (opts->cancelled && opts->cancelled(opts->cancel_ctx))) return false;
+    re_arena_t work;
+    re_arena_init(&work,chapter_block_size(opts),work_budget(opts),RE_ARENA_READER_RESERVE);
+    re_dom_t *dom=NULL;
+    re_css_styles_t *styles=NULL;
+    first_page_t first={.visit=visit,.ctx=ctx};
+    // Verify the entire source before replay. Stop layout at page zero without
+    // retaining paint commands or publishing a truncated chapter to navigation.
+    if (re_html_load(&work,doc,fragment,&dom)==MOGO_OK &&
+        (!opts->cancelled || !opts->cancelled(opts->cancel_ctx)) &&
+        make_styles(&work,doc,fragment,dom,NULL,NULL,&opts->style,&styles)==MOGO_OK &&
+        (!opts->cancelled || !opts->cancelled(opts->cancel_ctx))) {
+        if (opts->vertical)
+            (void)re_layout_v(dom,styles,fragment,&opts->geometry,&opts->metrics,visit_first,&first);
+        else
+            (void)re_layout_h(dom,styles,fragment,NULL,&opts->geometry,&opts->metrics,visit_first,&first);
+    }
+    re_arena_reset(&work);
+    return first.accepted;
+}
+
 /* A sole section/div wrapper is common in EPUB. Re-enter its ancestors
  * from the start, never mid-table, mid-ruby or with live inline buffers. */
 static uint32_t flow_container(const re_chapter_data_t *d,uint32_t body) {

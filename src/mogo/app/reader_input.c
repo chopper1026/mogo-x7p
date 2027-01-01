@@ -6,7 +6,7 @@
 
 /* Keep the E4P action numbers. KEY1 belongs to the factory power path. */
 static const uint8_t actions[]={RC_PREVIOUS,RC_NEXT,RC_CHAPTER_UP,RC_CHAPTER_DOWN,RC_BACK,RC_RETURN,
-    RC_SHOW,RC_REFRESH,RC_LIGHT,RC_TOUCH,RC_CAPTURE,RC_NIGHT,RC_NONE};
+    RC_SHOW,RC_REFRESH,RC_LIGHT,RC_TOUCH,RC_CAPTURE,RC_NIGHT,RC_TTS,RC_NONE};
 
 rc_input_t rc_input_default(bool reverse) {
     return (rc_input_t){10,0,{{reverse?RC_NEXT:RC_PREVIOUS,RC_NONE,RC_BACK},
@@ -77,7 +77,7 @@ static unsigned count(rc_panel_t panel) {
     case RC_AUTO: return 6;
     case RC_KEYS: return 4;
     case RC_TURN: return 4;
-    case RC_PAGE_SETTINGS: return 8;
+    case RC_SETTINGS: case RC_PAGE_SETTINGS: return 8;
     case RC_REFRESH_SETTINGS: return 5;
     case RC_BIND: return sizeof actions;
     default: return 7;
@@ -246,9 +246,9 @@ static void card(painter_t p,mogo_rect_t r,const char *title,const char *info,in
 #define T(zh,en) (v->english?(en):(zh))
 static const char *action_name(unsigned a,const rc_view_t *v) {
     const char *names[]={T("上一页","Previous"),T("下一页","Next"),T("上一章","Prev chapter"),
-        T("下一章","Next chapter"),T("返回上级","Back"),T("返回主页","Home"),
-        T("工具栏","Tools"),T("全刷","Refresh"),T("前光开关","Frontlight"),T("触摸开关","Touch lock"),T("截屏","Screenshot"),T("夜间模式","Night mode"),
-        T("无操作","None")};
+        T("下一章","Next chapter"),T("返回","Back"),T("返回主页","Home"),
+        T("阅读工具栏","Tools"),T("手动全刷","Refresh"),T("前光开关","Frontlight"),T("触摸开关","Touch lock"),T("截屏","Screenshot"),T("夜间模式","Night mode"),
+        "听书",T("不操作","None")};
     for (unsigned i=0;i<sizeof actions;i++) if (a==actions[i]) return names[i];
     return "-";
 }
@@ -262,7 +262,7 @@ void rc_input_draw(painter_t p,const rc_state_t *s,const rc_view_t *v) {
     const char *gesture[]={T("单击","Press"),T("双击","Double"),T("长按","Hold")};
     const char *keys[]={T("上音量键","Volume up"),T("下音量键","Volume down")};
     const char *title=panel==RC_AUTO?T("自动翻页","Auto turn"):panel==RC_TURN?T("翻页方式","Page turns"):
-        panel==RC_KEYS?T("按键控制","Side keys"):panel==RC_BIND?T("选择动作","Choose action"):T("阅读设置","Reader settings");
+        panel==RC_KEYS?T("按键控制","Side keys"):panel==RC_BIND?T("选择动作","Choose action"):T("更多","More");
     const rc_input_t *input=&s->input;
     char value[64];
     unsigned slot=s->binding/3;
@@ -327,7 +327,7 @@ void rc_input_draw(painter_t p,const rc_state_t *s,const rc_view_t *v) {
             int inset=i<4?56:16;
             line(p,r.x+inset,cy,r.w-inset-46,26,action_name(actions[i],v),15);
         }
-        label(p,342,1186,606,T("从底部上滑可打开阅读工具栏","Swipe up for tools"),0);
+        label(p,342,1186,606,T("从底部上滑可随时打开阅读工具栏","Swipe up for tools"),0);
     } else {
         const char *tabs[]={T("操作","Controls"),T("页面","Page"),T("刷新","Refresh")};
         unsigned selected=panel==RC_SETTINGS?0:panel==RC_PAGE_SETTINGS?1:2;
@@ -338,6 +338,7 @@ void rc_input_draw(painter_t p,const rc_state_t *s,const rc_view_t *v) {
             card(p,item(panel,5),T("关闭触摸","Disable touch"),T("先在按键控制绑定触摸开关","Bind Touch lock first"),input->locked);
             snprintf(value,sizeof value,s->timer.active?T("开启 · 每 %u 秒","On · every %us"):T("关闭 · %u 秒","Off · %us"),input->seconds);
             card(p,item(panel,6),T("自动翻页","Auto turn"),value,-1);
+            card(p,item(panel,7),"听书",v->tts_busy?"正在朗读":"小米 MiMo",-1);
         } else if (selected==1) {
             card(p,item(panel,3),T("状态栏","Status bar"),T("阅读时显示时间与电量","Clock and battery"),v->status);
             card(p,item(panel,4),T("页眉页脚","Header and footer"),T("显示内容、栏高与进度条","Slots, heights, progress"),-1);

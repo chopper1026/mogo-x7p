@@ -368,6 +368,18 @@ static rt_err_t validate_key(rt_wlan_security_t security, const rt_wlan_key_t *k
 
 static void refresh_stack_mac(struct rt_wlan_device *wlan);
 
+/* The D40-N host can retain WPA/VIF state after a failed join or passive
+ * loss. Keep the RT station role and suppress synthetic leave notifications
+ * while unwinding the native attempt. The caller publishes one final event. */
+static rt_err_t stop_station(void)
+{
+    suppress_disconnect = RT_TRUE;
+    int rc = aic_wifi_stop_sta();
+    suppress_disconnect = RT_FALSE;
+    if (!rc) powersave_level[0] = -1;
+    return driver_result(rc);
+}
+
 static rt_err_t adapter_join(struct rt_wlan_device *wlan, struct rt_sta_info *station)
 {
     char ssid[AIC_MAX_SSID_LEN + 1] = {0};
@@ -394,14 +406,27 @@ static rt_err_t adapter_join(struct rt_wlan_device *wlan, struct rt_sta_info *st
     if (station->security == SECURITY_WEP_PSK || station->security == SECURITY_WEP_SHARED)
         timeout |= 1;
     begin_operation(WLAN_CANCEL_JOIN);
-    /* stop_sta clears this callback; install it for every association. */
-    aic_wifi_sta_status_cb_set(adapter_sta_status);
-    aci_wifi_set_sta_connect_bssid(station->bssid);
-    result = driver_result(aic_wifi_start_sta((uint8_t *)ssid, (uint8_t *)key, timeout));
-    aci_wifi_set_sta_connect_bssid(no_bssid);
+    /* wifi_api.h: -9 means the native station is still connected. Only
+     * this pre-association error warrants one immediate replay. Never
+     * repeat a scan/auth timeout (-7) or stop a conflicting AP (-12). */
+    rt_err_t cleanup = RT_EOK;
+    for (unsigned attempt = 0; ; ++attempt)
+    {
+        aic_wifi_sta_status_cb_set(adapter_sta_status);
+        aci_wifi_set_sta_connect_bssid(station->bssid);
+        int rc = aic_wifi_start_sta((uint8_t *)ssid, (uint8_t *)key, timeout);
+        aci_wifi_set_sta_connect_bssid(no_bssid);
+        result = driver_result(rc);
+        if (!rc && aic_wifi_get_sta_status() != WIFI_STA_STATUS_CONNECTED)
+            result = -RT_EIO;
+        if (result == RT_EOK) break;
+        if (rc == -12 || ap_started) { result = -RT_EBUSY; break; }
+        cleanup = stop_station();
+        if (cleanup != RT_EOK) { result = -RT_EIO; break; }
+        if (rc != -9 || attempt || (cancelled_operations & WLAN_CANCEL_JOIN)) break;
+        if (wifi_switch_mode(WIFI_MODE_STA) != 0) { result = -RT_EBUSY; break; }
+    }
     memset(key, 0, sizeof(key));
-    if (result == RT_EOK && aic_wifi_get_sta_status() != WIFI_STA_STATUS_CONNECTED)
-        result = -RT_EIO;
     /* Commit and cancellation have one atomic ordering point. RT callbacks
      * run afterwards with interrupts and scheduling enabled. */
     if (commit_operation(WLAN_CANCEL_JOIN))
@@ -417,12 +442,10 @@ static rt_err_t adapter_join(struct rt_wlan_device *wlan, struct rt_sta_info *st
         }
         return result;
     }
-    suppress_disconnect = RT_TRUE;
-    result = driver_result(aic_wifi_stop_sta());
-    suppress_disconnect = RT_FALSE;
+    if (result == RT_EOK) cleanup = stop_station();
     indicate(wlan, RT_WLAN_DEV_EVT_CONNECT_FAIL);
     end_operation(WLAN_CANCEL_JOIN);
-    return result == RT_EOK ? -RT_EBUSY : result;
+    return cleanup == RT_EOK ? -RT_EBUSY : cleanup;
 }
 
 static rt_err_t adapter_disconnect(struct rt_wlan_device *wlan)
@@ -434,9 +457,7 @@ static rt_err_t adapter_disconnect(struct rt_wlan_device *wlan)
      * driver mode even when there is no remaining STA connection. */
     if (wifi_switch_mode(WIFI_MODE_STA) != 0)
         return -RT_EBUSY;
-    suppress_disconnect = RT_TRUE;
-    result = driver_result(aic_wifi_stop_sta());
-    suppress_disconnect = RT_FALSE;
+    result = stop_station();
     if (result == RT_EOK)
         indicate(wlan, RT_WLAN_DEV_EVT_DISCONNECT);
     return result;

@@ -37,7 +37,9 @@ int storage_file_owned_open(const char *path,int flags,bool temporary) {
     return open(path,flags,0600);
 }
 bool storage_file_owned_close(int fd) { return close(fd)==0; }
+bool test_mimo_stream(const epd_http_stream_request_t *,epd_http_stream_response_t *);
 bool epd_http_stream_perform(const epd_http_stream_request_t *r,epd_http_stream_response_t *res) {
+    if (!strcmp(r->host,"api.xiaomimimo.com")) return test_mimo_stream(r,res);
     assert(r->port==443 && r->body_limit==MAX_FONT && !strcmp(r->method,"GET") && strstr(r->path,RECOMMENDED_FONT));
     ++requests;
     assert(guard.held && font_download_busy() && font_download_stage()==FONT_NET_CONNECT);

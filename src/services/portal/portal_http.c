@@ -1,3 +1,4 @@
+#include "services/tts_key.h"
 #include "storage_internal.h"
 #include "portal_http.h"
 #include "portal_listener.h"
@@ -157,8 +158,9 @@ static bool headers(connection_t *c,int status,const char *type,uint64_t length,
     char head[1400],length_header[64]="";
     if (length!=UINT64_MAX)
         snprintf(length_header,sizeof length_header,"Content-Length: %llu\r\n",(unsigned long long)length);
-    int n=snprintf(head,sizeof(head),"HTTP/1.1 %d %s\r\nContent-Type: %s\r\n%sConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n%s\r\n",
-        status,status<300?"OK":"Error",type,length_header,extra?extra:"");
+    int n=snprintf(head,sizeof(head),"HTTP/1.1 %d %s\r\nContent-Type: %s\r\n%sConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'self'; %simg-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n%s\r\n",
+        status,status<300?"OK":"Error",type,length_header,!strcmp(c->request.target,"/tts") ?
+        "script-src 'sha256-G/XYKHFzZryjbjZL9k/EFQ6259YQPk3K4OK3DCc3nNo='; " : "",extra?extra:"");
     return n>0 && n<(int)sizeof(head) && send_all(c,head,(size_t)n);
 }
 static bool reply(connection_t *c,int status,const char *body,const char *extra)
@@ -236,11 +238,14 @@ static cJSON *body_json(connection_t *c)
     { int got=receive(c,c->response+n,(size_t)c->request.length-n); if (got<=0) return NULL; n+=(size_t)got; }
     c->response[n]=0;
     if (cancelled(c)) return NULL;
-    if (memchr(c->response,0,n) || strstr(c->response,"\\u0000")) { failure(c,400); return NULL; }
     /* Bound recursive parsing before cJSON uses the service thread's stack. */
-    if (!json_depth_bounded(c->response,n)) { failure(c,400); return NULL; }
-    cJSON *json=cJSON_ParseWithOpts(c->response,NULL,1);
-    if (!json) failure(c,400);
+    bool safe=!memchr(c->response,0,n) && !strstr(c->response,"\\u0000") &&
+              json_depth_bounded(c->response,n);
+    cJSON *json=safe?cJSON_ParseWithOpts(c->response,NULL,1):NULL;
+    if (!json) {
+        if (!strcmp(c->request.target,"/api/tts-key")) reply(c,400,"{\"error\":\"JSON 格式无效\"}",NULL);
+        else failure(c,400);
+    }
     return json;
 }
 static void string_field(portal_json_t *j,const char *name,const char *value)
@@ -704,6 +709,64 @@ static void exports(connection_t *c,bool logs,bool download_all)
     else reply(c,j.failed?500:200,j.failed?"{}":c->response,NULL);
 }
 
+static void key_request(connection_t *c,bool get,bool post)
+{
+    char mask[TTS_KEY_MASK_BYTES]={0};
+    if (!get && (!portal_http_files_idle() || storage_changing() || storage_release_requested())) {
+        reply(c,409,post?"{\"error\":\"正在传输，请完成后再保存密钥\"}":
+                         "{\"error\":\"正在传输，请完成后重试\"}",NULL);
+        return;
+    }
+    bool ready=file_begin(c);
+    if (get) {
+        char key[TTS_KEY_BYTES];
+        bool configured=ready && tts_load_key_for(c->session,key) && tts_key_mask(key,mask);
+        tts_clear_key(key);
+        bool changed=ready && !card_ready(c);
+        if (ready) file_end();
+        if (changed) { reply(c,500,"{\"error\":\"读取听书密钥状态失败\"}",NULL); return; }
+        snprintf(c->response,sizeof c->response,
+            "{\"sd_ready\":%s,\"configured\":%s,\"masked\":\"%s\"}",
+            ready?"true":"false",configured?"true":"false",mask);
+        reply(c,200,c->response,NULL);
+        return;
+    }
+    if (!ready) {
+        reply(c,503,"{\"error\":\"保存失败，请确认 TF 卡已插入且可写\"}",NULL);
+        return;
+    }
+    if (!post) {
+        bool ok=writable(c) && tts_key_delete_for(c->session);
+        if (ok) tts_web_publish(c->session,TTS_WEB_DELETED);
+        reply(c,ok?200:500,ok?"{\"ok\":true}":"{\"error\":\"删除密钥失败\"}",NULL);
+    } else if (!c->request.length || c->request.length>=512) {
+        reply(c,400,"{\"error\":\"请求内容无效或过长\"}",NULL);
+    } else {
+        cJSON *json=body_json(c);
+        if (json) {
+            char key[TTS_KEY_BYTES]={0};
+            char *raw=(char *)field(json,"key");
+            bool verify=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json,"verify"));
+            if (!raw) reply(c,400,"{\"error\":\"缺少密钥内容\"}",NULL);
+            else if (!tts_key_sanitize(raw,strlen(raw),key))
+                reply(c,400,"{\"error\":\"密钥格式无效，需以 sk- 开头且长度不少于 11 位\"}",NULL);
+            else if (!writable(c) || !tts_key_publish(c->session,key))
+                reply(c,500,"{\"error\":\"保存失败，请确认 TF 卡已插入且可写\"}",NULL);
+            else {
+                tts_key_mask(key,mask);
+                tts_web_publish(c->session,verify?TTS_WEB_PENDING:TTS_WEB_SAVED);
+                snprintf(c->response,sizeof c->response,
+                    "{\"ok\":true,\"masked\":\"%s\",\"verifying\":%s}",mask,verify?"true":"false");
+                reply(c,200,c->response,NULL);
+            }
+            if (raw) for (volatile char *p=raw;*p;p++) *p=0;
+            tts_clear_key(key);
+            cJSON_Delete(json);
+        }
+    }
+    file_end();
+}
+
 static void dispatch(connection_t *c)
 {
     if (!read_header(c)) return;
@@ -715,9 +778,18 @@ static void dispatch(connection_t *c)
     bool get=!strcmp(c->request.method,"GET"),post=!strcmp(c->request.method,"POST"),put=!strcmp(c->request.method,"PUT");
     if (!get && !*c->request.origin) { failure(c,403); return; }
 #define ROUTE(path) (path_size==sizeof(path)-1 && !memcmp(c->request.target,path,sizeof(path)-1))
+    if (ROUTE("/api/tts-key") && !query && (get || post || !strcmp(c->request.method,"DELETE"))) {
+        key_request(c,get,post);
+        return;
+    }
+    if (get && ROUTE("/api/tts-verify")) {
+        snprintf(c->response,sizeof c->response,"{\"status\":\"%s\"}",tts_web_status());
+        reply(c,200,c->response,NULL);
+        return;
+    }
     if (get)
     {
-        const char *path=ROUTE("/")?"/index.html":c->request.target;
+        const char *path=ROUTE("/")?"/index.html":ROUTE("/tts")?"/tts_setup.html":c->request.target;
         for (unsigned i=0;i<portal_asset_count;++i) if (!strcmp(path,portal_assets[i].path))
         {
             const portal_asset_t *asset=&portal_assets[i];
@@ -754,6 +826,7 @@ static void dispatch(connection_t *c)
 static void handle(connection_t *c)
 {
     dispatch(c);
+    bool sensitive=!strncmp(c->request.target,"/api/tts-key",12);
     /* An early rejection (especially a 409 before overwrite confirmation)
      * can leave a request body in flight. Send FIN before closing so TCP
      * does not reset the connection and discard the browser's response. */
@@ -761,6 +834,11 @@ static void handle(connection_t *c)
         shutdown(c->socket,SHUT_WR);
         for (unsigned i=0;i<8 && !cancelled(c);i++)
             if (recv(c->socket,c->io,sizeof c->io,MSG_DONTWAIT)<=0) break;
+    }
+    if (sensitive) {
+        memset(c->io,0,sizeof c->io);
+        memset(c->header,0,sizeof c->header);
+        memset(c->response,0,sizeof c->response);
     }
 }
 

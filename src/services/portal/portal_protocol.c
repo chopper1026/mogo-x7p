@@ -1,4 +1,5 @@
 #include "portal_protocol.h"
+#include "../../mogo/services/tts_private.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -139,6 +140,7 @@ static bool utf8(const unsigned char *s)
 bool portal_path(const char *relative, char *absolute, size_t capacity)
 {
     if (!relative || relative[0] != '/' || !utf8((const unsigned char *)relative)) return false;
+    if (tts_reserved_name(relative+1)) return false;
     const char *segment = relative + 1;
     for (const char *p = segment; ; ++p)
     {

@@ -45,8 +45,144 @@ static void cancel_radio(unsigned mask) { cancel_mask=mask; }
 #define published wlan_state
 #include "commands.inc"
 static command_t pending;
+static bool working,auto_reset_requested;
+static wlan_operation_t active_operation;
+static wlan_network_id_t sleep_network;
+static int connection_error;
 #include "policy.inc"
+
+typedef int rt_int32_t,rt_bool_t;
+enum { RT_FALSE=0, WLAN_CTRL_POWER_ON=1, RT_WLAN_STATION=2, RT_WLAN_NONE=0,
+       WLAN_CTRL_GET_STATE=3, WLAN_ROLE_STA=1 };
+#define RT_WLAN_DEVICE_AP_NAME "wlan1"
+struct wlan_control_state {int radio_enabled,active_roles,busy;};
+static int reopens,station_stop_rc,low_latency_saved;
+static bool low_latency_active;
+static int low_latency_refs_get(void) {return 0;}
+static int rt_wlan_get_mode(const char *name) {return RT_WLAN_NONE;}
+static int finish_cfg_jobs(void) {return 0;}
+#define RT_WLAN_DEVICE_STA_NAME "wlan0"
+static bool linked,power_ready=true,interrupt_retry;
+static int join_calls,busy_joins,join_result;
+static bool physical_radio_ready(void) {return power_ready;}
+static bool rt_wlan_is_connected(void) {return linked;}
+static bool rt_wlan_ap_is_active(void) {return hotspot.active;}
+static int radio_control(int op,void *arg) {
+    if (op==WLAN_CTRL_GET_STATE) {
+        *(struct wlan_control_state*)arg=(struct wlan_control_state){1,WLAN_ROLE_STA,0};
+        return 0;
+    }
+    assert(op==WLAN_CTRL_POWER_ON);
+    return -RT_EBUSY;
+}
+static int rt_wlan_set_mode(const char *name,int mode) {
+    if (mode==RT_WLAN_NONE) {reopens++;return station_stop_rc;}
+    return 0;
+}
+static bool driver_ready(void) {return true;}
+static void restore_sleep_powersave(void) {}
+static int run_command(command_t *c) {
+    ++join_calls;
+    return join_calls<=busy_joins ? -RT_EBUSY : join_result;
+}
+static void wait_join(unsigned ms) {
+    now+=ms;
+    if (interrupt_retry) ++operation_epoch;
+}
+#define rt_thread_mdelay(ms) wait_join(ms)
+#include "retry.inc"
+#undef rt_thread_mdelay
 #undef published
+
+static void test_join_busy(void) {
+    command_t join={.kind=CMD_CONNECT,.reuse_password=true,.epoch=operation_epoch};
+    wlan_state.available=true;
+    working=true;
+    const wlan_operation_t ops[]={WLAN_OP_SCAN,WLAN_OP_ENABLE,WLAN_OP_DISCONNECT};
+    for (unsigned i=0;i<sizeof ops/sizeof *ops;i++) {
+        active_operation=ops[i];
+        assert(submit(&join)==RT_EOK && pending.kind==CMD_CONNECT && pending.reuse_password);
+        assert(wlan_state.operation==WLAN_OP_CONNECT && !wlan_state.scanning);
+        assert(!cancel_mask && pending.epoch==operation_epoch && !wlan_state.error);
+        pending=(command_t){.kind=CMD_FORGET};
+        assert(submit(&join)==-RT_EBUSY && pending.kind==CMD_FORGET);
+        pending=(command_t){0};
+    }
+    /* Both taps during the field test landed in the automatic scan.
+     * Keep that scan valid and reserve the next turn for the user. */
+    active_operation=WLAN_OP_SCAN;
+    background_work=true;
+    uint32_t epoch=operation_epoch;
+    assert(submit(&join)==RT_EOK && pending.kind==CMD_CONNECT && !pending.background);
+    assert(!cancel_mask && operation_epoch==epoch && pending.epoch==epoch);
+    assert(wlan_state.operation==WLAN_OP_CONNECT && !wlan_state.scanning);
+    assert(submit(&join)==-RT_EBUSY && !cancel_mask && pending.reuse_password);
+    pending=(command_t){.kind=CMD_CONNECT,.background=true};
+    assert(submit(&join)==RT_EOK && pending.reuse_password && !pending.background);
+    assert(!cancel_mask && operation_epoch==epoch);
+    pending=(command_t){0};
+    background_work=false;
+    ap_hold=true;
+    assert(submit(&join)==-RT_EBUSY && !pending.kind);
+    ap_hold=false;
+    active_operation=WLAN_OP_NONE;
+    working=false;
+    auto_reset_requested=false;
+    open_retry_t retry={.epoch=operation_epoch};
+    now=UINT32_MAX-200;
+    open_retry_result(&retry,-RT_EBUSY,false);
+    assert(retry.pending && open_retry_wait(&retry,now)==750);
+    now+=750;
+    assert(open_retry_due(&retry,operation_epoch,true));
+    open_retry_result(&retry,-RT_EBUSY,false);
+    assert(open_retry_wait(&retry,now)==1500);
+    now+=1500;
+    assert(open_retry_due(&retry,operation_epoch,true));
+    open_retry_result(&retry,-RT_EBUSY,false);
+    assert(!retry.pending);
+    open_retry_result(&retry,RT_EOK,false);
+    assert(!retry.attempts);
+    now=0;
+    busy_joins=2;
+    assert(!start_and_run(&join,&retry) && now==1000 && join_calls==3);
+    assert(reopens==1);
+    lease_count=1;
+    busy_joins=10;
+    join_calls=0;
+    assert(start_and_run(&join,&retry)==-RT_EBUSY && now==2000 && join_calls==3);
+    assert(reopens==1);
+    lease_count=0;
+    station_stop_rc=-RT_EBUSY;
+    assert(start_and_run(&join,&retry)==-RT_EBUSY && reopens==2 && join_calls==5);
+    station_stop_rc=0;
+    now=2000;
+    auto_scan_delay=0;
+    manual_disconnect=true;
+    record_join_failure(&join,-RT_EBUSY);
+    assert(auto_allowed() && !manual_disconnect && auto_scan_delay==15000 && connection_error==-RT_EBUSY);
+    record_join_failure(&join,-RT_ERROR);
+    assert(!auto_allowed() && manual_disconnect);
+    manual_disconnect=false;
+    linked=true;
+    join_calls=0;
+    assert(start_and_run(&join,&retry)==-RT_EBUSY && join_calls==1);
+    linked=false;
+    join.background=true;
+    assert(start_and_run(&join,&retry)==-RT_EBUSY && join_calls==2);
+    join.background=false;
+    ap_hold=true;
+    assert(start_and_run(&join,&retry)==-RT_EBUSY && join_calls==3);
+    ap_hold=false;
+    busy_joins=0;
+    join_result=-RT_ERROR;
+    assert(start_and_run(&join,&retry)==-RT_ERROR && join_calls==4 && now==2000);
+    interrupt_retry=true;
+    busy_joins=10;
+    assert(start_and_run(&join,&retry)==-RT_EBUSY && join_calls==5 && now==2250);
+    record_join_failure(&join,-RT_ERROR);
+    assert(!manual_disconnect);
+    wlan_state=(wlan_snapshot_t){0};
+}
 
 static void test_policy(void) {
     struct rt_wlan_info scan=saved;
@@ -173,6 +309,7 @@ static void scenario(unsigned busy,int failed_ap,int failed_http,bool stop) {
 }
 int main(void) {
     test_policy();
+    test_join_busy();
     scenario(30100,0,0,false);
     assert(starts==1 && listens==1 && now==30600);
     scenario(41000,0,0,false);

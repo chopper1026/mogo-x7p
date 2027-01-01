@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /* Secondary TF file manager, long-press action sheet, rename editor and move picker aligned with E4P app_files. */
 #include "file_manager.h"
+#include "../services/tts_private.h"
 #include "chart_paint.h"
 #include "mogo_memory.h"
 #include "reader_input.h"
@@ -111,7 +112,7 @@ void fm_open(file_manager_t *fm,const char *sd_root,hub_action_t shortcut) {
 
 void fm_open_focus(file_manager_t *fm,const char *sd_root,const char *file_path,bool open_actions) {
     fm_open(fm,sd_root,HUB_BOOKS);
-    if (!file_path || !*file_path) return;
+    if (tts_private_path(file_path) || !file_path || !*file_path) return;
     const char *slash=strrchr(file_path,'/');
     if (slash && slash>file_path) {
         size_t dir_len=(size_t)(slash-file_path);
@@ -169,7 +170,7 @@ void fm_scan(file_manager_t *fm,bool available,bool english) {
         int n=snprintf(item.path,sizeof item.path,"%s/%s",fm->dir,e->d_name);
         if (n<=0 || n>=STORAGE_PATH_MAX || strlen(e->d_name)>=sizeof item.name) continue;
         struct stat st;
-        if (stat(item.path,&st)) continue;
+        if (tts_private_path(item.path) || stat(item.path,&st)) continue;
         bool is_dir=S_ISDIR(st.st_mode),is_reg=S_ISREG(st.st_mode);
         if (!is_dir && !is_reg) continue;
         if (fm->view==FM_MOVE && !is_dir) continue;

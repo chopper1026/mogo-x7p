@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "mogo_native.h"
+#include "tts_setup.h"
 #include "app/ui_keyboard.h"
 #include "tab_trace.h"
 #include "touch_trace.h"
 #include "services/device_log.h"
+#include "services/tts.h"
 #include "services/reading_sync.h"
 #include "app_service_internal.h"
 #include "platform/epd_power.h"
@@ -91,6 +93,25 @@ static void energy_sample(void) {
                          b.usb_present && b.charging);
 }
 
+// Native main runs at 10 on this board, ahead of both the mixer (11)
+// and PCM (12). Yield that precedence only during a live TTS session.
+// Change our own priority at an iteration boundary, outside service locks.
+static void listen_schedule(void)
+{
+    static bool lowered;
+    static rt_uint8_t saved;
+    bool active=tts_busy();
+    if (active==lowered) return;
+    rt_thread_t self=rt_thread_self();
+    if (active) {
+        if (self->current_priority!=self->init_priority || self->current_priority>=14) return;
+        saved=self->current_priority;
+    } else if (self->current_priority!=14) return;
+    rt_uint8_t target=active ? 14 : saved;
+    if (rt_thread_control(self,RT_THREAD_CTRL_CHANGE_PRIORITY,&target)==RT_EOK)
+        lowered=active;
+}
+
 int mogo_main(void)
 {
     battery_init();
@@ -111,6 +132,7 @@ int mogo_main(void)
     bool light=false,reminders=false,stopping=false,restart_dim=false;
     uint32_t restart_at=0;
     for (;;) {
+        listen_schedule();
         uint32_t svc_t0=tab_stall_start();
         epd_power_process();
         bool warming=false;
@@ -232,6 +254,7 @@ int mogo_main(void)
                 native_gesture_swipe(0);
             } else delay=edge_feedback_delay(delay);
         }
+        if (!parked) delay=home_tts_wait(delay);
         if (light) delay=frontlight_next_delay(delay);
         if (!parked && !board_power_pending() && !epd_power_transitioning() &&
             !epd_power_sleeping() && !storage_release_requested() && !storage_changing()) {
@@ -241,7 +264,11 @@ int mogo_main(void)
         uint32_t wait_t0=tab_stall_start();
         delay=epd_power_next_delay(app_service_ui_delay(delay));
         uint32_t before_wait=reader_wait?native_ms():0;
+        uint32_t wait_tts=native_ms();
         epd_power_wait(delay);
+        // Pending UI events can return immediately. Give the source and
+        // HTTPS workers a time slice even during continuous background work.
+        if (tts_busy() && native_elapsed(wait_tts)<2) rt_thread_mdelay(2);
         if (reader_wait) {
             uint32_t slept=native_elapsed(before_wait);
             if (slept<=delay+100u) home_reader_waited(slept);

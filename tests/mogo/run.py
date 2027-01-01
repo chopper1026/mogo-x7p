@@ -195,7 +195,11 @@ static void mbedtls_entropy_free(int *ctx) { (void)ctx; }
             'src/mogo/services/shelf_store.c','src/mogo/app/shelf.c','src/mogo/app/shelf_categories.c',
             'src/mogo/services/journal_store.c','src/mogo/app/journal_screen.c','src/mogo/services/reading_state.c','src/mogo/services/highlights.c',
             'src/mogo/app/reader_annotations.c','src/mogo/app/ui_text_edit.c','src/mogo/app/ui_keyboard.c',
-            'src/mogo/app/ui_ime.c','-Isrc','src/ui/native/font_picker.c','tests/mogo/reader_input_driver.c','tests/mogo/reader_controls.c', '-pthread','-o', out/'controls')
+            'src/mogo/app/ui_ime.c','-Isrc','src/ui/native/font_picker.c','tests/mogo/reader_input_driver.c','tests/mogo/reader_controls.c',
+            'src/mogo/app/reader_tts_ui.c','src/thirdparty/qrcodegen/qrcodegen.c',
+            'src/mogo/services/tts.c','src/mogo/services/tts_text.c','src/mogo/services/tts_provider.c',
+            'src/mogo/services/tts_audio.c','src/mogo/services/tts_speed.c',
+            '-Imodules/common/http','tests/tts/host.c','-pthread','-o', out/'controls')
         # Valid 4x4 8-bit grayscale PNG reused across EPUB and MOBI rich-layout fixtures.
         png_raw = b''.join(b'\x00' + bytes([0x40,0x80,0xc0,0xff]) for _ in range(4))
         def png_chunk(tag, body):

@@ -2,6 +2,10 @@
 /* X7pro owns the UI thread. Panel power, wake keys, USB and card sessions
  * are managed by the board services. The reader never retains a TF handle. */
 #include "mogo_native.h"
+#include "tts_setup.h"
+#include "app/reader_tts_ui.h"
+#include "services/tts_key.h"
+#include "frontlight.h"
 #include "font_library.h"
 #include "font_prefetch.h"
 #include <stdatomic.h>
@@ -158,7 +162,7 @@ typedef struct {
     uint8_t consecutive_turns;
     uint32_t turn_started;
     uint32_t last_input,settings_attempt,days_attempt,stats_flushed_at;
-    uint8_t idle_save_stage;
+    bool excerpt_pending;
     uint64_t session_ms;
     uint32_t session_turns;
     unsigned reader_turns;
@@ -208,6 +212,11 @@ typedef struct {
     point_t start;
     int action;
 } home_t;
+static unsigned unshown_turns;
+static void cancel_contact(home_t *h);
+static void listen_close(home_t *h);
+static void listen_draw(home_t *h);
+static void listen_turned(home_t *h);
 static home_t *active;
 static home_t *home(void) { return active; }
 enum { FORMAT_IDLE_MS=400 };
@@ -873,7 +882,7 @@ static const char *basename_of(const char *path) {
     return p?p+1:path;
 }
 static void save(home_t *h) {
-    if (!h->unsaved || h->position_pending) return;
+    if (!h->unsaved || h->position_pending || unshown_turns) return;
     h->settings_attempt=native_ms();
     storage_lock();
     if (storage_available(STORAGE_FLASH) && storage_mkdirs(PRIVATE_ROOT) &&
@@ -1090,11 +1099,12 @@ static void checkpoint(home_t *h) {
     if (!h->closing) {
         save_statistics(h);
         h->stats_flushed_at=native_ms();
+        if (!h->days_failed) h->days_attempt=h->stats_flushed_at;
     }
     book_saved(0,!ok,h->book->marks_pending);
     storage_unlock();
     book_stop(CHECKPOINT);
-    h->idle_save_stage=0;
+    h->excerpt_pending=false;
     bool failed=!ok;
     if (h->progress_failed!=failed) h->dirty=true;
     h->progress_failed=failed;
@@ -1114,11 +1124,11 @@ static void checkpoint_idle(home_t *h,uint32_t now) {
         bool failed=!ok;
         if (h->progress_failed!=failed) h->dirty=true;
         h->progress_failed=failed;
-        if (ok) h->idle_save_stage=1;
+        if (ok) h->excerpt_pending=true;
         return;
     }
-    if (h->idle_save_stage==1) {
-        h->idle_save_stage=2;
+    if (h->excerpt_pending) {
+        h->excerpt_pending=false;
         if (!h->position_pending && !h->progress_failed) {
             storage_lock();
             dash_excerpt_flush(&h->last,h->book,STORAGE_SD_ROOT);
@@ -1126,32 +1136,28 @@ static void checkpoint_idle(home_t *h,uint32_t now) {
             return;
         }
     }
-    bool stats_due=now-h->stats_flushed_at>=120000u;
-    if (h->idle_save_stage==2 || stats_due) {
-        bool was_stage2=h->idle_save_stage==2;
-        if (was_stage2) h->idle_save_stage=3;
-        if (stats_due && h->days_dirty && !h->days_error &&
-            (!h->days_failed || now-h->days_attempt>=15000u)) {
-            storage_lock();
-            flush_days(h);
-            storage_unlock();
-            return;
-        }
+    // Reading makes days dirty on every tick. Use the last NOR attempt
+    // independently of the TF journal so a days write cannot starve it.
+    // Keep accounting in RAM during TTS. Explicit checkpoints still flush.
+    if (h->days_dirty && !h->days_error && !h->days_failed &&
+        now-h->days_attempt>=120000u && !tts_busy()) {
+        storage_lock();
+        flush_days(h);
+        storage_unlock();
+        return;
     }
-    if (h->idle_save_stage==3 || stats_due) {
-        h->idle_save_stage=0;
-        journal_store_t *js=&h->journal.store;
-        if (stats_due && js->dirty && !journal_job.copy &&
-            (!js->write_failed || native_elapsed(h->journal.attempted)>=15000u)) {
-            h->stats_flushed_at=now;
-            if (!start_journal(h) && js->tail.month) {
-                storage_lock();
-                save_journal(h);
-                storage_unlock();
-            }
-        } else if (stats_due && !js->dirty) {
-            h->stats_flushed_at=now;
+    if (now-h->stats_flushed_at<120000u) return;
+    journal_store_t *js=&h->journal.store;
+    if (js->dirty && !journal_job.copy &&
+        (!js->write_failed || native_elapsed(h->journal.attempted)>=15000u)) {
+        h->stats_flushed_at=now;
+        if (!start_journal(h) && js->tail.month) {
+            storage_lock();
+            save_journal(h);
+            storage_unlock();
         }
+    } else if (!js->dirty) {
+        h->stats_flushed_at=now;
     }
 }
 static void discard_reopen(home_t *h) {
@@ -1179,6 +1185,8 @@ static bool can_reopen(const reopen_t *r,const reading_state_t *s) {
 // A failed internal checkpoint stays in memory after leaving the book. Drop
 // all card data before queueing so no retry can write to a different card.
 static void close_book(home_t *h) {
+    listen_close(h);
+    unshown_turns=0;
     flush_format(h);
     font_prefetch_cancel();
     if (h->controls.panel==RC_FONTS) fonts_close_list();
@@ -1665,7 +1673,7 @@ static void reader_overlay(home_t *h) {
         return;
     }
     const checkpoint_t *r=h->settings.books;
-    rc_view_t view={.english=h->language_en,.marked=marked(h),
+    rc_view_t view={.english=h->language_en,.marked=marked(h),.tts_busy=tts_busy(),
         .dark=h->settings.dark,.seekable=seekable(h),.size=h->settings.size,
         .progress=progress(h),.chapters=h->src.chapters,.chapter=r->pos.chapter,
         .mark_count=reading_mark_count(h->book),.selected_count=h->book->selected_count,
@@ -1793,7 +1801,7 @@ touch_scope_t home_touch_scope(void) {
 }
 bool home_reader_night_body(void) {
     home_t *h=home();
-    return home_reader_active() && h->settings.dark && h->controls.panel==RC_BODY &&
+    return home_reader_active() && !home_tts_controls() && h->settings.dark && h->controls.panel==RC_BODY &&
            !h->show_entry && !h->selection.active && !h->engine.note_open &&
            h->annotation.mode==AN_NONE;
 }
@@ -1813,7 +1821,7 @@ static void submit(home_t *h) {
     bool night_clean=h->night_clean_pending && home_reader_night_body();
     h->night_clean_pending=false;
     bool night_turn=turn_frame && !turn_cleanup && home_reader_night_body();
-    bool ripple=turn_frame && !turn_cleanup && !h->settings.dark &&
+    bool ripple=turn_frame && !home_tts_controls() && !turn_cleanup && !h->settings.dark &&
         h->typography.current.turn_effect && h->controls.panel==RC_BODY &&
         !h->show_entry && h->annotation.mode==AN_NONE;
     turn_submit(ripple,h->settings.dark,h->map.count);
@@ -1874,10 +1882,12 @@ static void submit(home_t *h) {
         }
         h->admit_turn=false;
         if (turn) {
-            if (p->turns<UINT32_MAX) ++p->turns;
-            ++h->session_turns;
-            record_journal(h,pos,0,1);
-            if (book->pending_turns<8) ++book->pending_turns;
+            unsigned turns=unshown_turns?unshown_turns:1;
+            unshown_turns=0;
+            p->turns=turns>UINT32_MAX-p->turns?UINT32_MAX:p->turns+turns;
+            h->session_turns+=turns;
+            record_journal(h,pos,0,turns);
+            book->pending_turns=turns+book->pending_turns>8?8:turns+book->pending_turns;
             if (p->pos.chapter!=pos.chapter) book->pending_turns=8;
         }
         book->turn_pending=false;
@@ -2122,6 +2132,7 @@ static void paint(home_t *h,bool background) {
         reader_overlay(h);
         if (h->engine.note_open) reader_engine_note_paint(&h->engine,&h->c,h->language_en);
         if (h->show_entry) draw_entry(h);
+        listen_draw(h);
     } else if (h->view==DASHBOARD) {
         tab_mark(TT_CONTENT);
         dashboard(h);
@@ -2384,7 +2395,8 @@ static bool load(home_t *h,const char *path,mogo_position_t pos,bool opening) {
     if (opening && (!ok || mogo_available()<3u*1024*1024)) theme_header_clear(&h->headers);
     if (ok && opening) {
         h->stats_flushed_at=native_ms();
-        h->idle_save_stage=0;
+        if (!h->days_failed) h->days_attempt=h->stats_flushed_at;
+        h->excerpt_pending=false;
     }
     if (opening) book_loaded(ok,h->src.epub?1:h->engine.is_palm?2:0,
                              h->book && h->book->has_progress,h->engine.valid);
@@ -2463,9 +2475,12 @@ static void turn(home_t *h,bool next) {
             h->replay_frame=replay;
             h->admit_turn=h->controls.panel==RC_BODY && !h->controls.input.locked &&
                 !h->controls.timer.active && !h->selection.active && !h->show_entry && !h->engine.note_open;
+            listen_turned(h);
         }
     }
 }
+
+#include "reader_tts.inc"
 
 enum { PREV=-1, NEXT=-2, BACK=-3, ANNOTATE=-4, SEEK=-5, HOME=-6, DETAILS=-7, CONTROL=-100 };
 static bool persist(home_t *h,rc_preferences_t prefs) {
@@ -2482,10 +2497,14 @@ static bool save_input(home_t *h,rc_input_t next) {
         native_notice(TR("请先给侧键绑定触摸开关","Bind Touch lock to a side key first"));
         return false;
     }
-    if (!storage_record_save(INPUT_FILE,INPUT_MAGIC,1,&next,sizeof next)) {
+    bool with_tts=memchr(next.keys,RC_TTS,sizeof next.keys)!=NULL;
+    if (!storage_record_save(with_tts?PRIVATE_ROOT "/reader-input-v2.bin":INPUT_FILE,
+                             INPUT_MAGIC,with_tts?2:1,&next,sizeof next)) {
         native_notice(TR("设置未保存","Settings not saved"));
         return false;
     }
+    if (!with_tts && memchr(h->controls.input.keys,RC_TTS,sizeof next.keys))
+        unlink(PRIVATE_ROOT "/reader-input-v2.bin");
     h->controls.input=next;
     h->controls.timer.armed=false;
     return true;
@@ -2850,6 +2869,7 @@ static void row_action(home_t *h,unsigned row) {
             else if (row==4) { s->binding=0; s->panel=RC_KEYS; }
             else if (row==5) toggle_touch(h);
             else if (row==6) s->panel=RC_AUTO;
+            else if (row==7) listen_open(h);
         } else if (s->panel==RC_PAGE_SETTINGS && row==3) {
             chrome_config_t next=h->typography.current.bars;
             next.status^=1;
@@ -2880,7 +2900,10 @@ static void row_action(home_t *h,unsigned row) {
         if (row==RC_CUSTOM) { s->draft=prefs; s->grid_pick=0; s->panel=RC_GRID; }
         else persist(h,prefs);
     } else if (s->panel==RC_AUTO) {
-        if (!row) s->timer=(rc_timer_t){.active=!s->timer.active,.interacted=native_ms()};
+        if (!row) {
+            if (!s->timer.active) listen_close(h);
+            s->timer=(rc_timer_t){.active=!s->timer.active,.interacted=native_ms()};
+        }
         else if (rc_interval(row-1)) {
             rc_input_t next=s->input;
             next.seconds=rc_interval(row-1);
@@ -2892,7 +2915,7 @@ static void row_action(home_t *h,unsigned row) {
             s->binding=3*(s->binding/3)+(row==2?RC_SINGLE:RC_HOLD);
             s->panel=RC_BIND;
         }
-    } else if (s->panel==RC_BIND && row<13) {
+    } else if (s->panel==RC_BIND && row<14) {
         rc_input_t next=s->input;
         unsigned a=rc_binding_choice(row);
         next.keys[s->binding/3][s->binding%3]=a;
@@ -3153,6 +3176,7 @@ static void control(home_t *h,rc_action_t action) {
     case RC_BOOKMARK: toggle_mark(h); break;
     case RC_TYPE: s->panel=RC_LAYOUT; break;
     case RC_CONFIG: s->panel=RC_SETTINGS; break;
+    case RC_TTS: if (listen_ui.active) listen_toggle(h); else listen_open(h); break;
     case RC_EXIT: leave_reader(h,h->opened_from); break;
     case RC_LIGHT:
         if (!native_light_toggle()) native_notice(TR("前光不可用","Frontlight unavailable"));
@@ -3990,6 +4014,12 @@ void home_key(bool previous,bool back) {
     home_t *h=home();
     if (!h || h->paused || h->position_pending) return;
     cancel_contact(h);
+    if (home_tts_controls()) {
+        /* Bluetooth remotes still send explicit page and back commands. */
+        if (back || listen_ui.sheet) listen_back(h);
+        else turn(h,!previous);
+        return;
+    }
     if (back) h->action=BACK;
     else if (h->view==READING && !h->show_entry && h->controls.panel!=RC_BODY) {
         if (h->controls.panel==RC_FONTS || h->controls.panel==RC_TOC || h->controls.panel==RC_MARKS || h->controls.panel==RC_MARK_EDIT ||
@@ -4573,11 +4603,11 @@ bool home_warm_reader(void) {
     return more;
 }
 bool home_reader_locked(void) {
-    return home_reader_active() && home()->controls.input.locked;
+    return home_reader_active() && !home_tts_controls() && home()->controls.input.locked;
 }
 bool home_reader_hold(int key) {
     return key>=2 && key<=3 && home_reader_active() &&
-        home()->controls.input.keys[key-2][RC_HOLD]!=RC_NONE;
+        (home_tts_controls() || home()->controls.input.keys[key-2][RC_HOLD]!=RC_NONE);
 }
 void home_reader_interrupt(void) {
     if (home()) {
@@ -4609,10 +4639,11 @@ void home_reader_waited(uint32_t elapsed) {
      * rc_due's stall detection for all UI and service work around it. */
     if (home_reader_timing()) home()->controls.timer.last+=elapsed;
 }
-bool home_reader_gesture(int key,unsigned gesture) {
+bool home_reader_gesture(int key,unsigned gesture,uint32_t released) {
     if (!home_reader_active() || key<2 || key>3 || (gesture!=RC_SINGLE && gesture!=RC_HOLD)) return false;
     home_t *h=home();
     rc_state_t *s=&h->controls;
+    if (home_tts_controls()) { listen_key(h,key,gesture,released); return true; }
     rc_action_t a=s->input.keys[key-2][gesture];
     home_reader_interrupt();
     if (h->position_pending || h->action) return true;
@@ -4660,7 +4691,7 @@ static rc_action_t reader_hit(home_t *h,point_t p) {
     return rc_body_tap(&h->controls.prefs,body,p.x,p.y);
 }
 static bool replay_body(home_t *h) {
-    return home_reader_active() && !home_reader_locked() && !h->display_failed && !h->failed &&
+    return home_reader_active() && !listen_ui.active && !home_reader_locked() && !h->display_failed && !h->failed &&
         !h->position_pending && !h->action && !h->show_entry && !h->selection.active && !h->engine.note_open &&
         h->controls.panel==RC_BODY && !h->controls.timer.active && h->annotation.mode==AN_NONE;
 }
@@ -4757,6 +4788,7 @@ home_zone_t home_horizontal_zone(point_t p) {
 }
 bool home_edge_back(void) {
     home_t *h=home();
+    if (home_tts_controls()) { listen_back(h); return true; }
     if (!h || h->paused || h->position_pending || home_reader_locked()) return false;
     cancel_contact(h);
     if (h->view==DASHBOARD) {
@@ -4785,6 +4817,7 @@ void home_touch(touch_event_t event,point_t p) {
     if (!h || h->paused) return;
     rc_state_t *s=&h->controls;
     if (home_reader_locked() && event!=N_CANCEL) return;
+    if (listen_touch(h,event,p)) return;
     if (event==N_CANCEL || (unsigned)p.x>=WIDTH || (unsigned)p.y>=HEIGHT) {
         cancel_contact(h);
         return;
@@ -5141,6 +5174,7 @@ bool home_pause_begin(void) {
     font_prefetch_cancel();
     home_t *h=home();
     if (h && !h->paused) {
+        listen_close(h);
         flush_format(h);
         reader_engine_discard_art(&h->reopen.art);
         uint32_t t0=tab_sub_start();
@@ -5394,6 +5428,7 @@ void home_process(void) {
         }
     }
     if (h->scan) scan(h);
+    listen_tick(h);
     rc_state_t *s=&h->controls;
     if (!h->pressed && !h->position_pending && !h->action) {
         uint32_t bg_t0=tab_stall_start();
@@ -5417,7 +5452,7 @@ void home_process(void) {
                 failed!=(j->store.error || j->store.write_failed))) h->dirty=true;
             storage_unlock();
         }
-        if (h->days_failed && native_elapsed(h->days_attempt)>=15000) flush_days(h);
+        if (h->days_failed && !tts_busy() && native_elapsed(h->days_attempt)>=15000) flush_days(h);
         if (h->unsaved && native_elapsed(h->settings_attempt)>=15000) {
             save(h);
             if (!h->unsaved) h->dirty=true;
@@ -5468,7 +5503,7 @@ void home_process(void) {
         if (!input && !h->dirty && !h->position_pending && !h->selection.active &&
             h->annotation.mode==AN_NONE && !h->show_entry && (s->panel==RC_BODY || s->panel==RC_CHROME) &&
             h->available && native_reader_clear() &&
-            (s->panel==RC_CHROME || now-h->last_input>=4000) && bars_changed(h,now)) {
+            (s->panel==RC_CHROME || now-h->last_input>=4000) && !home_tts_locked() && bars_changed(h,now)) {
             status_repaint(h);
         }
         uint64_t before=h->book->progress.read_ms;
@@ -5649,8 +5684,10 @@ mogo_canvas_t *home_create(void) {
             rc_preferences_t *prefs=&h->controls.prefs;
             if (!storage_record_load(CONTROL_FILE,CONTROL_MAGIC,1,prefs,sizeof *prefs) || !rc_valid(prefs))
                 *prefs=rc_defaults();
+            listen_load();
             rc_input_t *input=&h->controls.input;
-            if (storage_record_load(INPUT_FILE,INPUT_MAGIC,1,input,sizeof *input)) {
+            if (storage_record_load(PRIVATE_ROOT "/reader-input-v2.bin",INPUT_MAGIC,2,input,sizeof *input) ||
+                storage_record_load(INPUT_FILE,INPUT_MAGIC,1,input,sizeof *input)) {
                 for (int k=0;k<2;k++) {
                     input->keys[k][RC_DOUBLE]=RC_NONE;
                     for (int j=0;j<3;j++)

@@ -62,7 +62,10 @@ def check_sources():
     touch = PIN['product_touch_sha256']
     require(set(touch) == {'boards/sf32lb57-epd-gyd7n6/bsp_touch_ft5446.c'}
             and touch.keys() <= frozen.keys(), 'touch extension')
-    for name, expected in {**frozen, **layout, **panel, **touch, **light}.items():
+    wlan = PIN['product_wlan_sha256']
+    require(set(wlan) == {'components/wlan/src/wlan_rt_adapter.c'}
+            and wlan.keys() <= frozen.keys(), 'WLAN adapter extension')
+    for name, expected in {**frozen, **layout, **panel, **touch, **light, **wlan}.items():
         require(sha((ROOT/name).read_bytes()) == expected, name)
     for top in ['boards','src/boards','components/sdcard','components/wlan']:
         for path in (ROOT/top).rglob('*'):
@@ -71,7 +74,7 @@ def check_sources():
     for path in (ROOT/'src').rglob('*'):
         if path.suffix in {'.c','.h','.cpp','.inc'} or path.name=='SConscript':
             screen(path.read_bytes(), path)
-    print(f'PASS SDK revision, {len(frozen)-len(panel)-len(touch)-len(light)} factory files, pinned panel, frontlight and FT5446 drivers, X7P linker and partition inputs, source scan')
+    print(f'PASS SDK revision, {len(frozen)-len(panel)-len(touch)-len(light)-len(wlan)} factory files, pinned panel, frontlight, WLAN and FT5446 drivers, X7P linker and partition inputs, source scan')
 
 
 def check_linked_font(linked):
@@ -150,6 +153,7 @@ def check_product(table, units, main, base):
     symbols = subprocess.check_output([nm, '-S', '--defined-only', BUILD/'main.elf'], text=True)
     linked = {fields[-1]: int(fields[0], 16) for fields in map(str.split, symbols.splitlines())
               if len(fields) in (3, 4)}
+    require('adapter_join' in linked and 'aic_wifi_stop_sta' in linked, 'STA join and cleanup')
     pool = re.search(r'^([0-9a-f]+)\s+([0-9a-f]+)\s+[bB]\s+mogo_app_psram_pool$', symbols, re.M)
     require(pool and int(pool[2], 16) == 11136 * 1024, 'X7P PSRAM pool size')
     start = int(pool[1], 16)
@@ -234,7 +238,11 @@ def check_product(table, units, main, base):
     digits = (ROOT/'assets/mogo/clock_digits.h').read_text().split('clock_digit_runs[]')[1]
     clock_runs = bytes(int(x,16) for x in re.findall(r'0x[0-9a-fA-F]{2}', digits))
     require(len(clock_runs)==42436, "invalid clock digit table")
-    for key, expected in [('mogo_file_icons',b''.join(tab_mask(source_icons[name],36) for name in FILES)),
+    def tts_mask(name):
+        data=(ROOT/('assets/mogo/'+name+'.inc')).read_text().split('static const unsigned char mogo_'+name+'[] = {')[1]
+        return bytes(map(int,re.findall(r'\d+',data)))
+    for key, expected in [('mogo_tts_icons',tts_mask('tts_icons')),('mogo_tts_key',tts_mask('tts_key')),
+                          ('mogo_file_icons',b''.join(tab_mask(source_icons[name],36) for name in FILES)),
                           ('mogo_theme_icons',b''.join(tab_mask(source_icons[name],32) for name in
                            ('chevron_left','chevron_right','house','check','refresh_cw','download'))),
                           ('mogo_nav_tiles',nav_tiles()), ('calendar_digit_spans',calendar_runs), ('clock_digit_runs',clock_runs),
@@ -259,7 +267,9 @@ def check_product(table, units, main, base):
     require('dlopen' not in linked and not any(k.startswith(forbidden) for k in linked),
             'application loader, installer, exports or tones still linked')
     require(not any(k.startswith('inbox_') for k in linked), 'retired inbox still linked')
-    for symbol in ('file_hub_draw','reading_sync_start','reading_exchange','sync_screen_draw','sync_tls_pair','transfer_network_draw','transfer_usb_draw','qrcodegen_encodeText','portal_upload_snapshot','upgrade_draw','upgrade_hit','log_send_start','log_send_poll','log_part_valid',
+    for symbol in ('tts_start_at','tts_start_verify','tts_key_publish','tts_fetch','tts_thread',
+                   'reader_tts_draw_player','reader_tts_draw_standby','reader_tts_draw_float','tts_setup_draw',
+                   'file_hub_draw','reading_sync_start','reading_exchange','sync_screen_draw','sync_tls_pair','transfer_network_draw','transfer_usb_draw','qrcodegen_encodeText','portal_upload_snapshot','upgrade_draw','upgrade_hit','log_send_start','log_send_poll','log_part_valid',
                    'device_log_tick','device_log_clear','device_log_enable','syslog_file_append','log_view_draw','log_view_hit',
                    'power_history_sample','power_history_view','power_history_flush','power_history_break','ui_power_usage_tap','ui_power_usage_draw','native_input_frame','native_input_barrier','native_turn_window','home_replay_turn','home_turn_intent','native_select_tab','theme_draw','nav_live_preview','nav_art','theme_action','theme_start','component_get','component_edge_get','weather_bg_release_verify','chrome_draw_header','chrome_draw_footer','chrome_editor','chrome_body','reader_pages_query','rc_due','rc_click_event','rc_input_draw','rc_input_valid','home_reader_gesture',
                    'native_capture','quick_show','screenshot_save','lock_calendar_draw','calendar_date','calendar_lunar_text','lock_clock_draw','lock_charge_draw','native_lock_tick','wall_art_rotate','wall_art_presented','home_wallpaper_rotate','cover_stream','gallery_draw','gallery_open','gallery_select','reading_guides','typography_draw','typography_input','presets_open','presets_change',
@@ -322,10 +332,18 @@ def check_product(table, units, main, base):
         (lock[x*608+y//2] >> (4*(y%2))) & 15 == (original[y*342+x//2] >> (4*(x%2))) & 15
         for y in range(1216) for x in range(684)), 'E4P lock screen')
     transfer = ROOT/'assets/mogo/transfer'
+    inventory=(ROOT/'docs/development/validation/20270101-x7p-mimo-copy.md').read_text()
+    phrases=[s for line in inventory.splitlines() if re.match(r'^\| \d+',line)
+             for s in line.split(chr(96))[1::2]]
+    require(len(phrases)==167 and all(s.encode() in main for s in phrases), 'MiMo device copy')
+    require(sha((transfer/'tts_setup.html').read_bytes()) ==
+            '70f54259c35c15d78b3ade070c64a81407741a0e3ffb3c1455ae7e23109db85f', 'E4P MiMo setup page')
+    require(not re.search(rb'\bsk-[A-Za-z0-9._-]{12,}',main),'possible embedded MiMo API key')
+    require(b'api.xiaomimimo.com' in main and b'mimo-v2.5-tts' in main, 'MiMo endpoint and model')
     files = sorted(transfer.iterdir())
     resources = {k for k in linked if re.fullmatch(r'resource_\d+', k)}
-    require(resources == {'resource_0','resource_1','resource_2'} and
-            [f.name for f in files] == ['index.html','transfer.css','transfer.js'],
+    require(resources == {'resource_0','resource_1','resource_2','resource_3'} and
+            [f.name for f in files] == ['index.html','transfer.css','transfer.js','tts_setup.html'],
             'unexpected transfer page assets')
     for index, path in enumerate(files):
         offset = linked[f'resource_{index}']-base

@@ -57,7 +57,10 @@ with tempfile.TemporaryDirectory(prefix='x7p-native-') as out:
                     'src/thirdparty/qrcodegen/qrcodegen.c','src/mogo/app/transfer_view.c','src/mogo/app/file_hub.c','src/mogo/app/file_manager.c',
                     'src/ui/native/transfer_screen.c','tests/mogo/transfer_cases.c',
                     'src/services/device_zone.c','src/ui/native/time_screen.c','src/ui/native/wifi_screen.c',
-                    'src/ui/native/bluetooth_screen.c','src/ui/native/settings_screen.c','tests/mogo/settings_cases.c','tests/mogo/native.c','-lm','-o',exe],cwd=root,check=True)
+                    'src/ui/native/bluetooth_screen.c','src/ui/native/settings_screen.c','tests/mogo/settings_cases.c','tests/mogo/native.c',
+                    'src/ui/native/tts_setup.c','src/mogo/app/reader_tts_ui.c','src/mogo/services/tts.c',
+                    'src/mogo/services/tts_text.c','src/mogo/services/tts_provider.c','src/mogo/services/tts_audio.c',
+                    'src/mogo/services/tts_speed.c','tests/tts/host.c','-DTEST_TTS_SETUP','-pthread','-lm','-o',exe],cwd=root,check=True)
     reference = Path(out)/'nav.gray'
     reference.write_bytes(b''.join(nav_frames()))
     direct=Path(out)/'card/fonts'

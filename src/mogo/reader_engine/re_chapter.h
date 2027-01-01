@@ -43,6 +43,9 @@ typedef struct {
 /// Zero-initialize the owner. Success replaces the old chapter; failure, cancel or CRC error leaves it intact.
 mogo_result_t re_chapter_load(re_chapter_t *chapter, const re_doc_t *doc, uint16_t fragment, uint32_t slice,
                           const re_chapter_options_t *options);
+/// Borrow only the first sealed page. No chapter, position index or page survives the call.
+bool re_chapter_visit_first(const re_doc_t *doc,uint16_t fragment,const re_chapter_options_t *options,
+                            bool (*visit)(void *,const re_page_t *),void *ctx);
 /// 用已验证的兼容数据填充新树，只在回调期间借用；调用方不封装、不保留 DOM 或持久化合成路径。
 /// Populate a fresh tree from verified compatibility data; do not seal it, retain the borrow, or persist synthetic paths.
 typedef mogo_result_t (*re_chapter_populate_fn)(void *ctx,re_dom_t *dom);

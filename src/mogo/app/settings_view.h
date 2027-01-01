@@ -9,7 +9,7 @@
 enum { PREF_TOP=160, PREF_TABS=4, PREF_KEYS_Y=560, PREF_AVATAR_ROWS=7, PREF_AVATAR_BYTES=82*82/2 };
 typedef enum {
     PREF_NONE, PREF_TAB, PREF_PROFILE=PREF_TAB+PREF_TABS,
-    PREF_WIFI,PREF_BT,PREF_TIME,
+    PREF_WIFI,PREF_BT,PREF_TIME,PREF_TTS,
     PREF_FONT,PREF_FULL,PREF_RIPPLE,PREF_LOCK_WAIT,PREF_SLEEP,
     PREF_SHELF,PREF_WALL,PREF_SIGNATURE,PREF_GESTURES,PREF_PAPER,PREF_GRID,PREF_QUICK,
     PREF_LANGUAGE,PREF_GUIDE,PREF_UPGRADE,PREF_USAGE,PREF_LOG,PREF_COUNT
@@ -66,7 +66,8 @@ typedef struct {
     int rssi;
 } pref_network_t;
 typedef struct {
-    bool enabled,scanning,error,saved,linked,connected,connecting,can_forget;
+    bool enabled,scanning,saved,linked,connected,connecting,can_forget;
+    const char *error;
     const char *current;
     unsigned start,total,known,count;
     pref_network_t rows[PREF_WIFI_ROWS];

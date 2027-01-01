@@ -15,7 +15,7 @@ typedef enum { RC_HORIZONTAL, RC_VERTICAL, RC_CUSTOM, RC_SWIPE_ONLY } rc_mode_t;
 /* Stable cell values match the product settings. Retired IDs stay unused. */
 typedef enum { RC_PREVIOUS=0, RC_NEXT=1, RC_SHOW=2, RC_RETURN=4, RC_REFRESH=5,
                RC_NONE=6, RC_LIGHT=8, RC_TOUCH, RC_BACK, RC_CHAPTER_UP, RC_CHAPTER_DOWN,
-               RC_CONTENTS=13, RC_BOOKMARK=14, RC_CAPTURE, RC_NIGHT=17, RC_INHERIT,
+               RC_CONTENTS=13, RC_BOOKMARK=14, RC_CAPTURE, RC_NIGHT=17, RC_INHERIT,RC_TTS=19,
                RC_TYPE=20, RC_CONFIG, RC_EXIT, RC_COLLAPSE, RC_ORIGIN, RC_MINUS,
                RC_PLUS, RC_TRACK, RC_EXPAND, RC_PREV_CH, RC_NEXT_CH, RC_CLOSE,
                RC_PAGE_UP, RC_PAGE_DOWN, RC_SAVE, RC_CANCEL, RC_TEN_UP, RC_TEN_DOWN, RC_SELECT_PAGE,
@@ -55,6 +55,7 @@ typedef struct {
     uint8_t title_scroll;
 } rc_state_t;
 typedef struct {
+    bool tts_busy;
     bool english, marked, dark, seekable, marks_error, can_undo;
     bool status;
     const char *book_title;

@@ -37,6 +37,14 @@ bool wifi_screen_back(void) {
     view=view==WIFI_CONFIRM?previous:WIFI_LIST_VIEW;
     return true;
 }
+static const char *wifi_error(const wlan_snapshot_t *s,bool english) {
+    if (!s->error || s->operation==WLAN_OP_CONNECT) return NULL;
+    if (s->error==-RT_EBUSY) return T("无线网络忙，请稍后重试","Wi-Fi busy. Try again shortly");
+    if (s->error==-RT_ETIMEOUT) return T("操作超时，请重试","Operation timed out. Retry");
+    if (s->join_error && !s->connected)
+        return T("连接失败，请重新扫描后重试","Connection failed. Scan and retry");
+    return T("无线网络操作失败，请重试","Wi-Fi operation failed. Retry");
+}
 void wifi_screen_draw(mogo_canvas_t *c,bool english) {
     wlan_snapshot_t s={0};
     valid=wlan_service_snapshot(&s)==RT_EOK;
@@ -75,7 +83,7 @@ void wifi_screen_draw(mogo_canvas_t *c,bool english) {
         wlan_service_snapshot_free(&s);
         return;
     }
-    pref_wifi_t v={.enabled=enabled,.error=s.error!=0,.scanning=scanning,.saved=saved,
+    pref_wifi_t v={.enabled=enabled,.error=wifi_error(&s,english),.scanning=scanning,.saved=saved,
         .connected=s.ready,.linked=linked,.connecting=(linked && !s.ready) || s.operation==WLAN_OP_CONNECT};
     current=linked?s.current:(wlan_network_t){0};
     for (unsigned i=0;i<s.count;i++) {

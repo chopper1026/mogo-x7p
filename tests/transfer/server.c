@@ -69,6 +69,9 @@ bool portal_ui_request(portal_job_t *job) {
 /* FatFs ignores the mode parameter. The host requires owner permissions. */
 #define mkdir(p,m) mkdir(p,0700)
 #define open(p,f,m) open(p,f,0600)
+#define STORAGE_SD_ROOT PORTAL_CARD_ROOT
+#define storage_card_io_available() true
+#include "../../src/mogo/services/tts_key.c"
 #include "portal_files.c"
 #include "portal_http.c"
 void *portal_listener_memory_open(portal_listener_t *l,size_t n) { return malloc(n); }

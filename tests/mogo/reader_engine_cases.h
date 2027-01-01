@@ -4,6 +4,16 @@
 // English: Regression tests for reader_engine bridge, footnotes/links/return, true backward turns, vertical layout, new panels, and dictionary sheet.
 #include "book/palm_reader.h"
 
+static void check_listen_text(home_t *h) {
+    char buf[LISTEN_BYTES+1];
+    reader_text_t text;
+    uint32_t index=h->engine.page_index;
+    assert(listen_text(h,buf,false,&text) && text.length);
+    buf[text.length]=0;
+    assert(tts_text_speakable(buf,text.length) && !strstr(buf,"<html") && !strstr(buf,"<body"));
+    assert(h->engine.page_index==index);
+}
+
 static bool stop_neighbor(void *ctx) {
     unsigned *polls = ctx;
     return ++*polls >= 3;
@@ -569,6 +579,84 @@ static void boundary_art_regression(const char *path,enum boundary_case trial) {
     free(e);
 }
 
+static void listen_chapter_regression(void) {
+    extern atomic_uint test_requests;
+    const char *path=BOOK_ROOT "/listen.txt";
+    FILE *f=fopen(path,"wb");
+    assert(f && fputs("第一章 起点\n这一章没有句号\n第二章 新的一天\n",f)>=0);
+    for (unsigned i=0;i<250;i++) assert(fputs("清晨，门外传来了脚步声。",f)>=0);
+    assert(!fclose(f));
+    assert(home_create());
+    home_process();
+    home_t *h=active;
+    assert(load(h,path,(mogo_position_t){0},true));
+    home_process();
+    assert(h->engine.is_txt && h->engine.page_count==1 && h->src.chapters==2);
+    char preview[LISTEN_BYTES],page[LISTEN_BYTES];
+    reader_text_t ahead={.bytes=preview,.cap=sizeof preview},actual;
+    mogo_type_t type=book_type(h);
+    mogo_host_available=2u*1024u*1024u;
+    assert(!reader_engine_chapter_text(&h->engine,&h->src,&type,&h->typography.current,
+                                       &ahead,never_stop,NULL));
+    mogo_host_available=SIZE_MAX;
+    assert(reader_engine_chapter_text(&h->engine,&h->src,&type,&h->typography.current,
+                                      &ahead,never_stop,NULL) && ahead.length && !ahead.more);
+    assert(!h->engine.chapter_index && !h->book->progress.pos.chapter);
+    // A temporarily low PSRAM reading must not block the current chapter.
+    // Keep that request in flight while the reader gets one more chance.
+    extern atomic_int test_http;
+    test_http=-1;
+    unsigned started=test_requests;
+    listen_open(h);
+    listen_toggle(h);
+    mogo_host_available=2u*1024u*1024u;
+    home_process();
+    mogo_host_available=SIZE_MAX;
+    assert(!listen_ui.chapter_preview && listen_ui.chapter_retry);
+    for (int i=0;i<2000 && test_requests==started;i++) usleep(500);
+    assert(test_requests==started+1);
+    for (int i=0;i<30 && !listen_ui.chapter_preview;i++) tick_reader(100);
+    assert(listen_ui.chapter_preview && !listen_ui.chapter_retry && !h->engine.chapter_index);
+    listen_close(h);
+    for (int i=0;i<2000 && tts_busy();i++) usleep(500);
+    assert(!tts_busy());
+    test_http=200;
+    home_process();
+    for (int timer=1;timer>=0;--timer) {
+        unsigned before=test_requests;
+        listen_open(h);
+        if (timer) listen_timer(READER_TTS_TIMER_CHAPTER);
+        listen_toggle(h);
+        listen_tick(h);
+        assert(listen_ui.chapter_preview==!timer);
+        unsigned requests=before+(timer?1:2);
+        for (int i=0;i<2000 && (!tts_turn_due() || test_requests<requests);i++) usleep(500);
+        assert(tts_turn_due() && test_requests>=requests && !h->book->progress.pos.chapter);
+        if (timer) assert(test_requests==before+1);
+        listen_tick(h);
+        assert(h->engine.chapter_index==1 && h->position_pending && !h->book->progress.pos.chapter);
+        assert(listen_ui.paused==!!timer && !listen_ui.starting);
+        assert(listen_text(h,page,false,&actual) && actual.length==ahead.length &&
+               !memcmp(preview,page,actual.length));
+        home_process();
+        assert(h->book->progress.pos.chapter==1);
+        if (!timer) {
+            listen_tick(h);
+            assert(!listen_ui.awaiting && tts_busy());
+        }
+        listen_close(h);
+        for (int i=0;i<2000 && tts_busy();i++) usleep(500);
+        assert(!tts_busy());
+        if (timer) {
+            assert(test_requests==before+1);
+            assert(load(h,path,(mogo_position_t){0},false));
+            home_process();
+        }
+    }
+    close_home();
+    assert(!remove(path));
+}
+
 static void reader_engine_alignment_regression(const char *root) {
     cursor_regression();
     sparse_contents_regression();
@@ -577,6 +665,10 @@ static void reader_engine_alignment_regression(const char *root) {
         fail_save = fail_display = fail_card = fail_export = fail_catalog = fail_ack =
         exporting = parked = writing = false;
     memset(&legacy, 0, sizeof legacy);
+
+    listen_chapter_regression();
+    has_recent=has_prefs=has_layout=has_walls=has_days=has_art=false;
+    memset(&legacy,0,sizeof legacy);
 
     /* The progress and tools overlays can extend the sealed prefix, but
      * never move the current page, repaint or run while a finger is down. */
@@ -700,6 +792,7 @@ static void reader_engine_alignment_regression(const char *root) {
     assert(h->engine.warm_zip==parked_zip);
     home_process();
     assert(h->engine.valid && h->engine.is_epub && h->engine.page_count >= 1);
+    check_listen_text(h);
     assert(h->map.count > 0);
     /* Embedded WOFF1 + IDPF-obfuscated @font-face font registered automatically. */
     assert(ui_text_book_font_count() == 1);
@@ -792,7 +885,14 @@ static void reader_engine_alignment_regression(const char *root) {
     while (reader_engine_warm_boundary(&h->engine, &neighbor_type, &h->typography.current, fonts_weight()))
         assert(--remaining);
     assert(remaining < RE_PAINT_COMMAND_LIMIT && tail_pixels == storage_crc32(h->c.bits, MOGO_PIXELS / 2));
+    char expected[LISTEN_BYTES],actual[LISTEN_BYTES];
+    reader_text_t ahead={.bytes=expected,.cap=sizeof expected},landed;
+    assert(reader_engine_chapter_text(&h->engine,&h->src,&neighbor_type,&h->typography.current,
+                                      &ahead,never_stop,NULL) && ahead.length && !ahead.more);
+    assert(h->engine.page_index==tail_page && h->src.bytes==tail_text && !h->engine.chapter_index);
     turn(h, true); home_process();
+    assert(listen_text(h,actual,false,&landed) && landed.length==ahead.length &&
+           !memcmp(expected,actual,ahead.length));
     assert((h->engine.edge.boundary || h->engine.other.boundary) && h->engine.recent[0] && h->engine.chapter_index == 1);
     assert(h->book->progress.pos.chapter == 1 && h->src.len == strlen(h->src.bytes));
     char *head_text = h->src.bytes;
@@ -879,6 +979,7 @@ static void reader_engine_alignment_regression(const char *root) {
     assert(h->controls.panel == RC_PAGE_SETTINGS);
     tap(340, 904); /* Row 5 (card 2): vertical text */
     assert(h->typography.current.vertical == 1 && h->engine.vertical);
+    check_listen_text(h);
     tap(342, 200); /* Back to body */
     assert(h->map.count > 2);
     /* Night mode daytime-boot verification: enable dark, reboot, assert dark==0. */
@@ -1091,6 +1192,7 @@ static void reader_engine_alignment_regression(const char *root) {
     assert(load(active, mobi_dst, (mogo_position_t){0}, true)); home_process();
     h = active;
     assert(h->engine.valid && h->engine.is_palm && h->src.chapters == 2);
+    check_listen_text(h);
     assert(!strcmp(mogo_chapter_title(&h->src, 0), "第一章 启程"));
     assert(!strcmp(mogo_chapter_title(&h->src, 1), "第二章 远航"));
     assert(h->engine.images.used > 0);
@@ -1155,6 +1257,7 @@ static void reader_engine_alignment_regression(const char *root) {
     assert(load(active, azw_dst, (mogo_position_t){0}, true)); home_process();
     h = active;
     assert(h->engine.valid && h->engine.is_palm && h->src.chapters == 2);
+    check_listen_text(h);
     assert(h->engine.images.used > 0);
     /* Chapter 0 <p class="lead"> must receive font-weight:bold from FDST flow 1 CSS. */
     {

@@ -40,6 +40,7 @@
 - [docs/development/assets/20261223-x7p-turn-overlap/samples.csv](assets/20261223-x7p-turn-overlap/samples.csv)
 - [docs/development/assets/20261223-x7p-turn-steady/samples.csv](assets/20261223-x7p-turn-steady/samples.csv)
 - [docs/development/assets/20261223-x7p-turn-trace/samples.csv](assets/20261223-x7p-turn-trace/samples.csv)
+- [docs/development/assets/20270101-x7p-mimo/index.html](assets/20270101-x7p-mimo/index.html)
 - [docs/ota/0.1.1-beta.4.txt](../ota/0.1.1-beta.4.txt)
 - [docs/ota/0.1.1-beta.5.txt](../ota/0.1.1-beta.5.txt)
 - [docs/ota/0.1.1-beta.6.txt](../ota/0.1.1-beta.6.txt)
@@ -49,6 +50,7 @@
 - [docs/development/plans/20261225-x7p-cross-flash.md](plans/20261225-x7p-cross-flash.md)
 - [docs/development/plans/20261226-x7p-acpu.md](plans/20261226-x7p-acpu.md)
 - [docs/development/plans/20261226-x7p-page-latency.md](plans/20261226-x7p-page-latency.md)
+- [docs/development/plans/20270101-x7p-mimo.md](plans/20270101-x7p-mimo.md)
 - [docs/development/plans/x7p.md](plans/x7p.md)
 
 ## 图片与附件
@@ -90,6 +92,7 @@
 - [docs/development/assets/20261230-x7p-motion/](assets/20261230-x7p-motion)（4 项）
 - [docs/development/assets/20261230-x7p-settings-align/](assets/20261230-x7p-settings-align)（2 项）
 - [docs/development/assets/20261230-x7p-settle/drive.png](assets/20261230-x7p-settle/drive.png)
+- [docs/development/assets/20270101-x7p-mimo/](assets/20270101-x7p-mimo)（2 项）
 - [docs/development/validation/figures/20261222-x7p-energy.png](validation/figures/20261222-x7p-energy.png)
 
 ## 验证与审查
@@ -226,6 +229,9 @@
 - [docs/development/validation/20261230-x7p-shelf-fade.md](validation/20261230-x7p-shelf-fade.md)
 - [docs/development/validation/20261230-x7p-temperature.md](validation/20261230-x7p-temperature.md)
 - [docs/development/validation/20261230-x7p-wireless.md](validation/20261230-x7p-wireless.md)
+- [docs/development/validation/20270101-x7p-mimo-copy.md](validation/20270101-x7p-mimo-copy.md)
+- [docs/development/validation/20270101-x7p-mimo.md](validation/20270101-x7p-mimo.md)
+- [docs/development/validation/20270101-x7p-wifi.md](validation/20270101-x7p-wifi.md)
 
 ## 变更与历程
 
@@ -368,3 +374,5 @@
 - [docs/development/changes/20261230-x7p-shelf-fade.md](changes/20261230-x7p-shelf-fade.md)
 - [docs/development/changes/20261230-x7p-temperature.md](changes/20261230-x7p-temperature.md)
 - [docs/development/changes/20261230-x7p-wireless.md](changes/20261230-x7p-wireless.md)
+- [docs/development/changes/20270101-x7p-mimo.md](changes/20270101-x7p-mimo.md)
+- [docs/development/changes/20270101-x7p-wifi.md](changes/20270101-x7p-wifi.md)

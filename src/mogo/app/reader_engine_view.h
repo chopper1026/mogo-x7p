@@ -233,3 +233,10 @@ void reader_engine_prime_art(reader_engine_t *scratch, const char *path,
                              const mogo_page_source_t *src, mogo_position_t pos,
                              const mogo_type_t *type, const reader_format_t *fmt,
                              bool (*cancel)(void *), void *ctx);
+
+bool reader_engine_text(reader_engine_t *engine,const mogo_type_t *type,
+    const reader_format_t *format,bool ahead,reader_text_t *text);
+// Storage lock held. Only the caller's text buffer survives the speculative read.
+bool reader_engine_chapter_text(reader_engine_t *engine,const mogo_page_source_t *src,
+    const mogo_type_t *type,const reader_format_t *format,reader_text_t *text,
+    bool (*cancel)(void *),void *ctx);

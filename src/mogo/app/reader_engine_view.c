@@ -3833,3 +3833,121 @@ bool reader_engine_return_back(reader_engine_t *eng, const char *path, const mog
     if (out_pos) *out_pos = p;
     return true;
 }
+
+typedef struct {
+    reader_text_t *out;
+    uint32_t block,node,end;
+} speech_text_t;
+
+static mogo_result_t speech_command(void *context,const re_page_t *page,const re_paint_cmd_t *cmd) {
+    speech_text_t *s=context;
+    if (cmd->kind!=RE_PAINT_TEXT_RUN || (cmd->flags&RE_PAINT_GENERATED_HYPHEN) || s->out->more)
+        return MOGO_OK;
+    const re_dom_t *dom=re_page_dom(page);
+    const re_node_t *node=re_dom_node(dom,cmd->node);
+    if (!node || cmd->offset>node->text_len || cmd->length>node->text_len-cmd->offset) return MOGO_OK;
+    uint32_t block=block_ancestor(dom,re_page_styles(page),cmd->node);
+    if ((s->block && block && block!=s->block) ||
+        (s->node==cmd->node && cmd->offset>s->end && span_has_break(dom,cmd->node,s->end,cmd->offset)))
+        reader_text_append(s->out,"\n",1);
+    if (cmd->flags&(RE_PAINT_COLLAPSED_SPACE|RE_PAINT_TAB)) reader_text_append(s->out," ",1);
+    else if (cmd->length) reader_text_append(s->out,re_dom_text(dom,cmd->node)+cmd->offset,cmd->length);
+    s->block=block;
+    s->node=cmd->node;
+    s->end=cmd->offset+cmd->length;
+    return MOGO_OK;
+}
+
+static bool speech_page(void *out,const re_page_t *page) {
+    if (!page) return false;
+    speech_text_t s={.out=out};
+    re_paint_cursor_t cur;
+    re_paint_begin(page,&cur);
+    bool done=false;
+    return re_paint_replay(&cur,UINT32_MAX,speech_command,&s,&done)==MOGO_OK && done;
+}
+
+bool reader_engine_text(reader_engine_t *e,const mogo_type_t *type,
+                        const reader_format_t *fmt,bool ahead,reader_text_t *out) {
+    if (!e || !e->valid || !out) return false;
+    uint32_t index=e->page_index+(ahead?1:0);
+    if (index>=e->page_count) return false;
+    const re_page_t *page=ahead?re_chapter_page(&e->chapter,index):active_page_ptr(e);
+    if (!page && e->ahead.page && e->ahead_index==index) page=e->ahead.page;
+    re_chapter_view_t scratch={0};
+    if (!page && ahead && re_chapter_progressive(&e->chapter)) {
+        scoped_doc_t sd={.is_epub=true};
+        metrics_ctx_t mc={.fragment=(uint16_t)e->chapter_index};
+        re_chapter_options_t opt;
+        fill_options(type,fmt,&sd,&mc,&opt);
+        opt.arena_budget=RE_ARENA_REPLAY_PAGE_BUDGET;
+        if (re_chapter_materialize(&e->chapter,index,&opt,&scratch)==MOGO_OK) page=scratch.page;
+    }
+    bool done=speech_page(out,page);
+    re_arena_reset(&scratch.storage);
+    return done;
+}
+
+bool reader_engine_chapter_text(reader_engine_t *e,const mogo_page_source_t *src,
+    const mogo_type_t *type,const reader_format_t *fmt,reader_text_t *out,
+    bool (*cancel)(void *),void *ctx) {
+    if (!e || !e->valid || !src || !type || !out || !cancel || cancel(ctx) ||
+        e->page_index+1!=e->page_count || re_chapter_pending(&e->chapter) ||
+        e->chapter_count!=src->chapters || e->chapter_index+1>=e->chapter_count ||
+        e->chapter_index>=UINT16_MAX || e->style_sig!=reader_engine_style_sig(type,fmt,e->font_gen))
+        return false;
+    uint16_t target=(uint16_t)(e->chapter_index+1);
+    if (e->is_epub && src->epub) {
+        const reader_edge_t *edge=e->edge.index==target?&e->edge:&e->other;
+        const struct reader_boundary *b=edge->boundary;
+        if (edge->index==target && b && b->book==src->epub && b->view.chapter_index==target &&
+            b->view.page_index==find_page_for_offset(&b->view,0))
+            return speech_page(out,re_chapter_page(&edge->chapter,b->view.page_index));
+    } else if (!e->is_txt || !src->index || target>=src->index->count) return false;
+
+    // A cold preview borrows the book index, never the live TXT byte map.
+    // Bound both the uncompressed input and temporary layout independently.
+    size_t available=mogo_available();
+    if (available<EDGE_SPARE+EDGE_MIN_LAYOUT) return false;
+    scoped_doc_t sd={.path=e->book_path,.src=src,.is_epub=e->is_epub,.is_txt=e->is_txt};
+    re_doc_t doc={.ops=&k_doc_ops,.state=&sd,.format=e->is_epub?RE_DOC_EPUB:RE_DOC_TXT};
+    bool ok=false;
+    size_t bytes=0;
+    if (e->is_epub) {
+        if (e->warm_zip) {
+            if (!re_zip_resume_idle(e->warm_zip,e->book_path,cancel,ctx)) return false;
+            sd.zip=e->warm_zip;
+            e->warm_zip=NULL;
+        } else if (available<4u*1024u*1024u ||
+                   re_zip_open_idle(e->book_path,&sd.zip,cancel,ctx)!=MOGO_OK) return false;
+        if (!epub_matches(src->epub,sd.zip)) {
+            scoped_close(&sd);
+            return false;
+        }
+        const char *entry=doc_path(&sd,target);
+        int id=entry?re_zip_find_compat(sd.zip,entry):-1;
+        if (id>=0) bytes=re_zip_entry_size(sd.zip,id);
+    } else {
+        const mogo_index_t *idx=src->index;
+        uint32_t end=target+1u<idx->count?idx->items[target+1].source:idx->total;
+        if (end>idx->items[target].source) bytes=end-idx->items[target].source;
+    }
+    available=mogo_available();
+    if (bytes && bytes<=64u*1024u && available>=EDGE_SPARE+EDGE_MIN_LAYOUT && !cancel(ctx)) {
+        metrics_ctx_t mc={.doc=&doc,.fragment=target};
+        re_chapter_options_t opt;
+        fill_options(type,fmt,&sd,&mc,&opt);
+        opt.arena_budget=available-EDGE_SPARE;
+        if (opt.arena_budget>EDGE_MAX_LAYOUT) opt.arena_budget=EDGE_MAX_LAYOUT;
+        opt.cancelled=cancel;
+        opt.cancel_ctx=ctx;
+        ok=re_chapter_visit_first(&doc,target,&opt,speech_page,out) && !cancel(ctx) &&
+           (!sd.zip || !re_zip_was_interrupted(sd.zip));
+    }
+    if (sd.zip && re_zip_park(sd.zip)) {
+        e->warm_zip=sd.zip;
+        sd.zip=NULL;
+    }
+    scoped_close(&sd);
+    return ok;
+}

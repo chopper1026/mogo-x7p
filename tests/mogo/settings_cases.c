@@ -167,8 +167,12 @@ bool system_time_edit_local(const struct tm *t) { now=*t; return true; }
 bool system_time_request_automatic(bool a) { clock_settings.automatic=a; return true; }
 bool system_time_request_hour24(bool a) { clock_settings.hour24=a; return true; }
 bool system_time_request_timezone(int i) { city_id=ZONE_CUSTOM; clock_settings.timezone_minutes=i; return true; }
+static wlan_snapshot_t wifi_state={.connected=true,.ready=true,.enabled=true};
 rt_err_t wlan_service_snapshot(wlan_snapshot_t *s) {
-    *s=(wlan_snapshot_t){.networks=networks,.count=3,.current=networks[0],.connected=true,.ready=true,.enabled=true};
+    *s=wifi_state;
+    s->networks=networks;
+    s->count=3;
+    s->current=networks[0];
     return RT_EOK;
 }
 void wlan_service_snapshot_free(wlan_snapshot_t *s) { (void)s; }
@@ -639,11 +643,30 @@ static void wifi_preview(mogo_canvas_t *c,int index) {
     wifi_screen_draw(c,false);
     preview(c,index);
 }
+static unsigned network_message(mogo_canvas_t *c,bool english,int error,int join,bool linked,bool ready) {
+    wifi_state=(wlan_snapshot_t){.enabled=true,.connected=linked,.ready=ready,.error=error,.join_error=join};
+    networks[0].connected=linked;
+    networks[0].ready=ready;
+    mogo_fill(c,(mogo_rect_t){0,0,684,1216},15);
+    wifi_screen_draw(c,english);
+    return region_hash(c,64,304,419,39);
+}
 static void test_connections(mogo_canvas_t *c) {
     ui_scale_apply(UI_SCALE_STANDARD);
     native_open(N_WIFI);
     wifi_screen_open();
     assert(scans==1);
+    for (int en=0;en<2;++en) {
+        unsigned messages[]={
+            network_message(c,en,-1,-1,false,false),
+            network_message(c,en,-1,0,true,true),
+            network_message(c,en,-RT_EBUSY,0,false,false),
+            network_message(c,en,-RT_ETIMEOUT,0,false,false),
+            network_message(c,en,0,0,true,false),
+            network_message(c,en,0,0,true,true)};
+        for (int i=0;i<6;i++)
+            for (int j=0;j<i;j++) assert(messages[i]!=messages[j]);
+    }
     wifi_preview(c,53);
     wifi_touch(338,1023); assert(scans==2);
     wifi_touch(110,650); assert(joins==1);
@@ -735,28 +758,29 @@ static void test_connections(mogo_canvas_t *c) {
     ui_scale_apply(scale);
     puts("PASS Wi-Fi saved networks and password, BLE pairing, learn and forget, 32 cities, DST and single time sync");
 }
+
 void test_settings(mogo_canvas_t *c) {
     settings_init();
-    /* Every tab starts with three rows. Connect uses the next two slots
+    /* Connect starts with four rows. Connect uses the next two slots
      * for a single profile card, Personal extends down by two more rows. */
     static const int centers[]={325,403,481,627,705,783,861};
-    static const int counts[PREF_TABS]={3,5,7,5};
-    const pref_action_t actions[]={PREF_WIFI,PREF_BT,PREF_TIME,PREF_FONT,PREF_FULL,PREF_RIPPLE,PREF_LOCK_WAIT,
+    static const int counts[PREF_TABS]={4,5,7,5};
+    const pref_action_t actions[]={PREF_WIFI,PREF_BT,PREF_TIME,PREF_TTS,PREF_FONT,PREF_FULL,PREF_RIPPLE,PREF_LOCK_WAIT,
         PREF_SLEEP,PREF_SHELF,PREF_WALL,PREF_SIGNATURE,PREF_GESTURES,PREF_PAPER,PREF_GRID,PREF_QUICK,
         PREF_LANGUAGE,PREF_GUIDE,PREF_UPGRADE,PREF_USAGE,PREF_LOG};
     assert(sizeof actions/sizeof *actions==PREF_COUNT-PREF_WIFI);
     int next=PREF_WIFI;
     for (int tab=0;tab<PREF_TABS;tab++) {
         for (int i=0;i<counts[tab];i++,next++) {
-            int cy=centers[i];
+            int cy=!tab && i==3?559:centers[i];
             assert((int)actions[next-PREF_WIFI]==next);
             assert((int)pref_hit(tab,36,cy-39)==next && (int)pref_hit(tab,647,cy+38)==next);
             assert(!pref_hit(tab,35,cy) && !pref_hit(tab,648,cy));
         }
-        assert(!pref_hit(tab,120,285) && !pref_hit(tab,120,520) && !pref_hit(tab,120,587));
-        assert(!pref_hit(tab,120,tab==2?900:744));
+        assert(!pref_hit(tab,120,285) && !pref_hit(tab,120,tab?520:598) && !pref_hit(tab,120,tab?587:665));
+        assert(!pref_hit(tab,120,tab==2?900:tab?744:822));
     }
-    assert(next==PREF_COUNT && pref_hit(0,36,588)==PREF_PROFILE && pref_hit(0,647,743)==PREF_PROFILE);
+    assert(next==PREF_COUNT && pref_hit(0,36,666)==PREF_PROFILE && pref_hit(0,647,821)==PREF_PROFILE);
     assert(pref_swipe(0,42,300,320,320)==3 && pref_swipe(3,320,600,100,600)==0);
     assert(pref_swipe(1,0,1096,300,1100)<0 && pref_swipe(2,0,300,125,500)<0);
     for (int lang=0;lang<2;lang++) {
@@ -794,7 +818,7 @@ void test_settings(mogo_canvas_t *c) {
             assert(mogo_gray(c,304+22*i,1080)==0);
             /* Check the actual GRAY4 badge edges independently of hit testing. */
             for (int row=0;row<counts[i];row++) {
-                int cy=centers[row];
+                int cy=!i && row==3?559:centers[row];
                 assert(mogo_gray(c,81,cy-24)==15 && mogo_gray(c,81,cy-23)==12);
                 assert(mogo_gray(c,81,cy+22)==12 && mogo_gray(c,81,cy+23)==15);
                 assert(mogo_gray(c,57,cy)==15 && mogo_gray(c,58,cy)==12);

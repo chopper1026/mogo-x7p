@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "reader.h"
-mogo_page_result_t mogo_draw_text_page(mogo_canvas_t *canvas,const mogo_page_source_t *s,
-                                     mogo_position_t pos,mogo_type_t style,mogo_glyph_fn draw,mogo_page_map_t *map) {
+#include <string.h>
+static mogo_page_result_t layout_page(mogo_canvas_t *canvas,const mogo_page_source_t *s,
+                                     mogo_position_t pos,mogo_type_t style,mogo_glyph_fn draw,mogo_page_map_t *map,reader_text_t *text) {
     if (map) map->len=map->count=0;
     bool ext=style.font_px!=0;
     if (!ext && (style.size>2 || style.spacing>2 || style.margin>2)) return (mogo_page_result_t){0};
@@ -40,6 +41,7 @@ mogo_page_result_t mogo_draw_text_page(mogo_canvas_t *canvas,const mogo_page_sou
                 size_t k=book_txt_decode(s->encoding,(const unsigned char *)s->bytes+i+n,s->len-i-n,&next);
                 if (next.cp=='\n') n+=k;
             }
+            if (text) reader_text_append(text,"\n",1);
             if (map && map->len<sizeof(map->utf8)-1) map->utf8[map->len++]='\n';
             x=left+(ext?indent_px:0); y+=step+para_gap;
             para_start=ext;
@@ -50,6 +52,12 @@ mogo_page_result_t mogo_draw_text_page(mogo_canvas_t *canvas,const mogo_page_sou
             if (adv<2) adv=2;
             if (x>left && x+width>right) { x=left; y+=step; para_start=false; }
             if (y+step>bottom) break;
+            if (text) {
+                char bytes[8];
+                size_t written=book_txt_utf8_encode(unit.cp,bytes);
+                if (unit.extra) written+=book_txt_utf8_encode(unit.extra,bytes+written);
+                reader_text_append(text,bytes,written);
+            }
             if (map && map->count<MOGO_GLYPHS && map->len+8<sizeof(map->utf8)) {
                 size_t start=map->len;
                 map->len+=book_txt_utf8_encode(unit.cp,map->utf8+map->len);
@@ -74,4 +82,33 @@ mogo_page_result_t mogo_draw_text_page(mogo_canvas_t *canvas,const mogo_page_sou
         return (mogo_page_result_t){{pos.chapter,end},true};
     if (pos.chapter+1<s->chapters) return (mogo_page_result_t){mogo_chapter_start(s,pos.chapter+1),true};
     return (mogo_page_result_t){0};
+}
+
+void reader_text_append(reader_text_t *text,const char *src,size_t size) {
+    if (text->more || !size) return;
+    if (text->seen<text->skip) {
+        size_t n=text->skip-text->seen;
+        if (n>size) n=size;
+        text->seen+=n;
+        src+=n;
+        size-=n;
+    }
+    size_t n=text->cap-text->length;
+    if (size>n) {
+        while (n && ((unsigned char)src[n]&0xc0)==0x80) n--;
+        text->more=true;
+    } else n=size;
+    if (n) memcpy(text->bytes+text->length,src,n);
+    text->length+=n;
+    text->seen+=n;
+}
+
+mogo_page_result_t reader_plain_text(const mogo_page_source_t *src,mogo_position_t pos,
+    mogo_type_t style,mogo_glyph_fn draw,reader_text_t *text) {
+    return layout_page(NULL,src,pos,style,draw,NULL,text);
+}
+
+mogo_page_result_t mogo_draw_text_page(mogo_canvas_t *canvas,const mogo_page_source_t *src,
+    mogo_position_t pos,mogo_type_t style,mogo_glyph_fn draw,mogo_page_map_t *map) {
+    return layout_page(canvas,src,pos,style,draw,map,NULL);
 }

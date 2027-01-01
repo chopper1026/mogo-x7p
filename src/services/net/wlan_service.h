@@ -67,7 +67,7 @@ typedef struct
     int powersave_level;
     rt_err_t powersave_error, rssi_error;
     uint32_t revision;
-    rt_err_t error;
+    rt_err_t error, join_error;
     unsigned count;
     wlan_network_t current;
     wlan_network_t *networks;

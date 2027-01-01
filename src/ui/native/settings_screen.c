@@ -1,3 +1,5 @@
+#include "tts_setup.h"
+#include "services/tts_provider.h"
 // SPDX-License-Identifier: GPL-3.0-only
 #include "settings_screen.h"
 #include "time_screen.h"
@@ -198,6 +200,7 @@ void settings_body(mogo_canvas_t *c,unsigned tab,bool en,const char *shelf) {
             v.value[PREF_WIFI]=wifi;
             wlan_service_snapshot_free(&net);
         } else v.value[PREF_WIFI]=TR("不可用","Unavailable");
+        v.value[PREF_TTS]=tts_key_configured(NULL)?"已配置":"未配置";
         v.value[PREF_TIME]=TR("设置","Set");
     } else if (tab==1) {
         v.value[PREF_RIPPLE]=ripple_enabled?TR("水波纹","Ripple"):TR("普通","Normal");
@@ -243,6 +246,7 @@ static void begin_edit(bool sign) {
 }
 void settings_select(pref_action_t action) {
     switch (action) {
+    case PREF_TTS: tts_setup_start(false); return;
     case PREF_WIFI: native_open(N_WIFI); return;
     case PREF_BT: bluetooth_open(); break;
     case PREF_RIPPLE: {

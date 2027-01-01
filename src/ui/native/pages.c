@@ -4,6 +4,8 @@
 #include "lock_view.h"
 #include "quick.h"
 #include "settings_screen.h"
+#include "tts_setup.h"
+#include "services/tts.h"
 #include "wifi_screen.h"
 #include "bluetooth_screen.h"
 #include "transfer_screen.h"
@@ -849,7 +851,7 @@ static void wall_preview_step(void) {
 static uint32_t toast_at;
 static uint8_t previous_light=30;
 static unsigned settings_tab;
-static bool wifi_from_guide,wifi_from_files;
+static bool wifi_from_guide,wifi_from_files,wifi_from_tts,tts_joining;
 static bool in_settings;
 static power_dialog_t power_dialog;
 static quick_layout_t layout;
@@ -995,7 +997,9 @@ void native_open(native_page_t next)
         if (!in_settings && !home_returning_settings()) settings_tab=0;
         in_settings=true;
     }
-    portal_web_select(next==N_WIFI_TRANSFER ? PORTAL_WEB_LAN :
+    if ((page==N_TTS_SETUP || page==N_WIFI_TRANSFER || page==N_HOTSPOT) && next!=page)
+        tts_setup_leave();
+    portal_web_select(next==N_WIFI_TRANSFER || next==N_TTS_SETUP ? PORTAL_WEB_LAN :
                       next==N_HOTSPOT ? PORTAL_WEB_AP : PORTAL_WEB_OFF);
     if (page==N_PASSWORD && next!=page) wifi_password_close();
     if (next==N_LOCK && page!=N_LOCK && page!=N_POWER)
@@ -1048,10 +1052,13 @@ void native_open(native_page_t next)
         transfer_screen_open(next);
     else if (next==N_WIFI_TRANSFER && (page==N_LOCK || page==N_POWER))
         transfer_screen_resume();
+    if (next==N_TTS_SETUP && next!=page) tts_setup_enter();
     if (next==N_WIFI) {
         if (page!=N_PASSWORD && page!=N_LOCK && page!=N_POWER && page!=N_WIFI) {
             wifi_from_guide=page==N_PREF_DETAIL;
             wifi_from_files=page==N_WIFI_TRANSFER;
+            wifi_from_tts=page==N_TTS_SETUP;
+            tts_joining=false;
             wifi_screen_open();
         }
     }
@@ -1317,6 +1324,7 @@ static void draw(bool background)
         case N_USB: case N_WIFI_TRANSFER: case N_HOTSPOT:
             transfer_screen_draw(canvas,english);
             break;
+        case N_TTS_SETUP: tts_setup_paint(canvas); break;
         case N_WIFI: wifi_view(); break;
         case N_TRANSFER: sync_hotspot_view(); break;
         case N_PASSWORD: wifi_password_draw(canvas,english); break;
@@ -1511,6 +1519,7 @@ bool native_replay_settings_swipe(point_t a,point_t b) {
 static void tap(point_t p)
 {
     partial_redraw=false;
+    if (page==N_TTS_SETUP) { tts_setup_back(); return; }
     if (file_transfer_page(page)) {
         if (transfer_screen_input(origin,p,true,english)) dirty=true;
         return;
@@ -1705,6 +1714,7 @@ static void tap(point_t p)
         else if (page==N_PASSWORD) parent=N_WIFI;
         else if (page==N_WIFI && wifi_from_guide) parent=N_PREF_DETAIL;
         else if (page==N_WIFI && wifi_from_files) parent=N_WIFI_TRANSFER;
+        else if (page==N_WIFI && wifi_from_tts) parent=N_TTS_SETUP;
         native_open(parent);
         return;
     }
@@ -2012,6 +2022,7 @@ void native_key(int key,unsigned gesture,uint32_t released)
     activity=native_ms();
     bool was_menu=menu;
     if (tracking) native_touch(N_CANCEL,origin);
+    if (key==1 && !held && page==N_HOME_VIEW && !menu && home_tts_power()) return;
     if (key==1 && !held && page!=N_LOCK) {
         if (epd_lock_enter()) native_power_lock_release(released);
         else dismiss();
@@ -2022,7 +2033,7 @@ void native_key(int key,unsigned gesture,uint32_t released)
         if (held) native_open(N_POWER);
         else if (page==N_LOCK) native_unlock();
         else epd_lock_enter();
-    } else if (!was_menu && restored && page==N_HOME_VIEW && home_reader_gesture(key,gesture)) {
+    } else if (!was_menu && restored && page==N_HOME_VIEW && home_reader_gesture(key,gesture,released)) {
         return;
     } else if (held && key==settings_shot_key() && quick_allowed(page)) {
         if (restored) native_capture();
@@ -2053,11 +2064,12 @@ static bool perform_edge_back(void) {
         return true;
     case N_WIFI:
         if (wifi_screen_back()) { dirty=true; return true; }
-        native_open(wifi_from_guide?N_PREF_DETAIL:wifi_from_files?N_WIFI_TRANSFER:N_SETTINGS);
+        native_open(wifi_from_guide?N_PREF_DETAIL:wifi_from_files?N_WIFI_TRANSFER:wifi_from_tts?N_TTS_SETUP:N_SETTINGS);
         return true;
     case N_PASSWORD:
         native_open(N_WIFI);
         return true;
+    case N_TTS_SETUP: tts_setup_back(); return true;
     case N_USB: case N_WIFI_TRANSFER: case N_HOTSPOT:
         return transfer_screen_back(english);
     case N_TRANSFER: case N_LIGHT: case N_SHELF_STYLE: case N_QUICK:
@@ -2150,7 +2162,7 @@ static void keyboard_redraw(void)
 
 void native_touch(touch_event_t event,point_t p)
 {
-    if (page==N_LOCK) return;
+    if (page==N_LOCK || (page==N_HOME_VIEW && home_tts_locked())) return;
     if (page==N_POWER) {
         activity=native_ms();
         power_touch(event,p);
@@ -2290,6 +2302,7 @@ void native_touch(touch_event_t event,point_t p)
         if (page==N_PREF_DETAIL) {
             if (!*notice) { settings_detail_touch(origin,p); dirty=true; }
         }
+        else if (page==N_TTS_SETUP) { if (tts_setup_input(origin,p)) dirty=true; }
         else if (file_transfer_page(page)) {
             if (!*notice && transfer_screen_input(origin,p,false,english)) dirty=true;
         }
@@ -2338,7 +2351,9 @@ static void remote_input(void) {
 }
 void native_pages_process(void)
 {
-    remote_input();
+    if (tts_setup_tick(page)) dirty=true;
+    if (tts_busy()) activity=native_ms();
+    if (!home_tts_locked()) remote_input();
     if (ui_keyboard_hint_expire(native_ms())) keyboard_redraw();
     if (page==N_RESET && !system_reset_blocks_apps()) {
         if (oobe_blocks_apps()) settings_start_oobe();
@@ -2457,6 +2472,13 @@ void native_pages_process(void)
                 if (wifi_from_guide && s.ready && settings_guide_connected()) {
                     wlan_service_snapshot_free(&s);
                     tab_stall_stop(PAGES_BG,pg_t0);
+                    return;
+                }
+                if (wifi_from_tts && !s.ready) tts_joining=true;
+                if (wifi_from_tts && tts_joining && s.ready) {
+                    wlan_service_snapshot_free(&s);
+                    tab_stall_stop(PAGES_BG,pg_t0);
+                    native_open(N_TTS_SETUP);
                     return;
                 }
                 if (wifi_from_files && s.ready) {

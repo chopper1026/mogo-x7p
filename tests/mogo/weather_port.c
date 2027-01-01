@@ -121,7 +121,9 @@ static size_t deliver(char *p,size_t width,size_t count,void *ctx) {
     }
     return bytes;
 }
+bool test_mimo_stream(const epd_http_stream_request_t *,epd_http_stream_response_t *);
 bool epd_http_stream_perform(const epd_http_stream_request_t *req,epd_http_stream_response_t *res) {
+    if (!strcmp(req->host,"api.xiaomimimo.com")) return test_mimo_stream(req,res);
     assert(!strcmp(req->host,"localhost") && req->port==443 && !strcmp(req->method,"GET"));
     assert(req->header_count==2 && req->body_limit && req->total_timeout_ms<=30000);
     CURL *c=curl_easy_init();

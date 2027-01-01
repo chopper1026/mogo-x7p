@@ -374,7 +374,7 @@ void rc_cancel_drag(rc_state_t *s)
 static void toolbar(painter_t p,const rc_view_t *v)
 {
     const char *titles[]={T("目录","Contents"),v->marked?T("已书签","Marked"):T("书签","Mark"),
-                          T("排版","Layout"),T("设置","Settings"),T("退出","Exit")};
+                          T("排版","Layout"),T("更多","More"),T("退出","Exit")};
     _Static_assert(sizeof mogo_reader_icons==6*40*40/2,"reader icon dimensions");
     box(p,0,RC_TOOLS_Y,MOGO_WIDTH,120,15);
     box(p,0,RC_TOOLS_Y,MOGO_WIDTH,2,0);

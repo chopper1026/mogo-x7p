@@ -58,6 +58,7 @@ uint32_t storage_volume_revision(storage_volume_t v) { (void)v; return volume_re
 static reading_legacy_t legacy;
 static bool fail_catalog,fail_ack,fail_export,fail_card,has_recent,has_days;
 static reading_days_t saved_days;
+static unsigned day_writes;
 bool system_time_get_local(struct tm *out) {
     *out=(struct tm){.tm_year=126,.tm_mon=11,.tm_mday=21,.tm_hour=12,.tm_min=15};
     return true;
@@ -326,8 +327,8 @@ bool storage_record_save(const char *p,uint32_t magic,uint32_t version,const voi
         memcpy(buf+sizeof header,data,n);
         return replace(p,buf,sizeof header+n);
     }
-    if (!strcmp(p,PRIVATE_ROOT "/weather.bin") || !strcmp(p,FORMAT_FILE) || !strcmp(p,INPUT_FILE) || !strcmp(p,NAV_FILE) || !strcmp(p,BG_FILE)) {
-        assert((!strcmp(p,NAV_FILE) && n==1) || !strcmp(p,BG_FILE) || n==sizeof(weather_record_t) || n==sizeof(reader_format_t) || n==offsetof(reader_format_t,title_style) || n==offsetof(reader_format_t,font_px) || n==sizeof(rc_input_t) || n==offsetof(reader_format_t,bars));
+    if (!strcmp(p,PRIVATE_ROOT "/weather.bin") || !strcmp(p,FORMAT_FILE) || !strcmp(p,INPUT_FILE) || !strcmp(p,PRIVATE_ROOT "/reader-input-v2.bin") || !strcmp(p,LISTEN_FILE) || !strcmp(p,NAV_FILE) || !strcmp(p,BG_FILE)) {
+        assert((!strcmp(p,NAV_FILE) && n==1) || !strcmp(p,BG_FILE) || n==sizeof(weather_record_t) || n==sizeof(reader_format_t) || n==offsetof(reader_format_t,title_style) || n==offsetof(reader_format_t,font_px) || n==sizeof(listen_prefs_t) || n==sizeof(rc_input_t) || n==offsetof(reader_format_t,bars));
         uint32_t header[]={magic,version,(uint32_t)n,storage_crc32(data,n)};
         uint8_t buf[sizeof header+sizeof(weather_record_t)+STORAGE_PATH_MAX];
         memcpy(buf,header,sizeof header);
@@ -356,6 +357,7 @@ bool storage_record_save(const char *p,uint32_t magic,uint32_t version,const voi
         memcpy(&persisted,data,n); has_prefs=true;
     } else if (!strcmp(p,DAYS_FILE)) {
         assert(magic==DAYS_MAGIC && version==1 && n==sizeof saved_days);
+        ++day_writes;
         memcpy(&saved_days,data,n); has_days=true;
     } else if (!strcmp(p,RECENT_FILE)) {
         assert(magic==PROGRESS_MAGIC && version==3 && n==sizeof recent);
@@ -2640,7 +2642,7 @@ static void reader_refresh_regression(void) {
     assert(night_turns==turns0+28 && reader_ripples==rip0);
     assert(full_completed==before+2 && night_cleans==cleans0);
     active->controls.input.keys[0][RC_SINGLE]=RC_REFRESH;
-    assert(home_reader_gesture(2,RC_SINGLE)); home_process();
+    assert(home_reader_gesture(2,RC_SINGLE,now)); home_process();
     assert(night_cleans==cleans0+1 && full_completed==before+3);
     fail_display=true;
     control(active,RC_REFRESH); active->dirty=true; home_process();
@@ -2826,7 +2828,7 @@ int main(void) {
     tap(64,352); tap(64,468); tap(345,510); assert(s->panel==RC_BODY);
     unsigned before_ripples=reader_ripples;
     tap(90,260); assert(active->book->progress.pos.offset && reader_ripples==before_ripples+1);
-    assert(home_reader_gesture(3,RC_SINGLE)); home_process(); assert(!active->book->progress.pos.offset);
+    assert(home_reader_gesture(3,RC_SINGLE,now)); home_process(); assert(!active->book->progress.pos.offset);
     tap(341,610); tap(80,1150); tap(342,192); assert(s->panel==RC_MARKS);
     tap(300,337); assert(s->panel==RC_BODY);
     drag(342,1190,342,960); tap(80,1140); assert(s->panel==RC_TOC);
@@ -2843,6 +2845,24 @@ int main(void) {
     assert(load(active,BOOK_ROOT "/chapters.epub",(mogo_position_t){0},true));
     home_process();
     assert(active->src.chapters==12);
+    char spoken[128]={0};
+    reader_text_t first={.bytes=spoken,.cap=sizeof spoken-1};
+    mogo_type_t speech_type=book_type(active);
+    assert(reader_engine_text(&active->engine,&speech_type,&active->typography.current,false,&first));
+    assert(strstr(spoken,"Chapter 1") && !first.more);
+    char chapter[128]={0};
+    reader_text_t next_chapter={.bytes=chapter,.cap=sizeof chapter-1};
+    reader_engine_clear_images(&active->engine);
+    assert(reader_engine_chapter_text(&active->engine,&active->src,&speech_type,&active->typography.current,
+                                      &next_chapter,never_stop,NULL));
+    assert(!next_chapter.more && !strcmp(chapter,"Chapter 2") && !active->engine.chapter_index);
+    char bytes[8];
+    reader_text_t slice={.bytes=bytes,.cap=4};
+    reader_text_append(&slice,"你好",6);
+    assert(slice.length==3 && slice.more && !memcmp(bytes,"你",3));
+    slice=(reader_text_t){.bytes=bytes,.cap=4,.skip=3};
+    reader_text_append(&slice,"你好",6);
+    assert(slice.length==3 && !slice.more && !memcmp(bytes,"好",3));
     drag(342,1190,342,960); tap(80,1150); tap(530,1120);
     assert(active->controls.first==9);
     tap(82,1106); assert(!active->controls.first);

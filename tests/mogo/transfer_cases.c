@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "transfer_screen.h"
+#include "tts_setup.h"
+#include "services/tts_key.h"
+#include "app/reader_tts_ui.h"
+#include "app/reader_input.h"
+#include <stdatomic.h>
+#include <unistd.h>
 #include "ui_scale.h"
 #include "app/transfer_view.h"
 #include "app/file_hub.h"
@@ -68,12 +74,40 @@ bool storage_info(storage_volume_t volume,storage_info_t *s) {
     *s=(storage_info_t){true,32ull<<30,7ull<<30};
     return true;
 }
+static unsigned event,returns;
+extern atomic_bool test_configured;
+bool wlan_service_has_saved_network(void) { return true; }
+void home_tts_resume_book(uint32_t session) { assert(session==2); returns++; }
+bool tts_key_delete_for(uint32_t session) { assert(session==2); test_configured=false; return true; }
+unsigned tts_web_event(void) { return event; }
+uint32_t tts_web_card(void) { return 2; }
+bool tts_web_update(unsigned previous,unsigned status) {
+    if (previous!=event) return false;
+    event=(event&~15u)|status;
+    return true;
+}
+void tts_web_publish(uint32_t session,unsigned status) {
+    assert(session==2);
+    event=((event&~15u)+16)|status;
+}
 static void render_frame(mogo_canvas_t *c,const char *name,bool english,bool large) {
     mogo_fill(c,(mogo_rect_t){0,0,684,1216},15);
     if (!strcmp(name,"files")) {
         home_status_draw(c,native_status_sample());
         file_hub_draw(c,&(file_hub_t){32ull<<30,7ull<<30,true},english);
         home_nav_draw(c,2);
+    } else if (!strcmp(name,"tts-key")) tts_setup_paint(c);
+    else if (!strncmp(name,"tts-",4)) {
+        reader_tts_view_t v={.book_title="测试书籍",.chapter_title="第一章",.page_num=2,.page_count=18,
+            .progress_pct=15,.state=TTS_PLAYING,.busy=true,.volume_pct=40,.speed_pct=100,
+            .voice_label=tts_voice_label(0),.speed_label="1.0×",.key_configured=true,
+            .timer_mode=READER_TTS_TIMER_15M,.timer_remaining_min=12};
+        if (!strcmp(name,"tts-voice")) v.subsheet=READER_TTS_SHEET_VOICE;
+        if (!strcmp(name,"tts-speed")) v.subsheet=READER_TTS_SHEET_SPEED;
+        if (!strcmp(name,"tts-timer")) v.subsheet=READER_TTS_SHEET_TIMER;
+        if (!strcmp(name,"tts-lock")) reader_tts_draw_standby(c,&v);
+        else reader_tts_draw_player(c,&v);
+        home_status_draw(c,native_status_sample());
     } else transfer_screen_draw(c,english);
     const char *dir=getenv("MOGO_TRANSFER_PREVIEW");
     if (!dir) return;
@@ -90,7 +124,7 @@ static unsigned area_hash(const mogo_canvas_t *c,int x,int y,int w,int h) {
     for (int j=0;j<h;j++) for (int i=0;i<w;i++) sum=sum*31+mogo_gray(c,x+i,y+j);
     return sum;
 }
-static void frame(mogo_canvas_t *c,const char *name,bool english) {
+static void transfer_frame(mogo_canvas_t *c,const char *name,bool english) {
     ui_scale_apply(UI_SCALE_COUNT-1);
     render_frame(c,name,english,true);
     if (!strcmp(name,"join") || !strcmp(name,"web")) {
@@ -122,19 +156,19 @@ void test_transfer(mogo_canvas_t *c) {
     assert(transfer_hit(352,608,false)==TRANSFER_NONE && transfer_hit(647,663,true)==TRANSFER_WEB);
     assert(transfer_hit(36,976,false)==TRANSFER_ACTION && transfer_hit(647,1052,true)==TRANSFER_NONE);
     for (int en=0;en<2;en++) {
-        frame(c,"files",en);
+        transfer_frame(c,"files",en);
         starts=stops=exports=lease_acquires=lease_releases=lease_active=0;
         fail_lease=false;
         network=(portal_snapshot_t){.lan=true,.phase=PORTAL_ON,.url="http://192.168.1.12/"};
         progress=(portal_upload_t){0};
         transfer_screen_open(N_WIFI_TRANSFER);
         assert(lease_acquires==1 && lease_active==1);
-        frame(c,"wifi",en);
+        transfer_frame(c,"wifi",en);
         assert(!press(115,636) && !starts && !press(140,915));
         progress=(portal_upload_t){.active=true,.total=16<<20,.received=8<<20,.revision=1,
             .name="一段很长的文件名称，用于核对进度与文件名不会重叠.epub"};
         assert(transfer_screen_changed());
-        frame(c,"upload",en);
+        transfer_frame(c,"upload",en);
         assert(!mogo_gray(c,340,830) && mogo_gray(c,350,830)>0);
         progress=(portal_upload_t){0};
         assert(press(340,1014) && !stops && lease_active==0 && lease_releases==1);
@@ -184,7 +218,7 @@ void test_transfer(mogo_canvas_t *c) {
         network=(portal_snapshot_t){.phase=PORTAL_ERROR};
         transfer_screen_open(N_HOTSPOT);
         assert(lease_active==0);
-        frame(c,"retry",en);
+        transfer_frame(c,"retry",en);
         fail_start=false;
         assert(press(340,1014) && starts==2);
         network=(portal_snapshot_t){.phase=PORTAL_ERROR,.failure=PORTAL_FAIL_HTTP,.error=-7,
@@ -193,25 +227,82 @@ void test_transfer(mogo_canvas_t *c) {
         assert(last_rc==-7 && last_phase==PORTAL_FAIL_HTTP && press(340,1014) && starts==3);
         network=(portal_snapshot_t){.phase=PORTAL_ON,.hotspot_requested=true,.clients=1,
             .ssid="EPD-1234",.password="12345678",.url="http://192.168.4.1/"};
-        frame(c,"join",en);
+        transfer_frame(c,"join",en);
         assert(mogo_gray(c,70,636)<6 && mogo_gray(c,370,636)==15);
         assert(press(450,636));
-        frame(c,"web",en);
+        transfer_frame(c,"web",en);
         assert(mogo_gray(c,70,636)==15 && mogo_gray(c,370,636)<6);
         assert(transfer_screen_input((point_t){120,400},(point_t){450,410},false,en));
         assert(!press(140,636) && press(63,110) && stops==1);
         usb=(usb_card_reader_status_t){.supported=true};
         transfer_screen_open(N_USB);
-        frame(c,"waiting",en);
+        transfer_frame(c,"waiting",en);
         assert(!exports && !press(100,636));
         usb.connected=true;
         assert(transfer_screen_changed() && exports==1);
         usb.ready=true;
         assert(transfer_screen_changed());
-        frame(c,"usb",en);
+        transfer_frame(c,"usb",en);
         usb.enabled=usb.ready=false;
         assert(transfer_screen_changed() && exports==1);
         assert(press(342,1014) && !usb.enabled);
     }
+    network=(portal_snapshot_t){.lan=true,.lan_available=true,.phase=PORTAL_ON,
+        .lan_url="http://192.168.1.12/",.url="http://192.168.1.12/"};
+    card_present=true;
+    progress.active=false;
+    test_configured=false;
+    tts_setup_start(true);
+    tts_setup_enter();
+    assert(tts_setup_tick(N_TTS_SETUP));
+    const char *frames[]={"tts-key","tts-player","tts-lock","tts-voice","tts-speed","tts-timer"};
+    mogo_fill(c,(mogo_rect_t){0,0,684,1216},15);
+    page_back_icon(c);
+    unsigned back=area_hash(c,34,90,48,48);
+    for (int i=0;i<6;i++) {
+        render_frame(c,frames[i],false,false);
+        if (i<2) assert(area_hash(c,34,90,48,48)==back);
+    }
+    test_configured=true;
+    tts_web_publish(2,TTS_WEB_SAVED);
+    assert(tts_setup_tick(N_TTS_SETUP));
+    test_ui_ms+=1399;
+    tts_setup_tick(N_TTS_SETUP);
+    assert(!returns);
+    ++test_ui_ms;
+    tts_setup_tick(N_TTS_SETUP);
+    assert(returns==1);
+    tts_setup_leave();
+    extern atomic_uint test_probes;
+    extern atomic_int test_http;
+    tts_setup_start(true);
+    tts_setup_enter();
+    test_http=401;
+    tts_web_publish(2,TTS_WEB_PENDING);
+    assert(tts_setup_tick(N_TTS_SETUP));
+    for (int i=0;i<1000 && tts_busy();i++) usleep(1000);
+    tts_setup_tick(N_TTS_SETUP);
+    assert((event&15u)==TTS_WEB_KEY && test_probes==1);
+    test_ui_ms+=2000;
+    tts_setup_tick(N_TTS_SETUP);
+    assert(returns==1);
+    test_http=200;
+    tts_web_publish(2,TTS_WEB_PENDING);
+    assert(tts_setup_tick(N_TTS_SETUP));
+    for (int i=0;i<1000 && tts_busy();i++) usleep(1000);
+    tts_setup_tick(N_TTS_SETUP);
+    assert((event&15u)==TTS_WEB_OK && test_probes==2);
+    test_ui_ms+=1599;
+    tts_setup_tick(N_TTS_SETUP);
+    assert(returns==1);
+    test_ui_ms++;
+    tts_setup_tick(N_TTS_SETUP);
+    assert(returns==2);
+    tts_setup_leave();
+    tts_setup_start(false);
+    tts_setup_enter();
+    assert(tts_setup_input((point_t){450,1112},(point_t){450,1112}) && !test_configured);
+    tts_setup_leave();
+    puts("PASS MiMo GRAY4 player, sheets, standby, key setup, delayed book return and deletion");
     puts("PASS transfer layouts, direct access, progress, QR tabs, AP retry and single USB export per entry");
 }

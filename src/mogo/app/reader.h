@@ -64,3 +64,14 @@ typedef struct {
 mogo_page_result_t mogo_draw_text_page(mogo_canvas_t *canvas, const mogo_page_source_t *s,
                                      mogo_position_t pos, mogo_type_t style,
                                      mogo_glyph_fn draw, mogo_page_map_t *map);
+
+/* Logical page text, independent of selection capacity. A slice ends at a
+ * UTF-8 boundary and may be followed by another slice of the same page. */
+typedef struct {
+    char *bytes;
+    size_t cap,skip,length,seen;
+    bool more;
+} reader_text_t;
+void reader_text_append(reader_text_t *text,const char *src,size_t size);
+mogo_page_result_t reader_plain_text(const mogo_page_source_t *src,mogo_position_t pos,
+    mogo_type_t style,mogo_glyph_fn draw,reader_text_t *text);

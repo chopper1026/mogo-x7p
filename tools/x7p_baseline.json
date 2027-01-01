@@ -125,6 +125,9 @@
     "src/boards/epd_e0470a03_57x/epd_waveform.h": "1dabd8b5ce466c6be2b618026dcea1285ecdff7c6af51e7bc2bd84b5dd2e31b0",
     "src/boards/epd_e0470a03_57x/gyd7n6/epd_policy.c": "11b2d6bb382c35faafedaeff3dc7b5e0fe150247d4d1afcb1c432bd2a90c4037"
   },
+  "product_wlan_sha256": {
+    "components/wlan/src/wlan_rt_adapter.c": "c0c7222cdf2f8474fe5638026d4accf7ec82389646f62299ce99ca89a20ad015"
+  },
   "product_touch_sha256": {
     "boards/sf32lb57-epd-gyd7n6/bsp_touch_ft5446.c": "b6cd0d102b13112de06a2c83d4d4091c43af2507f7fa3af80409aa81bb3eb178"
   },

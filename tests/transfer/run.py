@@ -1,5 +1,7 @@
 """Run the firmware transfer routes on an isolated loopback socket and temporary card."""
 import gzip
+import hashlib
+import base64
 import http.client
 import json
 from pathlib import Path
@@ -22,6 +24,12 @@ def check(host,card):
         body=res.read()
         client.close()
         assert res.status==expected,(method,url,res.status,body[:120])
+        if url=='/tts':
+            script=gzip.decompress(body).split(b'<script>')[1].split(b'</script>')[0]
+            digest=base64.b64encode(hashlib.sha256(script).digest()).decode()
+            assert "'sha256-"+digest+"'" in res.getheader('Content-Security-Policy')
+        if url.startswith('/api/tts') or url=='/tts':
+            assert res.getheader('Cache-Control')=='no-store'
         if res.getheader('Content-Encoding')=='gzip':
             return gzip.decompress(body)
         if 'application/json' in res.getheader('Content-Type',''):
@@ -31,6 +39,30 @@ def check(host,card):
         request('POST','/files',json.dumps(dict(action=action,path=path,target=target)),expected)
     for path,file in [('/','index.html'),('/transfer.js','transfer.js'),('/transfer.css','transfer.css')]:
         assert request('GET',path)==(root/'assets/mogo/transfer'/file).read_bytes()
+    assert request('GET','/tts')==(root/'assets/mogo/transfer/tts_setup.html').read_bytes()
+    key='/api/tts-key'
+    assert not request('GET',key)['configured']
+    assert request('POST',key,'{}',400)['error']=='缺少密钥内容'
+    assert request('POST',key,'{',400)['error']=='JSON 格式无效'
+    assert request('POST',key,' '*512,400)['error']=='请求内容无效或过长'
+    request('POST',key,json.dumps({'key':'bad'}),400)
+    request('POST',key,'{}',403,{'Origin':'http://foreign'})
+    fake='sk-'+'example-only'
+    for verify in (False,True):
+        result=request('POST',key,json.dumps({'key':' Bearer '+fake+'\n','verify':verify}))
+        assert result==dict(ok=True,masked='sk-****only',verifying=verify)
+        assert (card/'mimo.key').read_text()==fake
+        assert request('GET',key)==dict(sd_ready=True,configured=True,masked='sk-****only')
+        assert request('GET','/api/tts-verify')['status']==('pending' if verify else 'idle')
+    for name in ['mimo.key','MiMo.KeY','MIMO.KEY.TMP','mimo.key.bak','MIMOKE~1.TMP','mimo%2Ekey']:
+        request('GET','/files/download?path='+name,expected=400)
+        request('PUT','/file-upload?path='+name,b'bad',400)
+        edit('delete',name,expected=400) if '%' not in name else None
+    assert 'mimo.key' not in [item['name'] for item in request('GET','/files')['items']]
+    request('POST',key,json.dumps({'key':'sk-'+'x'*253}),400)
+    assert (card/'mimo.key').read_text()==fake
+    request('DELETE',key)
+    assert not (card/'mimo.key').exists()
     assert request('GET','/info')['mode']=='sta'
     request('GET','/',headers={'Cookie':'epd_session=obsolete'})
     request('GET','/info',expected=403,headers={'Host':'untrusted'})
@@ -100,7 +132,7 @@ def check(host,card):
 
 with tempfile.TemporaryDirectory(prefix='x7p-web-') as tmp:
     work=Path(tmp)
-    for name in ('storage_internal.h','app_service.h','epd_activity_work.h','storage_file.h',
+    for name in ('storage.h','storage_internal.h','app_service.h','epd_activity_work.h','storage_file.h',
                  'system_reset_guard.h','boards/board_service.h','platform/epd_locale.h',
                  'rthw.h','rtthread.h','lwip/sockets.h','lwip/inet.h'):
         (work/name).parent.mkdir(exist_ok=True)
