@@ -44,6 +44,7 @@
 - [docs/ota/0.1.1-beta.4.txt](../ota/0.1.1-beta.4.txt)
 - [docs/ota/0.1.1-beta.5.txt](../ota/0.1.1-beta.5.txt)
 - [docs/ota/0.1.1-beta.6.txt](../ota/0.1.1-beta.6.txt)
+- [docs/ota/0.1.1-beta.7.txt](../ota/0.1.1-beta.7.txt)
 
 ## 计划与探索
 
@@ -374,5 +375,6 @@
 - [docs/development/changes/20261230-x7p-shelf-fade.md](changes/20261230-x7p-shelf-fade.md)
 - [docs/development/changes/20261230-x7p-temperature.md](changes/20261230-x7p-temperature.md)
 - [docs/development/changes/20261230-x7p-wireless.md](changes/20261230-x7p-wireless.md)
+- [docs/development/changes/20270101-x7p-beta7.md](changes/20270101-x7p-beta7.md)
 - [docs/development/changes/20270101-x7p-mimo.md](changes/20270101-x7p-mimo.md)
 - [docs/development/changes/20270101-x7p-wifi.md](changes/20270101-x7p-wifi.md)

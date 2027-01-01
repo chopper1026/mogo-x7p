@@ -1,7 +1,7 @@
 # 小米 MiMo 听书 / MiMo read-aloud
 
-X7pro 工程版已接入听书。固件不附带 API Key，用户配置后可通过 Wi-Fi 直连小米。已发布的旧版请以各自的更新说明为准。
-The X7pro engineering build includes read-aloud. Supply your own API key to connect to Xiaomi over Wi-Fi. Check the release notes for previously published versions.
+X7pro 从 0.1.1-beta.7 起支持小米 MiMo 听书。固件不附带 API Key，用户配置后可通过 Wi-Fi 直连小米。已发布的旧版请以各自的更新说明为准。
+X7pro supports Xiaomi MiMo read-aloud starting with 0.1.1-beta.7. Supply your own API key to connect to Xiaomi over Wi-Fi. Check the release notes for previously published versions.
 
 ## 设置与使用 / Setup and playback
 

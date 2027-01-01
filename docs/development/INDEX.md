@@ -8,6 +8,7 @@
 | 目标硬件、模块边界、工具链和构建入口 | [项目架构](ARCHITECTURE.md) |
 | 当前能力、实现状态和验收证据 | [功能全景](FEATURES.md) |
 | 提交标题、分类顺序和验证要求 | [提交规范](COMMIT_CONVENTION.md) |
+| X7pro 0.1.1-beta.7 | [更新日志与验证范围](changes/20270101-x7p-beta7.md) · [发布流程](validation/20261225-x7p-beta.md) |
 | X7pro 小米 MiMo 听书 | [主机验证](validation/20270101-x7p-mimo.md) · [固件画面](assets/20270101-x7p-mimo/firmware.png) · [完整移植方案](plans/20270101-x7p-mimo.md) · [可点击原型](assets/20270101-x7p-mimo/index.html) · [15 幅界面](assets/20270101-x7p-mimo/overview.png) · [E4P 文案对照](validation/20270101-x7p-mimo-copy.md) · [核对记录](changes/20270101-x7p-mimo.md) |
 | X7pro 0.1.1-beta.6 | [更新日志与验证范围](changes/20261230-x7p-beta6.md) · [发布流程](validation/20261225-x7p-beta.md) |
 | X7pro Wi-Fi 连接失败与重试 | [变更](changes/20270101-x7p-wifi.md) · [模拟与设备验证](validation/20270101-x7p-wifi.md) |

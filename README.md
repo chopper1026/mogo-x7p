@@ -1,6 +1,6 @@
 # mogo-x7p
 
-**墨云芯 x7pro · 0.1.1-beta.6**　[官网测试版](https://mogo.mantake.shop/flash?device=mogo-x7p) · [GitHub Releases](https://github.com/chopper1026/mogo-x7p/releases) · [CNB 镜像](https://cnb.cool/mogo-ota/mogo-x7p) · [意见反馈](https://mogo.mantake.shop/feedback?board=mogo-x7p)
+**墨云芯 x7pro · 0.1.1-beta.7**　[官网测试版](https://mogo.mantake.shop/flash?device=mogo-x7p) · [GitHub Releases](https://github.com/chopper1026/mogo-x7p/releases) · [CNB 镜像](https://cnb.cool/mogo-ota/mogo-x7p) · [意见反馈](https://mogo.mantake.shop/feedback?board=mogo-x7p)
 
 ## 首次安装与升级
 
@@ -17,17 +17,17 @@
 
 ### 后续 OTA
 
-插入 TF 卡、联网并接通电源，在「设置 → 系统 → 系统升级」检查更新。更新前可查看[本版七项更新](docs/ota/0.1.1-beta.6.txt)。下载和安装期间保持供电，勿拔卡，等待设备完成重启。
+插入 TF 卡、联网并接通电源，在「设置 → 系统 → 系统升级」检查更新。更新前可查看[本版两项更新](docs/ota/0.1.1-beta.7.txt)。下载和安装期间保持供电，勿拔卡，等待设备完成重启。
 
-从 beta.5 升级时，[系统升级页](docs/development/validation/20261227-x7p-ota-ui.md)会先显示版本和更新内容。点击一次「开始更新」即可下载、校验和安装。下载时可暂停或继续，离页或锁屏会撤销尚未发起的自动安装。检测到精简包且设备配套内容一致时，只下载主程序和变化的镜像。
+从 beta.6 升级时，[系统升级页](docs/development/validation/20261227-x7p-ota-ui.md)会先显示版本和更新内容。点击一次「开始更新」即可下载、校验和安装。下载时可暂停或继续，离页或锁屏会撤销尚未发起的自动安装。检测到精简包且设备配套内容一致时，只下载主程序和变化的镜像。
 
-公开测试版读取官网 beta 签名清单和指定 CNB 备用路径。升级包 `10135.zip` 仅适合同签名、同布局、更低版本的系统。恢复旧版须用原机完整备份。
+公开测试版读取官网 beta 签名清单和指定 CNB 备用路径。升级包 `10136.zip` 仅适合同签名、同布局、更低版本的系统。恢复旧版须用原机完整备份。
 
 [签名和镜像维护](docs/development/validation/20261225-x7p-beta.md) · [许可](LICENSE)
 
 ## 阅读与设置
 
-墨云芯 X7pro 上的独立 mogo 阅读固件，当前源码版本为 [0.1.1-beta.6](docs/development/changes/20261230-x7p-beta6.md)。主核和副核均已移除 LVGL 运行时，触摸和显示直接使用原厂设备接口。[签名包版本检查](docs/development/validation/20261222-x7p-version.md)已通过主机测试。可从「设置 → 系统 → 电源使用情况」查看[近 24 小时和近 7 天图表](docs/development/validation/20261222-x7p-energy.md)，已接入[触摸积压处理与连续翻页](docs/development/validation/20261222-x7p-replay.md)。X7P 独立保存数据，已取消跨机型转换和设置备份，见[数据隔离验证](docs/development/validation/20261222-x7p-independent.md)。各功能的实现情况与验证记录见[功能矩阵](docs/development/FEATURES.md)。最近一次实板回读和首帧见[局域网版验证](docs/development/validation/20261222-x7p-lab.md)。此前的 [alpha.28 整片回读、首页与电量图表实测](docs/development/validation/20261222-x7p-board.md)单独记录。[首次引导页实测](docs/development/validation/20261221-x7p-board-check.md)仅适用于 alpha.4，首版功能尚未全部验收。
+墨云芯 X7pro 上的独立 mogo 阅读固件，当前源码版本为 [0.1.1-beta.7](docs/development/changes/20270101-x7p-beta7.md)。主核和副核均已移除 LVGL 运行时，触摸和显示直接使用原厂设备接口。[签名包版本检查](docs/development/validation/20261222-x7p-version.md)已通过主机测试。可从「设置 → 系统 → 电源使用情况」查看[近 24 小时和近 7 天图表](docs/development/validation/20261222-x7p-energy.md)，已接入[触摸积压处理与连续翻页](docs/development/validation/20261222-x7p-replay.md)。X7P 独立保存数据，已取消跨机型转换和设置备份，见[数据隔离验证](docs/development/validation/20261222-x7p-independent.md)。各功能的实现情况与验证记录见[功能矩阵](docs/development/FEATURES.md)。最近一次实板回读和首帧见[局域网版验证](docs/development/validation/20261222-x7p-lab.md)。此前的 [alpha.28 整片回读、首页与电量图表实测](docs/development/validation/20261222-x7p-board.md)单独记录。[首次引导页实测](docs/development/validation/20261221-x7p-board-check.md)仅适用于 alpha.4，首版功能尚未全部验收。
 
 在「设置 → 系统 → 日志调试」可开启本机[诊断日志](docs/development/validation/20261222-x7p-syslog.md)。默认关闭。请核对[开关状态文字和已写行数](docs/development/validation/20261222-x7p-logfix.md)。无线网络和传书页的诊断记录只包含页面、阶段与错误码，不记录网络名称、口令或地址。启用后日志写入 TF 卡 `/.mogo-x7p/logs/`，清空需要连续确认两次。离线版不上传。支持官网直传的公开版可选择「上传系统日志至 Mogo 官网」，核对本次内容和大小，确认后通过 Wi-Fi 发送。完成后可将编号写入反馈，官网仅保留日志 30 天。局域网测试版可点「上传至 X7P 测试服务」，核对大小后确认。仅发送本机诊断格式的两份日志，完成后显示接收编号。本地文件保留。电脑端文件位于 `outputs/x7p-lab/private/logs/`，不提供远程读取。见[直传与回执验证](docs/development/validation/20261222-x7p-logsend.md)。
 
